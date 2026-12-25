@@ -5,6 +5,7 @@ use layout_and_identity/component_description.omg as cd;
 use layout_and_identity/evidence.omg as ev;
 use layout_and_identity/runtime_layout.omg as rl;
 use native_artifact.omg as na;
+use symbol_map.omg as sym_map;
 use providers/hosted_builtins_and_settlement_identity.omg as hbsi;
 use providers/native_artifact_replay.omg as nar;
 use providers/provider_execution.omg as pe;
@@ -4117,4 +4118,101 @@ public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
     reported[50u64] = saved_rep;
     required[50u64].exec_fingerprint = 0u64;
     require_ok(|na|::validate_provider_execution_reports(@plans[..], @reported[..], @required[..]) == |ev|::EVIDENCE_REPORT_MISMATCH);
+}
+
+public machine test_symbol_map_renders_sorts_and_sanitizes_fields(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap {
+    // Pool layout:
+    //   0..24:  "omega_terminal_machine_1"
+    //   24..41: "decode\tframe\nfast"
+    //   41..84: "codecs/video/h264/wide420.omg::decode_frame" (len 43)
+    //   84..108: "omega_terminal_machine_2"
+    let text_pool: @[u8] = "omega_terminal_machine_1decode\tframe\nfastcodecs/video/h264/wide420.omg::decode_frameomega_terminal_machine_2";
+    let expected: @[u8] = "omega-symbols-v1\nsymbol\tmachine_id\ttext_offset\tbyte_count\tlabel\tdeclaration\nomega_terminal_machine_1\t7\t0\t48\tdecode frame fast\tcodecs/video/h264/wide420.omg::decode_frame\nomega_terminal_machine_2\t9\t48\t16\t-\t-\n";
+    let rows_unsorted: [|sym_map|::SymbolMapRow; 2] = [
+        |sym_map|::SymbolMapRow {
+            symbol_name: |sym_map|::TextSpan { start: 84u64, len: 24u64 },
+            machine_id: 9u64,
+            text_offset: 48u64,
+            byte_count: 16u64,
+            label: |sym_map|::TextSpan { start: 0u64, len: 0u64 },
+            declaration: |sym_map|::TextSpan { start: 0u64, len: 0u64 }
+        },
+        |sym_map|::SymbolMapRow {
+            symbol_name: |sym_map|::TextSpan { start: 0u64, len: 24u64 },
+            machine_id: 7u64,
+            text_offset: 0u64,
+            byte_count: 48u64,
+            label: |sym_map|::TextSpan { start: 24u64, len: 17u64 },
+            declaration: |sym_map|::TextSpan { start: 41u64, len: 43u64 }
+        }
+    ];
+    mutable order_scratch: [u64; 4];
+    mutable output: [u8; 512];
+    let rendered: |sym_map|::SymbolMapRenderResult = |na|::na_render_symbol_map_rows(
+        text_pool,
+        @rows_unsorted[..],
+        @mutable order_scratch[..],
+        @mutable output[..]
+    );
+    require_ok(rendered.status == |sym_map|::SYMBOL_MAP_OK && rendered.row_count == 2u64 && rendered.bytes_written == expected.length);
+    require_ok(slices_equal(@output[0u64..rendered.bytes_written], expected));
+
+    // Absent provenance falls back to "Terminal machine <id>" when label is empty.
+    let expected_fallback: @[u8] = "omega-symbols-v1\nsymbol\tmachine_id\ttext_offset\tbyte_count\tlabel\tdeclaration\nomega_terminal_machine_1\t7\t0\t48\tdecode frame fast\tcodecs/video/h264/wide420.omg::decode_frame\nomega_terminal_machine_2\t9\t48\t16\tTerminal machine 9\t-\n";
+    let fallback_rendered: |sym_map|::SymbolMapRenderResult = |na|::na_render_machine_symbol_map(
+        text_pool,
+        @rows_unsorted[..],
+        false,
+        @mutable order_scratch[..],
+        @mutable output[..]
+    );
+    require_ok(fallback_rendered.status == |sym_map|::SYMBOL_MAP_OK && fallback_rendered.bytes_written == expected_fallback.length);
+    require_ok(slices_equal(@output[0u64..fallback_rendered.bytes_written], expected_fallback));
+
+    // Negative twin: CR sanitization.
+    let cr_pool: @[u8] = "sym\rname";
+    let cr_rows: [|sym_map|::SymbolMapRow; 1] = [|sym_map|::SymbolMapRow { symbol_name: |sym_map|::TextSpan { start: 0u64, len: 8u64 }, machine_id: 1u64, text_offset: 0u64, byte_count: 4u64, label: |sym_map|::TextSpan { start: 0u64, len: 8u64 }, declaration: |sym_map|::TextSpan { start: 0u64, len: 0u64 } }];
+    let cr_expected: @[u8] = "omega-symbols-v1\nsymbol\tmachine_id\ttext_offset\tbyte_count\tlabel\tdeclaration\nsym name\t1\t0\t4\tsym name\t-\n";
+    let cr_rendered: |sym_map|::SymbolMapRenderResult = |na|::na_render_symbol_map_rows(cr_pool, @cr_rows[..], @mutable order_scratch[..], @mutable output[..]);
+    require_ok(cr_rendered.status == |sym_map|::SYMBOL_MAP_OK && slices_equal(@output[0u64..cr_rendered.bytes_written], cr_expected));
+
+    // Negative twins: out-of-bounds span, undersized output buffer, and undersized order_scratch.
+    let bad_rows: [|sym_map|::SymbolMapRow; 1] = [|sym_map|::SymbolMapRow { symbol_name: |sym_map|::TextSpan { start: 0u64, len: 99u64 }, machine_id: 1u64, text_offset: 0u64, byte_count: 4u64, label: |sym_map|::TextSpan { start: 0u64, len: 0u64 }, declaration: |sym_map|::TextSpan { start: 0u64, len: 0u64 } }];
+    require_ok(|na|::na_render_symbol_map_rows(cr_pool, @bad_rows[..], @mutable order_scratch[..], @mutable output[..]).status == |sym_map|::SYMBOL_MAP_ERR_INVALID_SPAN);
+    mutable tiny_out: [u8; 16];
+    require_ok(|na|::na_render_symbol_map_rows(text_pool, @rows_unsorted[..], @mutable order_scratch[..], @mutable tiny_out[..]).status == |sym_map|::SYMBOL_MAP_ERR_CAPACITY);
+    mutable tiny_order: [u64; 1];
+    require_ok(|na|::na_render_symbol_map_rows(text_pool, @rows_unsorted[..], @mutable tiny_order[..], @mutable output[..]).status == |sym_map|::SYMBOL_MAP_ERR_CAPACITY);
+    require_ok(bufs.id_buf.length == 64u64);
+
+    machine slices_equal(
+        left: @[u8],
+        right: @[u8]
+    ) -> bool8 {
+        match left.length == right.length {
+            false -> false,
+            true -> compare_bytes(left, right, 0u64)
+        }
+
+        machine compare_bytes(
+            left: @[u8],
+            right: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires left.length == right.length && byte_index <= left.length
+            terminates by left.length - byte_index {
+            transition byte_index < left.length {
+                false -> true,
+                true ->
+                    match left[byte_index] == right[byte_index] {
+                        true -> compare_bytes(left, right, byte_index + 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
 }

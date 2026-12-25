@@ -23,6 +23,7 @@ use {omega_interpreter}/instructions/values.omg;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
+use activation/returned_settings.omg;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use activation/receiver_inputs_test.omg as fixtures;
 use {build_planning_product}/checked_product.omg as checked;
@@ -492,7 +493,8 @@ public machine test_a_described_product_must_survive_later_pauses_and_the_final_
         proof: |receiver|::ProofLimit::Absent,
         destination: |product|::Destination::Named { variant: package, length: 4 },
         optimization_slots: |build_opt|::initial_optimization_slots(),
-        tests_disabled: false
+        tests_disabled: false,
+        settings: |returned_settings|::defaults()
     };
     |fixtures|::check(keep(buffers, first, "math") in |receiver|::Invocation::Query);
     |fixtures|::check(keep(buffers, repeat, "math") in |receiver|::Invocation::Query);

@@ -17,6 +17,7 @@ use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {compiler_facade}/consent/request_outcome.omg as req_outcome;
 use {system}/console/stderr.omg as err;
 
 use project_build/inputs/host_target.omg as hosted;
@@ -199,7 +200,7 @@ public machine run_build(
     names: @|compile|::TargetNames,
     inputs: @|capture|::Inventory,
     argument: @mutable [u8]
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |time_host|::TimeHost + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch
     blocks?
     terminates?
@@ -212,23 +213,23 @@ public machine run_build(
     transition |compile|::hosted_build_support(request) {
         |compile|::HostedBuildSupport::Validators -> {
             |err|::ErrorConsole::write_line("omega: stage-output validators (--validator, --every-validator) are not yet wired in the hosted compiler");
-            false
+            |req_outcome|::outcome_incomplete(|req_outcome|::exceeded_provision_none())
         },
         |compile|::HostedBuildSupport::DirectoryMappings -> {
             |err|::ErrorConsole::write_line("omega: --build-directories-* mappings are not yet wired in the hosted compiler");
-            false
+            |req_outcome|::outcome_incomplete(|req_outcome|::exceeded_provision_none())
         },
         |compile|::HostedBuildSupport::FloorOnly -> {
             |err|::ErrorConsole::write_line("omega: --floor-only is not yet wired in the hosted compiler");
-            false
+            |req_outcome|::outcome_incomplete(|req_outcome|::exceeded_provision_none())
         },
         |compile|::HostedBuildSupport::InvalidRollbackScope -> {
             |err|::ErrorConsole::write_line("error: --disable-optimization rule is invalid for the selected output mode");
-            false
+            |req_outcome|::outcome_reject()
         },
         |compile|::HostedBuildSupport::PortableRollback -> {
             |err|::ErrorConsole::write_line("omega: --disable-optimization rollback forwarding to --emit-psi is not yet wired in the hosted compiler");
-            false
+            |req_outcome|::outcome_incomplete(|req_outcome|::exceeded_provision_none())
         },
         |compile|::HostedBuildSupport::Supported -> {
             let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
@@ -261,17 +262,17 @@ public machine run_build(
                         0
                     );
                     |err|::ErrorConsole::write_line("");
-                    false
+                    |req_outcome|::outcome_reject()
                 },
                 |compile|::RequestedTargets::Unavailable -> {
                     report_internal_error("target selection buffer exhausted");
-                    false
+                    |req_outcome|::outcome_internal_failure()
                 },
                 _ -> {
                     mutable stage_timings: |build|::StageTimings = |build|::StageTimings { .. };
-                    let ok: bool8 = blocks? open_project(request, targets, inputs, argument, @mutable stage_timings);
-                    emit_compile_observations(request, ok, start_ticks, @stage_timings);
-                    ok
+                    let outcome: |req_outcome|::CompilerRequestOutcome = blocks? open_project(request, targets, inputs, argument, @mutable stage_timings);
+                    emit_compile_observations(request, outcome.kind == |req_outcome|::OUTCOME_COMPLETE, start_ticks, @stage_timings);
+                    outcome
                 }
             }
         }
@@ -442,7 +443,7 @@ machine open_project(
     inputs: @|capture|::Inventory,
     argument: @mutable [u8],
     out_timings: @mutable |build|::StageTimings
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -459,7 +460,7 @@ machine open_project(
             transition length <= argument.length {
                 false -> {
                     report_internal_error("project path exceeds hosted argument buffer");
-                    false
+                    |req_outcome|::outcome_internal_failure()
                 },
                 true -> {
                     let entry: @[u8] = @argument[..length];
@@ -478,13 +479,13 @@ machine open_project(
                                 true -> blocks? execute_targets(entry, @directory[..used], targets, request, inputs, out_timings),
                                 false -> {
                                     report_internal_error("destination directory path exceeds hosted argument buffer");
-                                    false
+                                    |req_outcome|::outcome_internal_failure()
                                 }
                             }
                         },
                         _ -> {
                             report_internal_error("could not read destination directory argument");
-                            false
+                            |req_outcome|::outcome_internal_failure()
                         }
                     }
                 }
@@ -492,7 +493,7 @@ machine open_project(
         },
         _ -> {
             report_internal_error("could not read project root argument");
-            false
+            |req_outcome|::outcome_internal_failure()
         }
     }
 }
@@ -512,7 +513,7 @@ machine execute_targets(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     out_timings: @mutable |build|::StageTimings
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -521,11 +522,11 @@ machine execute_targets(
     transition |vm_pages|::allocate_zeroed::<BatchWorkspace>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            false
+            |req_outcome|::outcome_internal_failure()
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<BatchWorkspace> = move owned;
-            let ok: bool8 = blocks? execute_targets_with_storage(
+            let outcome: |req_outcome|::CompilerRequestOutcome = blocks? execute_targets_with_storage(
                 entry,
                 directory,
                 targets,
@@ -535,7 +536,7 @@ machine execute_targets(
                 out_timings
             );
             |vm_pages|::release_plain::<BatchWorkspace>(move storage);
-            ok
+            outcome
         }
     }
 }
@@ -548,7 +549,7 @@ machine execute_targets_with_storage(
     inputs: @|capture|::Inventory,
     slots: @mutable [BatchWorkspace],
     out_timings: @mutable |build|::StageTimings
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -557,11 +558,11 @@ machine execute_targets_with_storage(
     transition |build|::allocate_build_buffers() {
         |build|::BuildBuffersOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            false
+            |req_outcome|::outcome_internal_failure()
         },
         |build|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable buffers: |build|::BuildBuffers = move owned_buffers;
-            let ran: bool8 = blocks? prepare_targets(entry, directory, targets, request, inputs, slots, @mutable buffers);
+            let ran: |req_outcome|::CompilerRequestOutcome = blocks? prepare_targets(entry, directory, targets, request, inputs, slots, @mutable buffers);
             match slots.length > 0 {
                 true -> {
                     out_timings.enabled = slots[0].project.timings.enabled;
@@ -587,7 +588,7 @@ machine prepare_targets(
     inputs: @|capture|::Inventory,
     slots: @mutable [BatchWorkspace],
     buffers: @mutable |build|::BuildBuffers
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -596,17 +597,26 @@ machine prepare_targets(
     transition slots.length > 0 {
         false -> {
             report_internal_error("internal error: missing batch workspace slot");
-            false
+            |req_outcome|::outcome_internal_failure()
         },
         true -> {
             transition |page_slabs|::allocate_project() {
                 |page_slabs|::ProjectAllocation::Failed -> {
                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                    false
+                    |req_outcome|::outcome_internal_failure()
                 },
                 |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
                     mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
-                    let built: bool8 = blocks? prepare_batch(entry, directory, targets, request, inputs, @mutable slots[0], @mutable owned_pages, buffers);
+                    let built: |req_outcome|::CompilerRequestOutcome = blocks? prepare_batch(
+                        entry,
+                        directory,
+                        targets,
+                        request,
+                        inputs,
+                        @mutable slots[0],
+                        @mutable owned_pages,
+                        buffers
+                    );
                     |page_slabs|::release_project(move owned_pages);
                     built
                 }
@@ -624,7 +634,7 @@ machine prepare_batch(
     batch: @mutable BatchWorkspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -637,7 +647,7 @@ machine prepare_batch(
         },
         !request.input.trusted -> {
             |err|::ErrorConsole::write_line("error: saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer");
-            false
+            |req_outcome|::outcome_reject()
         },
         _ -> {
             transition blocks? |snapshot|::snapshot(entry, request.input.limited, request.input.limit) {
@@ -646,25 +656,25 @@ machine prepare_batch(
                     |err|::ErrorConsole::write(entry);
                     |err|::ErrorConsole::write(": ");
                     |snapshot|::report(reason);
-                    false
+                    |req_outcome|::outcome_reject()
                 },
                 |snapshot|::Snapshot::Ready { buffer, length } -> {
                     let storage: @[u8] = |pages|::as_slice(@buffer);
-                    let ok: bool8 = match length <= storage.length {
+                    let outcome: |req_outcome|::CompilerRequestOutcome = match length <= storage.length {
                         true ->
                             match |index_pages|::allocate(|index_pages|::required(@storage[..length])) {
                                 |index_pages|::Allocation::Failed -> {
                                     |err|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
-                                    false
+                                    |req_outcome|::outcome_internal_failure()
                                 },
                                 |index_pages|::Allocation::Ready { index } -> {
                                     blocks? prepare_indexed(@storage[..length], move index, entry, directory, targets, request, inputs, batch, slabs, buffers)
                                 }
                             },
-                        false -> false
+                        false -> |req_outcome|::outcome_internal_failure()
                     };
                     |pages|::release(move buffer);
-                    ok
+                    outcome
                 }
             }
         }
@@ -682,7 +692,7 @@ machine prepare_indexed(
     batch: @mutable BatchWorkspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -690,7 +700,18 @@ machine prepare_indexed(
     crashes? Abort {
     mutable active: |index_pages|::Index = move index;
     let index_slots: @mutable [|prefix|::IdentitySlot] = |index_pages|::as_mut_slice(@mutable active);
-    let accepted: bool8 = blocks? prepare_snapshot(artifact, index_slots, entry, directory, targets, request, inputs, batch, slabs, buffers);
+    let accepted: |req_outcome|::CompilerRequestOutcome = blocks? prepare_snapshot(
+        artifact,
+        index_slots,
+        entry,
+        directory,
+        targets,
+        request,
+        inputs,
+        batch,
+        slabs,
+        buffers
+    );
     |index_pages|::release(move active);
     accepted
 }
@@ -706,7 +727,7 @@ machine prepare_snapshot(
     batch: @mutable BatchWorkspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -715,11 +736,11 @@ machine prepare_snapshot(
     transition |page_slabs|::allocate_emission() {
         |page_slabs|::EmissionAllocation::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            false
+            |req_outcome|::outcome_internal_failure()
         },
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
             mutable emission: |vm_pages|::PageBuffer<|executable|::Workspace> = move owned_emission;
-            let ok: bool8 = blocks? prepare_snapshot_with_emission(
+            let outcome: |req_outcome|::CompilerRequestOutcome = blocks? prepare_snapshot_with_emission(
                 artifact,
                 ids,
                 entry,
@@ -733,7 +754,7 @@ machine prepare_snapshot(
                 buffers
             );
             |page_slabs|::release_emission(move emission);
-            ok
+            outcome
         }
     }
 }
@@ -750,27 +771,27 @@ machine prepare_snapshot_with_emission(
     slabs: @mutable |page_slabs|::ProjectStorage,
     emissions: @mutable [|executable|::Workspace],
     buffers: @mutable |build|::BuildBuffers
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
     transition emissions.length > 0 {
-        false -> false,
+        false -> |req_outcome|::outcome_internal_failure(),
         true -> {
             let emission: @mutable |executable|::Workspace = @mutable emissions[0];
             let host_id: u8 = |hosted|::HostTarget::profile();
             let windows: bool8 = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
             let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
             transition {
-                request.input.saved && !|saved|::check(artifact, ids, request.input, emission) -> false,
+                request.input.saved && !|saved|::check(artifact, ids, request.input, emission) -> |req_outcome|::outcome_reject(),
                 parts.parent_end <= entry.length -> {
                     blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable batch.dirs);
                     transition batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
                         false -> {
                             report_internal_error("internal error: no output directory prepared for target");
-                            false
+                            |req_outcome|::outcome_internal_failure()
                         },
                         true -> {
                             let result: |staged|::Preparation = match batch.dirs.any_active && !request.input.saved {
@@ -787,7 +808,7 @@ machine prepare_snapshot_with_emission(
                                     false -> |inventory|::Mode::Build
                                 }
                             );
-                            let ok: bool8 = match admitted {
+                            let outcome: |req_outcome|::CompilerRequestOutcome = match admitted {
                                 |inventory|::Admission::Selected { entry as selected } ->
                                     blocks? compile_batch(
                                         artifact,
@@ -804,20 +825,23 @@ machine prepare_snapshot_with_emission(
                                         slabs,
                                         buffers
                                     ),
-                                |inventory|::Admission::Refused -> false
+                                |inventory|::Admission::Refused -> |req_outcome|::outcome_reject()
                             };
-                            let reported: bool8 = match ok && request.report_arg_index != 0 {
+                            let reported: |req_outcome|::CompilerRequestOutcome = match outcome.kind == |req_outcome|::OUTCOME_COMPLETE && request.report_arg_index != 0 {
                                 true ->
-                                    blocks? |report|::write(
-                                        request.report_arg_index,
-                                        entry,
-                                        @rows[..],
-                                        @batch.project.portable.manifest[..],
-                                        request.floor_only,
-                                        request.verify,
-                                        windows
-                                    ),
-                                false -> ok
+                                    match blocks? |report|::write(
+                                            request.report_arg_index,
+                                            entry,
+                                            @rows[..],
+                                            @batch.project.portable.manifest[..],
+                                            request.floor_only,
+                                            request.verify,
+                                            windows
+                                        ) {
+                                        true -> |req_outcome|::outcome_complete(),
+                                        false -> |req_outcome|::outcome_reject()
+                                    },
+                                false -> outcome
                             };
                             blocks? |output|::release(@rows[..], 0);
                             reported
@@ -826,7 +850,7 @@ machine prepare_snapshot_with_emission(
                 },
                 _ -> {
                     report_internal_error("internal error: invalid staged entry parent path");
-                    false
+                    |req_outcome|::outcome_internal_failure()
                 }
             }
         }
@@ -847,7 +871,7 @@ machine compile_batch(
     emission: @mutable |executable|::Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -856,13 +880,13 @@ machine compile_batch(
     transition rows.length <= 15 {
         false -> {
             report_internal_error("too many requested targets (maximum 15)");
-            false
+            |req_outcome|::outcome_internal_failure()
         },
         true -> {
             transition |frontend|::stage06_workspace_create() {
                 |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                    false
+                    |req_outcome|::outcome_internal_failure()
                 },
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
                     mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
@@ -870,11 +894,11 @@ machine compile_batch(
                         |db|::CreateOutcome::Failed -> {
                             |frontend|::stage06_workspace_release(move stage06);
                             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                            false
+                            |req_outcome|::outcome_internal_failure()
                         },
                         |db|::CreateOutcome::Ok { buffer as sized } -> {
                             mutable artifact_buf: |db|::DynamicBuffer<u8> = move sized;
-                            let ok: bool8 = blocks? compile_batch_with_artifact(
+                            let outcome: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_with_artifact(
                                 artifact,
                                 ids,
                                 rows,
@@ -893,7 +917,7 @@ machine compile_batch(
                             );
                             |db|::release::<u8>(move artifact_buf);
                             |frontend|::stage06_workspace_release(move stage06);
-                            ok
+                            outcome
                         }
                     }
                 }
@@ -918,7 +942,7 @@ machine compile_batch_with_artifact(
     artifact_buf: @mutable [u8],
     slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires rows.length <= 15
@@ -951,11 +975,11 @@ machine compile_batch_with_artifact(
             transition |db|::allocate_zeroed::<u8>(|executable|::MAX_ARTIFACT_BYTES) {
                 |db|::CreateOutcome::Failed -> {
                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                    false
+                    |req_outcome|::outcome_internal_failure()
                 },
                 |db|::CreateOutcome::Ok { buffer as sized } -> {
                     mutable retained_buf: |db|::DynamicBuffer<u8> = move sized;
-                    let ok: bool8 = blocks? compile_batch_with_workspaces(
+                    let outcome: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_with_workspaces(
                         artifact,
                         ids,
                         rows,
@@ -974,7 +998,7 @@ machine compile_batch_with_artifact(
                         buffers
                     );
                     |db|::release::<u8>(move retained_buf);
-                    ok
+                    outcome
                 }
             }
         }
@@ -998,7 +1022,7 @@ machine compile_batch_with_workspaces(
     retained_bytes: @mutable [u8],
     slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires rows.length <= 15
@@ -1008,11 +1032,11 @@ machine compile_batch_with_workspaces(
     transition |db|::allocate_zeroed::<u8>(|subject|::SUBJECT_BYTES_CAPACITY) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            false
+            |req_outcome|::outcome_internal_failure()
         },
         |db|::CreateOutcome::Ok { buffer as sized } -> {
             mutable subject_bytes: |db|::DynamicBuffer<u8> = move sized;
-            let ok: bool8 = blocks? compile_batch_with_library_bytes(
+            let outcome: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_with_library_bytes(
                 artifact,
                 ids,
                 rows,
@@ -1032,7 +1056,7 @@ machine compile_batch_with_workspaces(
                 buffers
             );
             |db|::release::<u8>(move subject_bytes);
-            ok
+            outcome
         }
     }
 }
@@ -1055,7 +1079,7 @@ machine compile_batch_with_library_bytes(
     retained_bytes: @mutable [u8],
     slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires rows.length <= 15
@@ -1065,11 +1089,11 @@ machine compile_batch_with_library_bytes(
     transition |db|::allocate_zeroed::<u8>(|bundled|::LIBRARY_BYTES_CAPACITY) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-            false
+            |req_outcome|::outcome_internal_failure()
         },
         |db|::CreateOutcome::Ok { buffer as sized } -> {
             mutable library_bytes: |db|::DynamicBuffer<u8> = move sized;
-            let ok: bool8 = blocks? compile_batch_with_subject(
+            let outcome: |req_outcome|::CompilerRequestOutcome = blocks? compile_batch_with_subject(
                 artifact,
                 ids,
                 rows,
@@ -1090,7 +1114,7 @@ machine compile_batch_with_library_bytes(
                 buffers
             );
             |db|::release::<u8>(move library_bytes);
-            ok
+            outcome
         }
     }
 }
@@ -1114,7 +1138,7 @@ machine compile_batch_with_subject(
     retained_bytes: @mutable [u8],
     slabs: @mutable |page_slabs|::ProjectStorage,
     buffers: @mutable |build|::BuildBuffers
-) -> bool8
+) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires rows.length <= 15
@@ -1203,9 +1227,13 @@ machine compile_batch_with_subject(
         false -> {}
     };
     transition {
-        count > 0 -> false,
-        request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> blocks? |build|::save_portable(project, @retained_bytes[..], @rows[..], request.psi),
-        _ -> true
+        count > 0 -> |req_outcome|::outcome_reject(),
+        request.mode in |compile|::ProjectBuildModeKind::EmitPsi ->
+            match blocks? |build|::save_portable(project, @retained_bytes[..], @rows[..], request.psi) {
+                true -> |req_outcome|::outcome_complete(),
+                false -> |req_outcome|::outcome_reject()
+            },
+        _ -> |req_outcome|::outcome_complete()
     }
 }
 

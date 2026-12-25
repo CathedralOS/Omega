@@ -1,0 +1,1408 @@
+// Retain Build settings (x86_deployment_features, subsystem, identifier,
+// elf_interpreter, cpu_features) while the returned interpreter root is live.
+// Mirrors `source-rust/subsystems/compiler/build/settings/settings.rs`.
+// Variable-length bytes (identifier and ELF interpreter paths) are written into
+// the caller's `product_text` buffer immediately after the retained product name.
+
+use activation/record_fields.omg as record;
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/features/cpu_feature_policies.omg as cfp;
+use {backend_target}/features/x86_features.omg as xf;
+use {backend_target}/features/simd_features.omg as sf;
+use {backend_target}/image/elf_loader.omg as el;
+use {compiler_build_inputs_build_value}/configuration.omg as build_config;
+use {compiler_build_inputs_build_value}/cpu_features.omg as cpu_cfg;
+use {compiler_build_settings}/normalized_settings.omg as ns;
+use {compiler_build_settings}/settings_extract.omg as extract;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {wire}/codec_bytes.omg as bytes;
+use {wire}/record_views.omg as views;
+
+public const READ_OK: u8 = 0u8;
+public const READ_INVALID: u8 = 1u8;
+public const READ_CAPACITY: u8 = 2u8;
+
+// Bit masks matching `settings.rs::SettingField::mask`.
+public const MASK_X86_DEPLOYMENT_FEATURES: u8 = 1u8;
+public const MASK_SUBSYSTEM: u8 = 2u8;
+public const MASK_IDENTIFIER: u8 = 4u8;
+public const MASK_ELF_INTERPRETER: u8 = 8u8;
+public const MASK_TESTS: u8 = 16u8;
+public const MASK_PROOF: u8 = 32u8;
+public const MASK_OPTIMIZATIONS: u8 = 64u8;
+public const MASK_CPU_FEATURES: u8 = 128u8;
+
+const REQUIRED_SETTINGS_MASK: u8 = MASK_X86_DEPLOYMENT_FEATURES | MASK_SUBSYSTEM | MASK_OPTIMIZATIONS;
+
+public data TextSpan [copy] {
+    offset: u64;
+    length: u64;
+}
+
+public data Settings [copy] {
+    seen_mask: u8;
+    has_x86_claim: bool8;
+    x86_claim: u8;
+    has_subsystem: bool8;
+    application_intent: u8;
+    subsystem: u16;
+    has_identifier: bool8;
+    identifier: TextSpan;
+    has_elf_interpreter_arm64: bool8;
+    elf_interpreter_arm64: TextSpan;
+    has_elf_interpreter_x64: bool8;
+    elf_interpreter_x64: TextSpan;
+    cpu_feature_row_count: u64;
+}
+
+public data Selection [copy] {
+    valid: bool8;
+    seen_mask: u8;
+    has_x86_claim: bool8;
+    x86_identity: u64;
+    x86_type: u64;
+    has_subsystem: bool8;
+    subsystem_identity: u64;
+    subsystem_type: u64;
+    has_identifier: bool8;
+    identifier_identity: u64;
+    identifier_field: |fields|::FieldDeclaration;
+    has_elf_interpreter: bool8;
+    elf_identity: u64;
+    elf_arm64_identity: u64;
+    elf_arm64_field: |fields|::FieldDeclaration;
+    elf_x64_identity: u64;
+    elf_x64_field: |fields|::FieldDeclaration;
+    has_cpu_features: bool8;
+    cpu_identity: u64;
+    cpu_type: u64;
+}
+
+public machine defaults(
+) -> Settings {
+    Settings {
+        seen_mask: 0u8,
+        has_x86_claim: false,
+        x86_claim: |ns|::X86_CLAIM_BASELINE,
+        has_subsystem: false,
+        application_intent: |tp|::INTENT_CONSOLE,
+        subsystem: |ns|::DEFAULT_PE_SUBSYSTEM,
+        has_identifier: false,
+        identifier: TextSpan { .. },
+        has_elf_interpreter_arm64: false,
+        elf_interpreter_arm64: TextSpan { .. },
+        has_elf_interpreter_x64: false,
+        elf_interpreter_x64: TextSpan { .. },
+        cpu_feature_row_count: 0u64
+    }
+}
+
+public machine absent(
+) -> Selection {
+    Selection { valid: true, .. }
+}
+
+// Mirrors `settings.rs:172-183`: a receiver with zero recognized setting fields
+// uses defaults, while any partial settings record must declare
+// `x86_deployment_features`, `subsystem`, and `optimizations`.
+public machine settings_record_complete(
+    seen_mask: u8
+) -> bool8 {
+    seen_mask == 0u8 || (seen_mask & REQUIRED_SETTINGS_MASK) == REQUIRED_SETTINGS_MASK
+}
+
+public machine x86_claim_variant_name(
+    claim: u8
+) -> @[u8] {
+    match claim {
+        0u8 -> "Baseline",
+        1u8 -> "AvxFma3",
+        2u8 -> "AvxVnni",
+        3u8 -> "AvxFma3AvxVnni",
+        4u8 -> "AesNi",
+        5u8 -> "ShaNi",
+        6u8 -> "AesNiShaNi",
+        7u8 -> "CompareExchange16Bytes",
+        8u8 -> "Avx512Vnni",
+        9u8 -> "Avx512F",
+        _ -> ""
+    }
+}
+
+public machine subsystem_variant_name(
+    intent: u8,
+    subsystem: u16
+) -> @[u8] {
+    transition {
+        intent == |tp|::INTENT_CONSOLE && subsystem == 3u16 -> "Console",
+        intent == |tp|::INTENT_GUI && subsystem == 2u16 -> "Gui",
+        intent == |tp|::INTENT_NONE && subsystem == 10u16 -> "EfiApplication",
+        _ -> "Unspecified"
+    }
+}
+
+machine field_name_span(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    identity: u32
+) -> |views|::FieldSpan {
+    let index: u64 = identity as u64;
+    transition index > 0u64 && index < identities.length {
+        false -> |views|::FieldSpan { .. },
+        true -> {
+            let slot: |prefix|::IdentitySlot = identities[index];
+            transition slot.start < slot.end && slot.end <= semantic.length {
+                true -> |views|::FieldSpan { offset: slot.start, length: slot.end - slot.start },
+                false -> |views|::FieldSpan { .. }
+            }
+        }
+    }
+}
+
+machine setting_mask_bit(
+    tag: u8
+) -> u8 {
+    match tag {
+        1u8 -> MASK_SUBSYSTEM,
+        2u8 -> MASK_IDENTIFIER,
+        3u8 -> MASK_OPTIMIZATIONS,
+        4u8 -> MASK_X86_DEPLOYMENT_FEATURES,
+        5u8 -> MASK_ELF_INTERPRETER,
+        6u8 -> MASK_TESTS,
+        7u8 -> MASK_PROOF,
+        8u8 -> MASK_CPU_FEATURES,
+        _ -> 0u8
+    }
+}
+
+machine is_sum_shape(
+    records: @[|catalog|::StructuralRow],
+    type_id: u64
+) -> bool8 {
+    let pos: u64 = |catalog|::structural_type_position(records, type_id);
+    transition pos >= records.length {
+        true -> false,
+        false -> {
+            let shape: u8 = records[pos].header.shape.shape_tag;
+            !records[pos].header.shape.declares_requires && !records[pos].header.owns_linear_claim && (shape == |types|::TAG_SUM || shape == |types|::TAG_SUM_WITH_REQUIRES)
+        }
+    }
+}
+
+machine is_plain_record_shape(
+    records: @[|catalog|::StructuralRow],
+    type_id: u64
+) -> bool8 {
+    let pos: u64 = |catalog|::structural_type_position(records, type_id);
+    transition pos >= records.length {
+        true -> false,
+        false -> {
+            let shape: u8 = records[pos].header.shape.shape_tag;
+            |types|::is_record_storage_tag(shape)
+        }
+    }
+}
+
+machine is_valid_byte_field(
+    records: @[|catalog|::StructuralRow],
+    field: @|fields|::FieldDeclaration
+) -> bool8 {
+    transition field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT {
+        true -> false,
+        false ->
+            match field.field_type {
+                |fields|::FieldType::ByteSequence { carrier } ->
+                    field.header.has_inline_carrier && (carrier.tag == |fields|::TAG_CARRIER_BORROWED_VIEW || carrier.tag == |fields|::TAG_CARRIER_BOUNDED_OWNED
+                        || carrier.tag == |fields|::TAG_CARRIER_BOUNDED_VIEW) && (carrier.access == |fields|::TAG_ACCESS_SHARED_BORROW || carrier.access == |fields|::TAG_ACCESS_OWNED),
+                |fields|::FieldType::Structural { type_id } -> {
+                    let pos: u64 = |catalog|::structural_type_position(records, type_id);
+                    transition pos >= records.length {
+                        true -> false,
+                        false -> records[pos].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
+machine is_plain_field_type(
+    records: @[|catalog|::StructuralRow],
+    field: @|fields|::FieldDeclaration
+) -> bool8 {
+    transition field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT {
+        true -> false,
+        false ->
+            match field.field_type {
+                |fields|::FieldType::Scalar { .. } -> true,
+                |fields|::FieldType::ByteSequence { .. } -> true,
+                |fields|::FieldType::IeeeFloat { .. } -> true,
+                |fields|::FieldType::BoundedInteger { .. } -> true,
+                |fields|::FieldType::Structural { type_id } -> {
+                    let pos: u64 = |catalog|::structural_type_position(records, type_id);
+                    transition pos >= records.length {
+                        true -> false,
+                        false -> {
+                            let shape: u8 = records[pos].header.shape.shape_tag;
+                            |types|::is_record_storage_tag(shape) || shape == |types|::TAG_SUM || shape == |types|::TAG_SUM_WITH_REQUIRES || shape == |types|::TAG_PRIMITIVE_SCALAR
+                                || shape == |types|::TAG_BYTE_SEQUENCE || shape == |types|::TAG_FIXED_ARRAY
+                        }
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
+public machine select(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    receiver: u64
+) -> Selection {
+    let pos: u64 = |catalog|::structural_type_position(records, receiver);
+    transition pos >= records.length || !|types|::is_record_storage_tag(records[pos].header.shape.shape_tag) {
+        true -> Selection { valid: false, .. },
+        false -> {
+            let row: |catalog|::StructuralRow = records[pos];
+            let decl: |catalog|::DeclarationFields = |catalog|::declaration_fields(semantic, row);
+            transition decl.fields_start == 0u64 || row.payload_end > semantic.length || decl.fields_start > row.payload_end {
+                true -> Selection { valid: false, .. },
+                false -> {
+                    mutable out: Selection = Selection { valid: true, .. };
+                    match walk_fields(semantic, identities, records, @semantic[..row.payload_end], decl.fields_start, decl.field_count, @mutable out) {
+                        true -> out,
+                        false -> Selection { valid: false, .. }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_fields(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        records: @[|catalog|::StructuralRow],
+        bytes_slice: @[u8],
+        offset: u64,
+        remaining: u64,
+        out: @mutable Selection
+    ) -> bool8
+        terminates by remaining {
+        mutable field: |fields|::FieldDeclaration;
+        transition {
+            remaining == 0u64 -> true,
+            |fields|::decode_field(bytes_slice, offset, @mutable field) != |codec|::CODEC_OK -> false,
+            _ -> {
+                let name_span: |views|::FieldSpan = field_name_span(semantic, identities, field.header.identity);
+                transition name_span.length == 0u64 || name_span.offset > semantic.length || name_span.length > semantic.length - name_span.offset {
+                    true -> false,
+                    false -> {
+                        let name: @[u8] = @semantic[name_span.offset..name_span.offset + name_span.length];
+                        let tag: u8 = |extract|::classify_plain_setting_field(name);
+                        let bit: u8 = setting_mask_bit(tag);
+                        let next_offset: u64 = field.end;
+                        transition {
+                            bit == 0u8 -> walk_fields(semantic, identities, records, bytes_slice, next_offset, remaining - 1u64, out),
+                            (out.seen_mask & bit) != 0u8 -> false,
+                            field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
+                            field.header.identity == 0u32 -> false,
+                            _ -> {
+                                out.seen_mask = out.seen_mask | bit;
+                                match record_setting(semantic, identities, records, tag, @field, out) {
+                                    true -> walk_fields(semantic, identities, records, bytes_slice, next_offset, remaining - 1u64, out),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine record_setting(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        records: @[|catalog|::StructuralRow],
+        tag: u8,
+        field: @|fields|::FieldDeclaration,
+        out: @mutable Selection
+    ) -> bool8 {
+        match tag {
+            4u8 -> {
+                match field.field_type {
+                    |fields|::FieldType::Structural { type_id } ->
+                        match is_sum_shape(records, type_id) {
+                            true -> {
+                                out.has_x86_claim = true;
+                                out.x86_identity = field.header.identity as u64;
+                                out.x86_type = type_id;
+                                true
+                            },
+                            false -> false
+                        },
+                    _ -> false
+                }
+            },
+            1u8 -> {
+                match field.field_type {
+                    |fields|::FieldType::Structural { type_id } ->
+                        match is_sum_shape(records, type_id) {
+                            true -> {
+                                out.has_subsystem = true;
+                                out.subsystem_identity = field.header.identity as u64;
+                                out.subsystem_type = type_id;
+                                true
+                            },
+                            false -> false
+                        },
+                    _ -> false
+                }
+            },
+            2u8 ->
+                match is_valid_byte_field(records, field) {
+                    true -> {
+                        out.has_identifier = true;
+                        out.identifier_identity = field.header.identity as u64;
+                        out.identifier_field = $field;
+                        true
+                    },
+                    false -> false
+                },
+            5u8 ->
+                match field.field_type {
+                    |fields|::FieldType::Structural { type_id } ->
+                        match is_plain_record_shape(records, type_id) {
+                            true -> {
+                                out.has_elf_interpreter = true;
+                                out.elf_identity = field.header.identity as u64;
+                                select_elf_fields(semantic, identities, records, type_id, out)
+                            },
+                            false -> false
+                        },
+                    _ -> false
+                },
+            8u8 ->
+                match field.field_type {
+                    |fields|::FieldType::Structural { type_id } ->
+                        match is_plain_record_shape(records, type_id) {
+                            true -> {
+                                out.has_cpu_features = true;
+                                out.cpu_identity = field.header.identity as u64;
+                                out.cpu_type = type_id;
+                                true
+                            },
+                            false -> false
+                        },
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine select_elf_fields(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        records: @[|catalog|::StructuralRow],
+        record_type: u64,
+        out: @mutable Selection
+    ) -> bool8 {
+        let pos: u64 = |catalog|::structural_type_position(records, record_type);
+        transition pos >= records.length {
+            true -> false,
+            false -> {
+                let row: |catalog|::StructuralRow = records[pos];
+                let decl: |catalog|::DeclarationFields = |catalog|::declaration_fields(semantic, row);
+                transition decl.fields_start == 0u64 || row.payload_end > semantic.length || decl.fields_start > row.payload_end {
+                    true -> false,
+                    false -> walk_elf(semantic, identities, records, @semantic[..row.payload_end], decl.fields_start, decl.field_count, out)
+                }
+            }
+        }
+    }
+
+    machine walk_elf(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        records: @[|catalog|::StructuralRow],
+        bytes_slice: @[u8],
+        offset: u64,
+        remaining: u64,
+        out: @mutable Selection
+    ) -> bool8
+        terminates by remaining {
+        mutable field: |fields|::FieldDeclaration;
+        transition {
+            remaining == 0u64 -> true,
+            |fields|::decode_field(bytes_slice, offset, @mutable field) != |codec|::CODEC_OK -> false,
+            !is_plain_field_type(records, @field) -> false,
+            _ -> {
+                let name_span: |views|::FieldSpan = field_name_span(semantic, identities, field.header.identity);
+                transition name_span.length == 0u64 || name_span.offset > semantic.length || name_span.length > semantic.length - name_span.offset {
+                    true -> false,
+                    false -> {
+                        let name: @[u8] = @semantic[name_span.offset..name_span.offset + name_span.length];
+                        let next_offset: u64 = field.end;
+                        transition {
+                            |tp|::bytes_eq(name, "linux_arm64") ->
+                                match out.elf_arm64_identity == 0u64 && is_valid_byte_field(records, @field) {
+                                    true -> {
+                                        out.elf_arm64_identity = field.header.identity as u64;
+                                        out.elf_arm64_field = field;
+                                        walk_elf(semantic, identities, records, bytes_slice, next_offset, remaining - 1u64, out)
+                                    },
+                                    false -> false
+                                },
+                            |tp|::bytes_eq(name, "linux_x86_64") ->
+                                match out.elf_x64_identity == 0u64 && is_valid_byte_field(records, @field) {
+                                    true -> {
+                                        out.elf_x64_identity = field.header.identity as u64;
+                                        out.elf_x64_field = field;
+                                        walk_elf(semantic, identities, records, bytes_slice, next_offset, remaining - 1u64, out)
+                                    },
+                                    false -> false
+                                },
+                            _ -> walk_elf(semantic, identities, records, bytes_slice, next_offset, remaining - 1u64, out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_case_label(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    identity: u32
+) -> |views|::FieldSpan {
+    let index: u64 = identity as u64;
+    transition index == 0u64 || index >= identities.length {
+        true -> |views|::FieldSpan { .. },
+        false -> {
+            let full: |prefix|::IdentitySlot = identities[index];
+            transition full.start >= full.end || full.end > semantic.length {
+                true -> |views|::FieldSpan { .. },
+                false -> {
+                    let start: u64 = last_component(@semantic[full.start..full.end], full.end - full.start);
+                    |views|::FieldSpan {
+                        offset: full.start + start,
+                        length: full.end - full.start - start
+                    }
+                }
+            }
+        }
+    }
+
+    machine last_component(
+        name: @[u8],
+        end: u64
+    ) -> u64
+        requires end <= name.length
+        ensures result <= end
+        terminates by end {
+        transition {
+            end < 2u64 -> 0u64,
+            name[end - 1u64] == 58u8 && name[end - 2u64] == 58u8 -> end,
+            _ -> last_component(name, end - 1u64)
+        }
+    }
+}
+
+machine copy_byte_field(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    root: u64,
+    path: |storage|::PathKey,
+    product_text: @mutable [u8],
+    cursor: u64,
+    out_span: @mutable TextSpan,
+    out_present: @mutable bool8
+) -> u8
+    requires cursor <= product_text.length {
+    let stored: |storage|::PlaceLookupResult = |storage|::byte_field_get(vm, root, path);
+    $out_present = false;
+    $out_span = TextSpan { .. };
+    transition !stored.found {
+        true -> READ_OK,
+        false -> {
+            let binding: |storage|::PlaceBinding = stored.binding;
+            transition binding.access != |tags|::ACCESS_SHARED_BORROW && binding.access != |tags|::ACCESS_OWNED {
+                true -> READ_INVALID,
+                false ->
+                    match binding.kind {
+                        |storage|::PLACE_BYTES_SEMANTIC -> copy_from_backing(semantic, binding, product_text, cursor, out_span, out_present),
+                        |storage|::PLACE_BYTES_ARENA ->
+                            match vm.byte_arena_used <= vm.byte_arena.length {
+                                true -> copy_from_backing(|storage|::committed_arena(vm), binding, product_text, cursor, out_span, out_present),
+                                false -> READ_INVALID
+                            },
+                        _ -> READ_INVALID
+                    }
+            }
+        }
+    }
+
+    machine copy_from_backing(
+        backing: @[u8],
+        binding: |storage|::PlaceBinding,
+        product_text: @mutable [u8],
+        cursor: u64,
+        out_span: @mutable TextSpan,
+        out_present: @mutable bool8
+    ) -> u8
+        requires cursor <= product_text.length {
+        let start: u64 = binding.offset;
+        let length: u64 = binding.len;
+        transition length > binding.cap || start > backing.length || length > backing.length - start {
+            true -> READ_INVALID,
+            false -> {
+                transition length == 0u64 {
+                    true -> READ_OK,
+                    false -> {
+                        let source: @[u8] = @backing[start..start + length];
+                        transition !|bytes|::write_bytes(@mutable product_text[cursor..], 0u64, source).ok {
+                            true -> READ_CAPACITY,
+                            false -> {
+                                $out_present = true;
+                                $out_span = TextSpan { offset: cursor, length: length };
+                                READ_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    selection: Selection,
+    product_text: @mutable [u8],
+    initial_offset: u64,
+    output: @mutable Settings
+) -> u8 {
+    $output = defaults();
+    transition {
+        !selection.valid -> READ_INVALID,
+        initial_offset > product_text.length -> READ_CAPACITY,
+        _ -> {
+            output.seen_mask = selection.seen_mask;
+            let x86_status: u8 = read_x86_claim(vm, semantic, identities, records, root, selection, output);
+            transition x86_status != READ_OK {
+                true -> x86_status,
+                false -> {
+                    let sub_status: u8 = read_subsystem(vm, semantic, identities, records, root, selection, output);
+                    transition sub_status != READ_OK {
+                        true -> sub_status,
+                        false -> {
+                            mutable cursor: u64 = initial_offset;
+                            let id_status: u8 = read_identifier(vm, semantic, root, selection, product_text, @mutable cursor, output);
+                            transition id_status != READ_OK {
+                                true -> id_status,
+                                false -> {
+                                    let elf_status: u8 = read_elf_interpreters(vm, semantic, root, selection, product_text, @mutable cursor, output);
+                                    transition elf_status != READ_OK {
+                                        true -> elf_status,
+                                        false -> read_cpu_features(vm, semantic, identities, records, root, selection, output)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_x86_claim(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    selection: Selection,
+    output: @mutable Settings
+) -> u8 {
+    transition !selection.has_x86_claim {
+        true -> READ_OK,
+        false -> {
+            let path: |storage|::PathKey = |record|::member(|storage|::empty_path(), selection.x86_identity);
+            let active: |storage|::CaseLookupResult = |storage|::case_get(vm, root, path);
+            transition !active.found || active.case_id == 0u64 {
+                true -> READ_INVALID,
+                false -> read_x86_claim_case(semantic, identities, records, selection.x86_type, active.case_id, output)
+            }
+        }
+    }
+}
+
+machine read_x86_claim_case(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    type_id: u64,
+    case_id: u64,
+    output: @mutable Settings
+) -> u8 {
+    match |catalog|::find_case(semantic, records, type_id, case_id) {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
+            transition field_count != 0u64 {
+                true -> READ_INVALID,
+                false -> decode_x86_case_label(semantic, identities, identity, output)
+            }
+        },
+        _ -> READ_INVALID
+    }
+}
+
+machine decode_x86_case_label(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    identity: u32,
+    output: @mutable Settings
+) -> u8 {
+    let label: |views|::FieldSpan = read_case_label(semantic, identities, identity);
+    transition label.length == 0u64 || label.offset > semantic.length || label.length > semantic.length - label.offset {
+        true -> READ_INVALID,
+        false -> {
+            let decoded: |build_config|::X86ClaimDecodeResult = |build_config|::decode_x86_deployment_claim(
+                @semantic[label.offset..label.offset + label.length],
+                false
+            );
+            transition decoded.status != |build_config|::CONFIG_OK {
+                true -> READ_INVALID,
+                false -> {
+                    output.has_x86_claim = true;
+                    output.x86_claim = decoded.claim;
+                    READ_OK
+                }
+            }
+        }
+    }
+}
+
+machine read_subsystem(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    selection: Selection,
+    output: @mutable Settings
+) -> u8 {
+    transition !selection.has_subsystem {
+        true -> READ_OK,
+        false -> {
+            let path: |storage|::PathKey = |record|::member(|storage|::empty_path(), selection.subsystem_identity);
+            let active: |storage|::CaseLookupResult = |storage|::case_get(vm, root, path);
+            transition !active.found || active.case_id == 0u64 {
+                true -> READ_INVALID,
+                false -> read_subsystem_case(vm, semantic, identities, records, root, path, selection.subsystem_type, active.case_id, output)
+            }
+        }
+    }
+}
+
+machine apply_subsystem_decode(
+    decoded: |build_config|::SubsystemDecodeResult,
+    output: @mutable Settings
+) -> u8 {
+    transition decoded.status != |build_config|::CONFIG_OK {
+        true -> READ_INVALID,
+        false -> {
+            output.has_subsystem = true;
+            output.application_intent = decoded.application_intent;
+            output.subsystem = decoded.subsystem;
+            READ_OK
+        }
+    }
+}
+
+machine read_subsystem_case(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    path: |storage|::PathKey,
+    subsystem_type: u64,
+    case_id: u64,
+    output: @mutable Settings
+) -> u8 {
+    let found: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, subsystem_type, case_id);
+    match found {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
+            let label: |views|::FieldSpan = read_case_label(semantic, identities, identity);
+            transition label.length == 0u64 || label.offset > semantic.length || label.length > semantic.length - label.offset {
+                true -> READ_INVALID,
+                false -> {
+                    let variant: @[u8] = @semantic[label.offset..label.offset + label.length];
+                    transition field_count == 0u64 {
+                        true -> apply_subsystem_decode(|build_config|::decode_subsystem(variant, false, 0i64), output),
+                        false -> read_unspecified_subsystem(vm, semantic, identities, records, root, path, found, field_count, variant, output)
+                    }
+                }
+            }
+        },
+        _ -> READ_INVALID
+    }
+}
+
+machine read_unspecified_subsystem(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    path: |storage|::PathKey,
+    found: |catalog|::CaseLookup,
+    field_count: u64,
+    variant: @[u8],
+    output: @mutable Settings
+) -> u8 {
+    transition field_count != 1u64 || !|tp|::bytes_eq(variant, "Unspecified") {
+        true -> READ_INVALID,
+        false ->
+            match |catalog|::find_case_field(semantic, identities, found, "value") {
+                |catalog|::NamedField::Found { value } -> read_unspecified_value(vm, records, root, path, @value, variant, output),
+                _ -> READ_INVALID
+            }
+    }
+}
+
+machine read_unspecified_value(
+    vm: @|storage|::InterpreterState,
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    path: |storage|::PathKey,
+    value: @|fields|::FieldDeclaration,
+    variant: @[u8],
+    output: @mutable Settings
+) -> u8 {
+    transition value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || !is_plain_field_type(records, value) {
+        true -> READ_INVALID,
+        false -> {
+            let value_path: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE_FIELD, value.header.identity as u64);
+            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, value_path);
+            transition !cell.found || cell.val.tag != |values|::VAL_INT || cell.val.hi != 0u64 || cell.val.sign != |places|::INT_WIRE_UNSIGNED
+                    || cell.val.lo > 65535u64 {
+                true -> READ_INVALID,
+                false -> apply_subsystem_decode(|build_config|::decode_subsystem(variant, true, cell.val.lo as i64), output)
+            }
+        }
+    }
+}
+
+machine read_identifier(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    root: u64,
+    selection: Selection,
+    product_text: @mutable [u8],
+    cursor: @mutable u64,
+    output: @mutable Settings
+) -> u8 {
+    transition {
+        !selection.has_identifier -> READ_OK,
+        $cursor > product_text.length -> READ_CAPACITY,
+        _ -> {
+            let path: |storage|::PathKey = |record|::member(|storage|::empty_path(), selection.identifier_identity);
+            mutable span: TextSpan;
+            mutable present: bool8;
+            let copy_status: u8 = copy_byte_field(vm, semantic, root, path, product_text, $cursor, @mutable span, @mutable present);
+            transition {
+                copy_status != READ_OK -> copy_status,
+                !present -> READ_OK,
+                _ -> decode_identifier_span(product_text, span, cursor, output)
+            }
+        }
+    }
+}
+
+machine decode_identifier_span(
+    product_text: @mutable [u8],
+    span: TextSpan,
+    cursor: @mutable u64,
+    output: @mutable Settings
+) -> u8 {
+    transition span.offset > product_text.length || span.length > product_text.length - span.offset {
+        true -> READ_CAPACITY,
+        false -> {
+            let decoded: |build_config|::IdentifierDecodeResult = |build_config|::decode_application_identifier(
+                true,
+                @product_text[span.offset..span.offset + span.length]
+            );
+            transition decoded.status != |build_config|::CONFIG_OK {
+                true -> READ_INVALID,
+                false -> {
+                    output.has_identifier = decoded.has_identifier;
+                    output.identifier = span;
+                    $cursor = span.offset + span.length;
+                    READ_OK
+                }
+            }
+        }
+    }
+}
+
+machine read_elf_interpreters(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    root: u64,
+    selection: Selection,
+    product_text: @mutable [u8],
+    cursor: @mutable u64,
+    output: @mutable Settings
+) -> u8 {
+    transition !selection.has_elf_interpreter {
+        true -> READ_OK,
+        false -> {
+            let parent: |storage|::PathKey = |record|::member(|storage|::empty_path(), selection.elf_identity);
+            let arm_status: u8 = read_one_elf(
+                vm,
+                semantic,
+                root,
+                parent,
+                selection.elf_arm64_identity,
+                |tp|::PROFILE_LINUX_ARM64,
+                product_text,
+                cursor,
+                @mutable output.has_elf_interpreter_arm64,
+                @mutable output.elf_interpreter_arm64
+            );
+            transition arm_status != READ_OK {
+                true -> arm_status,
+                false ->
+                    read_one_elf(
+                        vm,
+                        semantic,
+                        root,
+                        parent,
+                        selection.elf_x64_identity,
+                        |tp|::PROFILE_LINUX_X64,
+                        product_text,
+                        cursor,
+                        @mutable output.has_elf_interpreter_x64,
+                        @mutable output.elf_interpreter_x64
+                    )
+            }
+        }
+    }
+}
+
+machine read_one_elf(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    root: u64,
+    parent: |storage|::PathKey,
+    field_identity: u64,
+    target_profile: u8,
+    product_text: @mutable [u8],
+    cursor: @mutable u64,
+    out_present: @mutable bool8,
+    out_span: @mutable TextSpan
+) -> u8 {
+    transition {
+        field_identity == 0u64 -> READ_OK,
+        $cursor > product_text.length -> READ_CAPACITY,
+        _ -> {
+            let path: |storage|::PathKey = |record|::member(parent, field_identity);
+            mutable span: TextSpan;
+            mutable present: bool8;
+            let copy_status: u8 = copy_byte_field(vm, semantic, root, path, product_text, $cursor, @mutable span, @mutable present);
+            transition {
+                copy_status != READ_OK -> copy_status,
+                !present -> READ_OK,
+                _ -> decode_elf_span(product_text, span, target_profile, cursor, out_present, out_span)
+            }
+        }
+    }
+}
+
+machine decode_elf_span(
+    product_text: @mutable [u8],
+    span: TextSpan,
+    target_profile: u8,
+    cursor: @mutable u64,
+    out_present: @mutable bool8,
+    out_span: @mutable TextSpan
+) -> u8 {
+    transition span.offset > product_text.length || span.length > product_text.length - span.offset {
+        true -> READ_CAPACITY,
+        false -> {
+            let plan: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan(
+                @product_text[span.offset..span.offset + span.length],
+                target_profile
+            );
+            transition plan.error != |el|::ELF_LOADER_OK {
+                true -> READ_INVALID,
+                false -> {
+                    $out_present = true;
+                    $out_span = span;
+                    $cursor = span.offset + span.length;
+                    READ_OK
+                }
+            }
+        }
+    }
+}
+
+machine read_cpu_features(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    selection: Selection,
+    output: @mutable Settings
+) -> u8 {
+    transition !selection.has_cpu_features {
+        true -> READ_OK,
+        false -> {
+            let pos: u64 = |catalog|::structural_type_position(records, selection.cpu_type);
+            transition pos >= records.length {
+                true -> READ_INVALID,
+                false -> {
+                    let row: |catalog|::StructuralRow = records[pos];
+                    let decl: |catalog|::DeclarationFields = |catalog|::declaration_fields(semantic, row);
+                    transition decl.fields_start == 0u64 || row.payload_end > semantic.length || decl.fields_start > row.payload_end {
+                        true -> READ_INVALID,
+                        false -> {
+                            let parent: |storage|::PathKey = |record|::member(|storage|::empty_path(), selection.cpu_identity);
+                            let preset: u8 = match output.has_x86_claim {
+                                true -> output.x86_claim,
+                                false -> |ns|::X86_CLAIM_BASELINE
+                            };
+                            walk_cpu_rows(
+                                vm,
+                                semantic,
+                                identities,
+                                records,
+                                root,
+                                parent,
+                                preset,
+                                @semantic[..row.payload_end],
+                                decl.fields_start,
+                                decl.field_count,
+                                output
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_cpu_rows(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    parent: |storage|::PathKey,
+    preset: u8,
+    bytes_slice: @[u8],
+    offset: u64,
+    remaining: u64,
+    output: @mutable Settings
+) -> u8
+    terminates by remaining {
+    mutable field: |fields|::FieldDeclaration;
+    transition {
+        remaining == 0u64 -> READ_OK,
+        |fields|::decode_field(bytes_slice, offset, @mutable field) != |codec|::CODEC_OK -> READ_INVALID,
+        !is_plain_field_type(records, @field) -> READ_INVALID,
+        _ -> {
+            let name_span: |views|::FieldSpan = field_name_span(semantic, identities, field.header.identity);
+            transition name_span.length == 0u64 || name_span.offset > semantic.length || name_span.length > semantic.length - name_span.offset {
+                true -> READ_INVALID,
+                false -> {
+                    let row_status: u8 = read_cpu_row_for_name(
+                        vm,
+                        semantic,
+                        identities,
+                        records,
+                        root,
+                        parent,
+                        preset,
+                        @semantic[name_span.offset..name_span.offset + name_span.length],
+                        @field,
+                        output
+                    );
+                    transition row_status != READ_OK {
+                        true -> row_status,
+                        false -> walk_cpu_rows(vm, semantic, identities, records, root, parent, preset, bytes_slice, field.end, remaining - 1u64, output)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_cpu_row_for_name(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    parent: |storage|::PathKey,
+    preset: u8,
+    target_name: @[u8],
+    field: @|fields|::FieldDeclaration,
+    output: @mutable Settings
+) -> u8 {
+    let profile: u8 = |tp|::profile_from_target_name(target_name);
+    let baseline: |sf|::TargetBaselineFeatures = |sf|::target_profile_baseline_features(profile);
+    transition profile == |tp|::PROFILE_NONE || baseline.kind == |sf|::BASELINE_KIND_NONE || field.header.identity == 0u32 {
+        true -> READ_INVALID,
+        false ->
+            read_single_cpu_row(
+                vm,
+                semantic,
+                identities,
+                records,
+                root,
+                |record|::member(parent, field.header.identity as u64),
+                profile,
+                baseline.kind,
+                preset,
+                field,
+                output
+            )
+    }
+}
+
+machine read_single_cpu_row(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    row_path: |storage|::PathKey,
+    profile: u8,
+    architecture: u8,
+    preset: u8,
+    field: @|fields|::FieldDeclaration,
+    output: @mutable Settings
+) -> u8 {
+    match field.field_type {
+        |fields|::FieldType::Structural { type_id } -> {
+            let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, type_id);
+            transition shape.element == 0u64 || !is_sum_shape(records, shape.element) {
+                true -> READ_INVALID,
+                false ->
+                    apply_cpu_overrides(vm, semantic, identities, records, root, row_path, shape.element, shape.extent, profile, architecture, preset, output)
+            }
+        },
+        _ -> READ_INVALID
+    }
+}
+
+machine apply_cpu_overrides(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    row_path: |storage|::PathKey,
+    element_type: u64,
+    extent: u64,
+    profile: u8,
+    architecture: u8,
+    preset: u8,
+    output: @mutable Settings
+) -> u8 {
+    mutable overrides: [|cfp|::CpuFeatureOverride; |xf|::X86_FEATURE_COUNT];
+    mutable override_count: u64 = 0u64;
+    let scan_status: u8 = scan_cpu_array(
+        vm,
+        semantic,
+        identities,
+        records,
+        root,
+        row_path,
+        element_type,
+        architecture,
+        0u64,
+        extent,
+        @mutable overrides[..],
+        @mutable override_count
+    );
+    transition {
+        scan_status != READ_OK -> scan_status,
+        override_count == 0u64 -> READ_OK,
+        override_count > overrides.length -> READ_INVALID,
+        _ -> {
+            let preset_features: |xf|::X86FeatureSet = |ns|::x86_deployment_claim_features(preset, profile);
+            let resolved: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(profile, preset_features, @overrides[0u64..override_count]);
+            transition resolved.error != |cfp|::CPU_POLICY_ERR_NONE {
+                true -> READ_INVALID,
+                false -> {
+                    output.cpu_feature_row_count = output.cpu_feature_row_count +| 1u64;
+                    READ_OK
+                }
+            }
+        }
+    }
+}
+
+machine scan_cpu_array(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    row_path: |storage|::PathKey,
+    element_type: u64,
+    architecture: u8,
+    element_index: u64,
+    extent: u64,
+    overrides: @mutable [|cfp|::CpuFeatureOverride],
+    override_count: @mutable u64
+) -> u8
+    requires element_index <= extent
+    terminates by extent - element_index {
+    transition element_index == extent {
+        true -> READ_OK,
+        false -> {
+            let elem_path: |storage|::PathKey = |storage|::path_append(row_path, |storage|::SEG_KIND_INDEX, element_index);
+            let elem_status: u8 = read_cpu_array_element(
+                vm,
+                semantic,
+                identities,
+                records,
+                root,
+                elem_path,
+                element_type,
+                architecture,
+                overrides,
+                override_count
+            );
+            transition elem_status != READ_OK {
+                true -> elem_status,
+                false ->
+                    scan_cpu_array(
+                        vm,
+                        semantic,
+                        identities,
+                        records,
+                        root,
+                        row_path,
+                        element_type,
+                        architecture,
+                        element_index + 1u64,
+                        extent,
+                        overrides,
+                        override_count
+                    )
+            }
+        }
+    }
+}
+
+machine read_cpu_array_element(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    elem_path: |storage|::PathKey,
+    element_type: u64,
+    architecture: u8,
+    overrides: @mutable [|cfp|::CpuFeatureOverride],
+    override_count: @mutable u64
+) -> u8 {
+    let active: |storage|::CaseLookupResult = |storage|::case_get(vm, root, elem_path);
+    transition !active.found {
+        true -> READ_OK,
+        false ->
+            match |catalog|::find_case(semantic, records, element_type, active.case_id) {
+                |catalog|::CaseLookup::Found { identity, field_count, fields_start, fields_end } ->
+                    decode_cpu_case(
+                        vm,
+                        semantic,
+                        identities,
+                        records,
+                        root,
+                        elem_path,
+                        active.case_id,
+                        identity,
+                        field_count,
+                        fields_start,
+                        fields_end,
+                        architecture,
+                        overrides,
+                        override_count
+                    ),
+                _ -> READ_INVALID
+            }
+    }
+}
+
+machine decode_cpu_case(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    elem_path: |storage|::PathKey,
+    case_id: u64,
+    identity: u32,
+    field_count: u64,
+    fields_start: u64,
+    fields_end: u64,
+    architecture: u8,
+    overrides: @mutable [|cfp|::CpuFeatureOverride],
+    override_count: @mutable u64
+) -> u8 {
+    let label: |views|::FieldSpan = read_case_label(semantic, identities, identity);
+    transition label.length == 0u64 || label.offset > semantic.length || label.length > semantic.length - label.offset {
+        true -> READ_INVALID,
+        false -> {
+            let tag: @[u8] = @semantic[label.offset..label.offset + label.length];
+            transition {
+                field_count == 0u64 && |tp|::bytes_eq(tag, "Unset") -> READ_OK,
+                field_count != 2u64 || !|tp|::bytes_eq(tag, "Set") || fields_start > fields_end || fields_end > semantic.length -> READ_INVALID,
+                _ ->
+                    decode_cpu_set_case(
+                        vm,
+                        semantic,
+                        identities,
+                        records,
+                        root,
+                        elem_path,
+                        case_id,
+                        tag,
+                        fields_start,
+                        fields_end,
+                        architecture,
+                        overrides,
+                        override_count
+                    )
+            }
+        }
+    }
+}
+
+machine decode_cpu_set_case(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    elem_path: |storage|::PathKey,
+    case_id: u64,
+    tag: @[u8],
+    fields_start: u64,
+    fields_end: u64,
+    architecture: u8,
+    overrides: @mutable [|cfp|::CpuFeatureOverride],
+    override_count: @mutable u64
+) -> u8 {
+    mutable feature_field: |fields|::FieldDeclaration;
+    mutable policy_field: |fields|::FieldDeclaration;
+    let slice_end: @[u8] = @semantic[..fields_end];
+    transition |fields|::decode_field(slice_end, fields_start, @mutable feature_field) != |codec|::CODEC_OK || |fields|::decode_field(
+            slice_end,
+            feature_field.end,
+            @mutable policy_field
+        ) != |codec|::CODEC_OK {
+        true -> READ_INVALID,
+        false -> {
+            let case_path: |storage|::PathKey = |storage|::path_append(elem_path, |storage|::SEG_KIND_CASE, case_id);
+            let feature_name: |views|::FieldSpan = read_unit_case_field(vm, semantic, identities, records, root, case_path, @feature_field);
+            let policy_name: |views|::FieldSpan = read_unit_case_field(vm, semantic, identities, records, root, case_path, @policy_field);
+            transition feature_name.length == 0u64 || policy_name.length == 0u64 || feature_name.offset > semantic.length || feature_name.length > semantic.length - feature_name.offset
+                    || policy_name.offset > semantic.length || policy_name.length > semantic.length - policy_name.offset {
+                true -> READ_INVALID,
+                false -> {
+                    let decoded: |cpu_cfg|::DecodedCpuFeatureSetting = |cpu_cfg|::decode_cpu_feature_setting(
+                        architecture,
+                        tag,
+                        2u64,
+                        @semantic[feature_name.offset..feature_name.offset + feature_name.length],
+                        false,
+                        @semantic[policy_name.offset..policy_name.offset + policy_name.length],
+                        false
+                    );
+                    transition decoded.status != |cpu_cfg|::CPU_EXTRACT_OK || !decoded.is_set || $override_count >= overrides.length {
+                        true -> READ_INVALID,
+                        false -> {
+                            overrides[$override_count] = decoded.override_entry;
+                            $override_count = $override_count + 1u64;
+                            READ_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_unit_case_field(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    case_path: |storage|::PathKey,
+    payload_field: @|fields|::FieldDeclaration
+) -> |views|::FieldSpan {
+    transition payload_field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || payload_field.header.identity == 0u32 {
+        true -> |views|::FieldSpan { .. },
+        false ->
+            match payload_field.field_type {
+                |fields|::FieldType::Structural { type_id } ->
+                    read_unit_sum_field(vm, semantic, identities, records, root, case_path, payload_field.header.identity as u64, type_id),
+                _ -> |views|::FieldSpan { .. }
+            }
+    }
+}
+
+machine read_unit_sum_field(
+    vm: @|storage|::InterpreterState,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    root: u64,
+    case_path: |storage|::PathKey,
+    field_identity: u64,
+    type_id: u64
+) -> |views|::FieldSpan {
+    transition !is_sum_shape(records, type_id) {
+        true -> |views|::FieldSpan { .. },
+        false -> {
+            let field_path: |storage|::PathKey = |record|::member(case_path, field_identity);
+            let active: |storage|::CaseLookupResult = |storage|::case_get(vm, root, field_path);
+            transition !active.found || active.case_id == 0u64 {
+                true -> |views|::FieldSpan { .. },
+                false ->
+                    match |catalog|::find_case(semantic, records, type_id, active.case_id) {
+                        |catalog|::CaseLookup::Found { identity, field_count,.. } ->
+                            match field_count == 0u64 {
+                                true -> read_case_label(semantic, identities, identity),
+                                false -> |views|::FieldSpan { .. }
+                            },
+                        _ -> |views|::FieldSpan { .. }
+                    }
+            }
+        }
+    }
+}

@@ -59,6 +59,33 @@ machine index_header(
     "omega-native-components-v1\n"
 }
 
+public machine symbols_sidecar_filename(
+) -> [u8; 17] {
+    "omega-symbols.tsv"
+}
+
+public machine symbols_sidecar_header(
+) -> [u8; 76] {
+    "omega-symbols-v1\nsymbol\tmachine_id\ttext_offset\tbyte_count\tlabel\tdeclaration\n"
+}
+
+public machine is_symbols_sidecar_filename(
+    name: @[u8]
+) -> bool8 {
+    let expected: [u8; 17] = symbols_sidecar_filename();
+    |cw|::bytes_eq(name, @expected[..])
+}
+
+public machine has_valid_symbols_sidecar_header(
+    contents: @[u8]
+) -> bool8 {
+    let expected: [u8; 76] = symbols_sidecar_header();
+    match contents.length < expected.length {
+        true -> false,
+        false -> |cw|::bytes_eq(@contents[0u64..expected.length], @expected[..])
+    }
+}
+
 machine copy_bytes(
     destination: @mutable [u8],
     source: @[u8],

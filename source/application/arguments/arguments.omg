@@ -55,9 +55,9 @@ public machine parse(
                     let token: @[u8] = @output[0..length];
                     transition {
                         |tokens|::bytes_equal(token, "build") -> blocks? |build_args|::parse_build(false, @mutable args, output, names, inputs),
-                        // Package commands have no literal Build arguments. Reuse the
-                        // command's byte and span storage without populating the Build cursor.
-                        |tokens|::bytes_equal(token, "packages") -> |packages|::packages_command(@mutable args, output, names, @mutable inputs.arguments),
+                        // Package commands retain build inputs and source revisions in the
+                        // command's existing Inventory buffers.
+                        |tokens|::bytes_equal(token, "packages") -> |packages|::packages_command(@mutable args, output, names, inputs),
                         |tokens|::bytes_equal(token, "source") -> |source|::source_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "psi") -> |inspect|::psi_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "run") -> |run|::parse_run(@mutable args, output, inputs),

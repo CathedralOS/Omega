@@ -6,6 +6,7 @@ use {compiler_foundation}/optimization-selections/selections.omg as osel;
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/image/elf_loader.omg as el;
 use {backend_target}/features/x86_features.omg as xf;
+use {backend_target}/features/cpu_feature_policies.omg as cfp;
 
 // Default summand limit for automatic compatibility-proof product expansion.
 public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = 64u64;
@@ -29,6 +30,20 @@ public const X86_CLAIM_AVX512F: u8 = 9u8;
 public const X86_CLAIM_ADMIT_NONE: u8 = 0u8;
 public const X86_CLAIM_ADMIT_PROVIDER: u8 = 1u8;
 public const X86_CLAIM_ADMIT_ERR: u8 = 2u8;
+
+// Per-target CPU feature policy row indexing a caller-owned flat override slice.
+public data CpuFeatureRow [copy] {
+    profile: u8;
+    override_start: u64;
+    override_count: u64;
+}
+
+public data CpuFeaturePoliciesLookupResult [copy] {
+    error: u8;
+    has_policies: bool8;
+    conflict_feature: |cfp|::CpuFeature;
+    policies: |cfp|::TargetCpuFeaturePolicies;
+}
 
 // Per-target explicit ELF interpreter overrides (at most one per ELF target profile: LinuxArm64 / LinuxX64).
 public data ElfInterpreterSelections [copy] {
@@ -56,6 +71,7 @@ public data EvaluatedBuildSettings [copy] {
     subsystem: u16;
     optimizations: |osel|::OptimizationSelections;
     x86_deployment_claim: u8;
+    cpu_feature_row_count: u64;
     elf_interpreters: ElfInterpreterSelections;
     tests_disabled: bool8;
     proof_index_expansion_terms: u64;
@@ -172,6 +188,7 @@ public machine evaluated_build_settings_default(
         subsystem: DEFAULT_PE_SUBSYSTEM,
         optimizations: |osel|::opt_selections_default_enabled(),
         x86_deployment_claim: X86_CLAIM_BASELINE,
+        cpu_feature_row_count: 0u64,
         elf_interpreters: elf_selections_empty(),
         tests_disabled: false,
         proof_index_expansion_terms: DEFAULT_PROOF_INDEX_EXPANSION_TERMS
@@ -208,6 +225,85 @@ public machine x86_deployment_claim_features(
     }
 }
 
+public machine cpu_feature_row_policies(
+    row: CpuFeatureRow,
+    preset: u8,
+    overrides: @[|cfp|::CpuFeatureOverride]
+) -> |cfp|::TargetCpuFeaturePoliciesResult {
+    transition preset > X86_CLAIM_AVX512F || !|tp|::profile_is_valid(row.profile) || row.override_count > overrides.length || row.override_start > overrides.length - row.override_count {
+        true ->
+            |cfp|::TargetCpuFeaturePoliciesResult {
+                error: |cfp|::CPU_POLICY_ERR_CONFLICT,
+                conflict_feature: |cfp|::cpu_feature_none(),
+                policies: |cfp|::TargetCpuFeaturePolicies { .. }
+            },
+        false ->
+            |cfp|::target_cpu_feature_policies(
+                row.profile,
+                x86_deployment_claim_features(preset, row.profile),
+                @overrides[row.override_start..row.override_start + row.override_count]
+            )
+    }
+}
+
+public machine cpu_feature_policies_for(
+    settings: @EvaluatedBuildSettings,
+    rows: @[CpuFeatureRow],
+    overrides: @[|cfp|::CpuFeatureOverride],
+    profile: u8
+) -> CpuFeaturePoliciesLookupResult {
+    transition settings.x86_deployment_claim > X86_CLAIM_AVX512F || !|tp|::profile_is_valid(profile) {
+        true ->
+            CpuFeaturePoliciesLookupResult {
+                error: |cfp|::CPU_POLICY_ERR_CONFLICT,
+                has_policies: false,
+                conflict_feature: |cfp|::cpu_feature_none(),
+                policies: |cfp|::TargetCpuFeaturePolicies { .. }
+            },
+        false -> find_row(settings.x86_deployment_claim, rows, overrides, profile, 0u64)
+    }
+
+    machine find_row(
+        preset: u8,
+        rows: @[CpuFeatureRow],
+        overrides: @[|cfp|::CpuFeatureOverride],
+        profile: u8,
+        row_index: u64
+    ) -> CpuFeaturePoliciesLookupResult
+        requires row_index <= rows.length
+        terminates by rows.length - row_index {
+        transition row_index < rows.length {
+            true ->
+                match rows[row_index].profile == profile {
+                    true -> {
+                        let resolved: |cfp|::TargetCpuFeaturePoliciesResult = cpu_feature_row_policies(rows[row_index], preset, overrides);
+                        CpuFeaturePoliciesLookupResult {
+                            error: resolved.error,
+                            has_policies: resolved.error == |cfp|::CPU_POLICY_ERR_NONE && resolved.policies.architecture != |cfp|::CPU_ARCH_NONE,
+                            conflict_feature: resolved.conflict_feature,
+                            policies: resolved.policies
+                        }
+                    },
+                    false -> find_row(preset, rows, overrides, profile, row_index + 1u64)
+                },
+            false -> {
+                let empty_overrides: [|cfp|::CpuFeatureOverride; 0] = [];
+                let resolved: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(
+                    profile,
+                    x86_deployment_claim_features(preset, profile),
+                    @empty_overrides[..]
+                );
+                CpuFeaturePoliciesLookupResult {
+                    error: resolved.error,
+                    has_policies: resolved.error == |cfp|::CPU_POLICY_ERR_NONE && resolved.policies.architecture != |cfp|::CPU_ARCH_NONE,
+                    conflict_feature: resolved.conflict_feature,
+                    policies: resolved.policies
+                }
+            }
+        }
+    }
+}
+
 public machine x86_deployment_claim_admit_for(
     encoder: @mutable |dde|::DomainDigestEncoder,
     claim: u8,
@@ -215,7 +311,7 @@ public machine x86_deployment_claim_admit_for(
     profile: u8
 ) -> X86DeploymentAdmitResult {
     mutable empty_provider: |xf|::AdmittedX86ScalarFmaProvider;
-    let invalid_profile: bool8 = has_profile && (profile < |tp|::PROFILE_LINUX_ARM64 || profile > |tp|::PROFILE_WASM64_FREESTANDING);
+    let invalid_profile: bool8 = has_profile && !|tp|::profile_is_valid(profile);
     transition claim > X86_CLAIM_AVX512F || invalid_profile {
         true -> X86DeploymentAdmitResult {
                 status: X86_CLAIM_ADMIT_ERR,

@@ -2488,6 +2488,7 @@ public machine test_image_macho_cases(
     with_macho_bufs::<test_x64_code_signature_page_hashes>();
     with_macho_bufs::<test_zero_page_sha256_fast_path_and_non_zero_fallback>();
     with_macho_bufs::<test_wired_all_image_macho_entrypoints>();
+    with_macho_bufs::<test_macho_platform_dispatch>();
 }
 
 data ExportTrieTestBufs {
@@ -2818,6 +2819,274 @@ public machine test_macho_lifted_4096_path_install_and_ident_caps(
                 };
                 fill_ascii_path(destination, index + 1u64)
             }
+        }
+    }
+}
+
+public machine test_macho_platform_dispatch(
+    bufs: @mutable MachoTestBufs
+)
+    crashes? Trap {
+    assert_true(|m_ep|::macho_isa_target_profile_for_platform(|misa|::MACHO_ISA_AARCH64, |tp|::MACHO_PLATFORM_MACOS) == |tp|::PROFILE_MACOS_ARM64);
+    assert_true(|m_ep|::macho_isa_target_profile_for_platform(|misa|::MACHO_ISA_AARCH64, |tp|::MACHO_PLATFORM_IOS) == |tp|::PROFILE_IOS_ARM64);
+    assert_true(|m_ep|::macho_isa_target_profile_for_platform(|misa|::MACHO_ISA_AARCH64, |tp|::MACHO_PLATFORM_IOS_SIMULATOR) == |tp|::PROFILE_IOS_ARM64_SIMULATOR);
+    assert_true(|m_ep|::macho_isa_target_profile_for_platform(|misa|::MACHO_ISA_X86_64, |tp|::MACHO_PLATFORM_MACOS) == |tp|::PROFILE_MACOS_X64);
+    // Negative twins: iOS on x86_64 and unknown platform tags fail closed.
+    assert_true(!|m_ep|::macho_platform_is_supported(|misa|::MACHO_ISA_X86_64, |tp|::MACHO_PLATFORM_IOS));
+    assert_true(!|m_ep|::macho_platform_is_supported(|misa|::MACHO_ISA_X86_64, |tp|::MACHO_PLATFORM_IOS_SIMULATOR));
+    assert_true(!|m_ep|::macho_platform_is_supported(|misa|::MACHO_ISA_AARCH64, |tp|::MACHO_PLATFORM_NONE));
+    assert_true(!|m_ep|::macho_platform_is_supported(|misa|::MACHO_ISA_AARCH64, 99u8));
+
+    let runtime: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
+    let dylib_pool: @[u8] = @runtime.library [..];
+    let dylibs: [|mimp|::TextSpan; 1] = [|mimp|::TextSpan { start: 0u64, len: dylib_pool.length }];
+    let text_bytes: [u8; 4] = [0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
+    let empty_bytes: [u8; 0] = [];
+    let export_bytes: [u8; 8] = [0u8, 1u8, 102u8, 0u8, 4u8, 0u8, 0u8, 0u8];
+
+    // Executable LC_BUILD_VERSION platform IDs and OS versions (13.0.0 vs 17.0.0).
+    let ios_exe: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @text_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        0u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        "com.omega.ios-exe",
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_IOS,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(ios_exe.status == |memit|::EMIT_OK && find_build_version_platform(@bufs.arm64_out[0u64..ios_exe.bytes_written]) == 2u32);
+    assert_true(find_build_version_minos(@bufs.arm64_out[0u64..ios_exe.bytes_written]) == (17u32 << 16u32));
+
+    let sim_exe: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @text_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        0u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        "com.omega.sim-exe",
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_IOS_SIMULATOR,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(sim_exe.status == |memit|::EMIT_OK && find_build_version_platform(@bufs.arm64_out[0u64..sim_exe.bytes_written]) == 7u32);
+
+    let bad_exe: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image_for_platform(
+        runtime,
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @text_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        0u64,
+        0u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        "com.omega.bad-exe",
+        |misa|::MACHO_ISA_X86_64,
+        |tp|::MACHO_PLATFORM_IOS,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(bad_exe.status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    // Dylib LC_BUILD_VERSION dispatch and rejection of unknown platform tag.
+    let ios_dylib: |memit|::MachoEmitResult = |msc|::emit_macho_dylib_image_for_platform(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @text_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        "@rpath/libios.dylib",
+        @export_bytes[..],
+        "com.omega.ios-dylib",
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_IOS,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(ios_dylib.status == |memit|::EMIT_OK && find_build_version_platform(@bufs.arm64_out[0u64..ios_dylib.bytes_written]) == 2u32);
+
+    let bad_dylib: |memit|::MachoEmitResult = |msc|::emit_macho_dylib_image_for_platform(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @text_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        1u64,
+        @empty_bytes[..],
+        @empty_bytes[..],
+        0u64,
+        dylib_pool,
+        @dylibs[..],
+        "@rpath/libbad.dylib",
+        @export_bytes[..],
+        "com.omega.bad-dylib",
+        |misa|::MACHO_ISA_AARCH64,
+        99u8,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(bad_dylib.status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    // Shared component identity hashes target profile name, so macOS and iOS differ.
+    let export_pool: @[u8] = "entry";
+    mutable sample_commitment: [u8; 32];
+    sample_commitment[0u64] = 1u8;
+    let component_exports: [|msc|::MachoComponentExportInput; 1] = [|msc|::MachoComponentExportInput { name: |mimp|::TextSpan { start: 0u64, len: 5u64 }, section: |mreb|::SECTION_TEXT, is_function: true, symbol_offset: 0u64, symbol_size: 4u64, slot_commitment: sample_commitment }];
+    mutable order_scratch: [u64; 1];
+    mutable label_mac: [u8; 80];
+    mutable install_mac: [u8; 96];
+    mutable label_ios: [u8; 80];
+    mutable install_ios: [u8; 96];
+    let id_mac: |msc|::ComponentIdentityResult = |msc|::compute_shared_component_identity_for_platform(
+        @mutable bufs.dde_state,
+        export_pool,
+        @component_exports[..],
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_MACOS,
+        @mutable order_scratch[..],
+        @mutable label_mac[..],
+        @mutable install_mac[..]
+    );
+    let id_ios: |msc|::ComponentIdentityResult = |msc|::compute_shared_component_identity_for_platform(
+        @mutable bufs.dde_state,
+        export_pool,
+        @component_exports[..],
+        |misa|::MACHO_ISA_AARCH64,
+        |tp|::MACHO_PLATFORM_IOS,
+        @mutable order_scratch[..],
+        @mutable label_ios[..],
+        @mutable install_ios[..]
+    );
+    let id_bad: |msc|::ComponentIdentityResult = |msc|::compute_shared_component_identity_for_platform(
+        @mutable bufs.dde_state,
+        export_pool,
+        @component_exports[..],
+        |misa|::MACHO_ISA_X86_64,
+        |tp|::MACHO_PLATFORM_IOS,
+        @mutable order_scratch[..],
+        @mutable label_ios[..],
+        @mutable install_ios[..]
+    );
+    assert_true(id_mac.status == |msc|::SC_OK && id_ios.status == |msc|::SC_OK && id_bad.status == |msc|::SC_ERR_INVALID);
+    assert_true(!bytes_equal_fixed(@label_mac[..], @label_ios[..], 0u64));
+
+    machine read_u32_le(
+        bytes: @[u8],
+        offset: u64
+    ) -> u32 {
+        match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+            true -> |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64]),
+            false -> 0u32
+        }
+    }
+
+    machine find_build_version_field(
+        bytes: @[u8],
+        field_offset: u64
+    ) -> u32 {
+        match bytes.length < 32u64 {
+            true -> 0u32,
+            false -> {
+                let cmd_count: u32 = read_u32_le(bytes, 16u64);
+                let cmds_size: u64 = read_u32_le(bytes, 20u64) as u64;
+                match cmds_size > bytes.length - 32u64 {
+                    true -> 0u32,
+                    false -> walk_commands(bytes, cmd_count, 0u32, 32u64, 32u64 + cmds_size, field_offset)
+                }
+            }
+        }
+
+        machine walk_commands(
+            bytes: @[u8],
+            cmd_count: u32,
+            index: u32,
+            cursor: u64,
+            limit: u64,
+            field_offset: u64
+        ) -> u32
+            requires index <= cmd_count && cursor <= limit && limit <= bytes.length
+            terminates by cmd_count - index {
+            transition index >= cmd_count || limit < 8u64 || cursor > limit - 8u64 {
+                true -> 0u32,
+                false -> {
+                    let cmd: u32 = read_u32_le(bytes, cursor);
+                    let size: u64 = read_u32_le(bytes, cursor + 4u64) as u64;
+                    match size < 8u64 || size > limit - cursor {
+                        true -> 0u32,
+                        false ->
+                            match cmd == |mlc|::LC_BUILD_VERSION && size >= 16u64 && field_offset <= size - 4u64 && field_offset <= bytes.length - cursor {
+                                true -> read_u32_le(bytes, cursor + field_offset),
+                                false -> walk_commands(bytes, cmd_count, index + 1u32, cursor + size, limit, field_offset)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_build_version_platform(
+        bytes: @[u8]
+    ) -> u32 {
+        find_build_version_field(bytes, 8u64)
+    }
+
+    machine find_build_version_minos(
+        bytes: @[u8]
+    ) -> u32 {
+        find_build_version_field(bytes, 12u64)
+    }
+
+    machine bytes_equal_fixed(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index {
+        transition index >= left.length {
+            true -> true,
+            false ->
+                match left[index] == right[index] {
+                    true -> bytes_equal_fixed(left, right, index + 1u64),
+                    false -> false
+                }
         }
     }
 }

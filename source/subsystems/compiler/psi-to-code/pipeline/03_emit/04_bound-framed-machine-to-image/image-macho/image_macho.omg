@@ -190,3 +190,17 @@ public machine macho_build_shared_library_export_entries(
     ensures result.entry_count <= out_entries.length {
     |im_sc|::build_shared_library_export_entries(pool, exports, text_len, data_len, text_offset, data_offset, out_entries)
 }
+
+public machine macho_isa_target_profile_for_platform(
+    isa: u8,
+    macho_platform: u8
+) -> u8 {
+    |im_isa|::macho_isa_target_profile_for_platform(isa, macho_platform)
+}
+
+public machine macho_platform_is_supported(
+    isa: u8,
+    macho_platform: u8
+) -> bool8 {
+    |im_isa|::macho_platform_is_supported(isa, macho_platform)
+}

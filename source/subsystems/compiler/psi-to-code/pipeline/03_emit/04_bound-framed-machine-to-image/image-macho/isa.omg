@@ -38,6 +38,36 @@ public machine macho_isa_target_profile(
     }
 }
 
+public machine macho_isa_target_profile_for_platform(
+    isa: u8,
+    macho_platform: u8
+) -> u8
+    reaches none {
+    match isa {
+        1u8 ->
+            match macho_platform {
+                1u8 -> |tp|::PROFILE_MACOS_ARM64,
+                2u8 -> |tp|::PROFILE_IOS_ARM64,
+                3u8 -> |tp|::PROFILE_IOS_ARM64_SIMULATOR,
+                _ -> |tp|::PROFILE_NONE
+            },
+        2u8 ->
+            match macho_platform {
+                1u8 -> |tp|::PROFILE_MACOS_X64,
+                _ -> |tp|::PROFILE_NONE
+            },
+        _ -> |tp|::PROFILE_NONE
+    }
+}
+
+public machine macho_platform_is_supported(
+    isa: u8,
+    macho_platform: u8
+) -> bool8
+    reaches none {
+    macho_isa_target_profile_for_platform(isa, macho_platform) != |tp|::PROFILE_NONE
+}
+
 public machine macho_isa_cpu_type(
     isa: u8
 ) -> u32

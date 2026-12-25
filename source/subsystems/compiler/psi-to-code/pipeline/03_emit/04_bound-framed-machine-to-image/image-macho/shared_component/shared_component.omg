@@ -7,6 +7,7 @@ use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {omega}/language/core/cryptography/sha256.omg as sha;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
+use {backend_target}/target_profile.omg as tp;
 use isa.omg as misa;
 use code_signature.omg as cs;
 use plan.omg as mplan;
@@ -522,7 +523,22 @@ public machine compute_shared_component_identity(
     out_install_name: @mutable [u8]
 ) -> ComponentIdentityResult
     ensures result.label_len <= out_label.length && result.install_name_len <= out_install_name.length {
-    match isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64 || exports.length == 0u64 {
+    compute_shared_component_identity_for_platform(enc, pool, exports, isa, |tp|::MACHO_PLATFORM_MACOS, order_scratch, out_label, out_install_name)
+}
+
+public machine compute_shared_component_identity_for_platform(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    pool: @[u8],
+    exports: @[MachoComponentExportInput],
+    isa: u8,
+    macho_platform: u8,
+    order_scratch: @mutable [u64],
+    out_label: @mutable [u8],
+    out_install_name: @mutable [u8]
+) -> ComponentIdentityResult
+    ensures result.label_len <= out_label.length && result.install_name_len <= out_install_name.length {
+    let profile: u8 = |misa|::macho_isa_target_profile_for_platform(isa, macho_platform);
+    match profile == |tp|::PROFILE_NONE || exports.length == 0u64 {
         true -> ComponentIdentityResult {
                 status: SC_ERR_INVALID,
                 label_len: 0u64,
@@ -543,10 +559,7 @@ public machine compute_shared_component_identity(
                                 install_name_len: 0u64
                             },
                         true -> {
-                            let target_name: @[u8] = match isa == |misa|::MACHO_ISA_AARCH64 {
-                                true -> "macos_arm64",
-                                false -> "macos_x86_64"
-                            };
+                            let target_name: @[u8] = |tp|::profile_target_name(profile);
                             |dde|::dde_init(enc, "omega.macho-component-install-name.v1");
                             |dde|::dde_bytes(enc, target_name);
                             match exports_sorted_by_name(pool, exports, 1u64) {
@@ -859,6 +872,62 @@ public machine emit_macho_dylib_image(
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
     ensures result.bytes_written <= out.length {
+    emit_macho_dylib_image_for_platform(
+        sha_state,
+        sig_scratch,
+        text_bytes,
+        data_bytes,
+        bss_size,
+        bss_alignment,
+        rebase_bytes,
+        bind_bytes,
+        import_count,
+        dylib_pool,
+        dylibs,
+        install_name,
+        export_bytes,
+        code_sig_identifier,
+        isa,
+        |tp|::MACHO_PLATFORM_MACOS,
+        out
+    )
+}
+
+public machine emit_macho_dylib_image_for_platform(
+    sha_state: @mutable |sha|::Sha256,
+    sig_scratch: @mutable [u8],
+    text_bytes: @[u8],
+    data_bytes: @[u8],
+    bss_size: u64,
+    bss_alignment: u64,
+    rebase_bytes: @[u8],
+    bind_bytes: @[u8],
+    import_count: u64,
+    dylib_pool: @[u8],
+    dylibs: @[|mimp|::TextSpan],
+    install_name: @[u8],
+    export_bytes: @[u8],
+    code_sig_identifier: @[u8],
+    isa: u8,
+    macho_platform: u8,
+    out: @mutable [u8]
+) -> |memit|::MachoEmitResult
+    requires text_bytes.length <= 268435456u64
+        && data_bytes.length <= 268435456u64
+        && bss_size <= 268435456u64
+        && bss_alignment >= 1u64
+        && bss_alignment <= 65536u64
+        && rebase_bytes.length <= 268435456u64
+        && bind_bytes.length <= 268435456u64
+        && dylibs.length >= 1u64
+        && dylibs.length <= 15u64
+        && install_name.length >= 1u64
+        && install_name.length <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN
+        && export_bytes.length >= 1u64
+        && export_bytes.length <= 268435456u64
+        && code_sig_identifier.length >= 1u64
+        && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
+    ensures result.bytes_written <= out.length {
     let dylibs_valid: bool8 = all_dylib_spans_valid(dylib_pool, dylibs, 0u64);
     let names_valid: bool8 = !slice_contains_zero(install_name, 0u64) && !slice_contains_zero(code_sig_identifier, 0u64);
     let dylib_cmds_sz: u64 = sum_dylib_cmd_sizes(dylibs, 0u64, 0u64);
@@ -887,7 +956,7 @@ public machine emit_macho_dylib_image(
     };
     let position: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp);
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
-    match !dylibs_valid || !names_valid || !position.ok || (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || id_cmd_sz_raw > |mplan|::MAX_MACHO_IDENTITY_COMMAND_SIZE {
+    match !dylibs_valid || !names_valid || !position.ok || !|misa|::macho_platform_is_supported(isa, macho_platform) || id_cmd_sz_raw > |mplan|::MAX_MACHO_IDENTITY_COMMAND_SIZE {
         true -> |memit|::MachoEmitResult {
                 status: |memit|::EMIT_ERR_INVALID_INPUT,
                 bytes_written: 0u64,
@@ -931,7 +1000,7 @@ public machine emit_macho_dylib_image(
                         false -> h1
                     };
                     let h3: u64 = |mlc|::write_macho_uuid_command(out, h2);
-                    let h4: u64 = |mlc|::write_macho_executable_build_version_command(out, h3);
+                    let h4: u64 = |mlc|::write_macho_executable_build_version_command_for_platform(out, h3, macho_platform);
                     let id_meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(|runtime_imports|::darwin_runtime(), install_name);
                     let h5: u64 = |mlc|::write_macho_id_dylib_command(out, h4, install_name, id_meta);
                     let h6: u64 = write_dylibs(out, h5, dylib_pool, dylibs, 0u64);

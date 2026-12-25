@@ -16,6 +16,7 @@ public const IMAGE_META_ERR_SUBSYSTEM_MISMATCH: u8 = 1u8;
 public const IMAGE_META_ERR_IDENTIFIER_MISMATCH: u8 = 2u8;
 public const IMAGE_META_ERR_MISSING_GUI_IDENTIFIER: u8 = 3u8;
 public const IMAGE_META_ERR_INVALID_REQUEST: u8 = 4u8;
+public const IMAGE_META_ERR_MISSING_IOS_IDENTIFIER: u8 = 5u8;
 
 public data ImageMetadataSettlement [copy] {
     error: u8;
@@ -37,22 +38,25 @@ public machine settle_application_metadata_for_profile(
     authored_id: @[u8]
 ) -> ImageMetadataSettlement {
     let target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
-    let require_sig: bool8 = |tp|::profile_is_ios(profile) || intent == |tp|::INTENT_GUI;
-    let effective_intent: u8 = match require_sig {
-        true -> |tp|::INTENT_GUI,
-        false -> intent
-    };
-    settle_application_metadata(
+    let settled: ImageMetadataSettlement = settle_application_metadata(
         request_kind,
         requested_subsystem,
         has_requested_code_sig,
         requested_code_sig,
         target,
-        effective_intent,
+        intent,
         subsystem,
         has_authored_id,
         authored_id
-    )
+    );
+    transition settled.error == IMAGE_META_OK && |tp|::macho_platform_is_ios(|tp|::profile_macho_platform(profile)) && !(has_requested_code_sig
+            || settled.adopted_authored_identifier) {
+        true -> ImageMetadataSettlement {
+                error: IMAGE_META_ERR_MISSING_IOS_IDENTIFIER,
+                adopted_authored_identifier: false
+            },
+        false -> settled
+    }
 }
 
 // Validates agreement between an image emission request and application metadata,

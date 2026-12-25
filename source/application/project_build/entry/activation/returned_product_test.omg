@@ -12,6 +12,7 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as tables;
 use activation/returned_plan.omg as plan;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use activation/returned_product.omg as product;
+use activation/returned_settings.omg;
 use activation/receiver_inputs_test.omg as fixtures;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use activation/receiver_inputs.omg as receiver;
@@ -595,7 +596,8 @@ machine check_plan(
                         destination: destination,
                         proof: proof,
                         optimization_slots: slots,
-                        tests_disabled: !successor
+                        tests_disabled: !successor,
+                        settings: |returned_settings|::defaults()
                     };
                     check(!|plan|::apply(|receiver|::Invocation::InvalidReceiver, text, @mutable manifest, @mutable manifest_buffers));
                     check(!|plan|::apply(result, "x", @mutable manifest, @mutable manifest_buffers));
@@ -682,7 +684,8 @@ machine check_named_variant(
                         destination: destination,
                         proof: |receiver|::ProofLimit::Absent,
                         optimization_slots: |build_opt|::initial_optimization_slots(),
-                        tests_disabled: false
+                        tests_disabled: false,
+                        settings: |returned_settings|::defaults()
                     };
                     check(|plan|::apply(result, name, @mutable manifest, @mutable manifest_buffers));
                     |planner|::plan_build_manifest(
@@ -708,5 +711,134 @@ machine check_named_variant(
                     |planner|::release_dynamic_manifest_buffers(move manifest_buffers);
                 }
             }
+    }
+}
+
+public machine test_returned_settings_round_trip_and_completeness(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ReturnedProductTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    check(buffers.product_text.length > 0u64);
+    // Empty receiver (mask 0) and complete receiver (x86 + subsystem + optimizations) are accepted.
+    check(|returned_settings|::settings_record_complete(0u8));
+    let full_mask: u8 = |returned_settings|::MASK_X86_DEPLOYMENT_FEATURES | |returned_settings|::MASK_SUBSYSTEM | |returned_settings|::MASK_OPTIMIZATIONS;
+    check(|returned_settings|::settings_record_complete(full_mask));
+    // Partial settings records missing any required field are refused (settings.rs:172-183).
+    check(!|returned_settings|::settings_record_complete(|returned_settings|::MASK_TESTS));
+    check(!|returned_settings|::settings_record_complete(|returned_settings|::MASK_OPTIMIZATIONS));
+    check(!|returned_settings|::settings_record_complete(|returned_settings|::MASK_X86_DEPLOYMENT_FEATURES | |returned_settings|::MASK_SUBSYSTEM));
+    check(!|returned_settings|::settings_record_complete(|returned_settings|::MASK_X86_DEPLOYMENT_FEATURES | |returned_settings|::MASK_OPTIMIZATIONS));
+    check(!|returned_settings|::settings_record_complete(|returned_settings|::MASK_SUBSYSTEM | |returned_settings|::MASK_OPTIMIZATIONS));
+
+    // Variant name round-trip helpers fail closed on unknown tags.
+    check(|views|::view_bytes_equal(|returned_settings|::x86_claim_variant_name(0u8), |views|::FieldSpan { offset: 0, length: 8 }, "Baseline"));
+    check(|views|::view_bytes_equal(|returned_settings|::x86_claim_variant_name(9u8), |views|::FieldSpan { offset: 0, length: 7 }, "Avx512F"));
+    check(|returned_settings|::x86_claim_variant_name(99u8).length == 0u64);
+    check(|views|::view_bytes_equal(|returned_settings|::subsystem_variant_name(1u8, 3u16), |views|::FieldSpan { offset: 0, length: 7 }, "Console"));
+    check(|views|::view_bytes_equal(|returned_settings|::subsystem_variant_name(2u8, 2u16), |views|::FieldSpan { offset: 0, length: 3 }, "Gui"));
+    check(|views|::view_bytes_equal(|returned_settings|::subsystem_variant_name(0u8, 10u16), |views|::FieldSpan { offset: 0, length: 14 }, "EfiApplication"));
+    check(|views|::view_bytes_equal(|returned_settings|::subsystem_variant_name(0u8, 9u16), |views|::FieldSpan { offset: 0, length: 11 }, "Unspecified"));
+
+    // Round-trip all 5 settings through returned_plan::apply -> plan_build_manifest.
+    // Backing buffer:
+    //   0..4:   "demo" (product name)
+    //   4..21:  "com.omega.demoapp" (len 17)
+    //   21..35: "/custom/ld.so1" (len 14)
+    //   35..52: "/custom/ld-x64.so" (len 17)
+    let backing: @[u8] = "democom.omega.demoapp/custom/ld.so1/custom/ld-x64.so";
+    let read_ok: |returned_settings|::Settings = |returned_settings|::Settings {
+        seen_mask: full_mask | |returned_settings|::MASK_IDENTIFIER | |returned_settings|::MASK_ELF_INTERPRETER | |returned_settings|::MASK_CPU_FEATURES,
+        has_x86_claim: true,
+        x86_claim: 1u8,
+        has_subsystem: true,
+        application_intent: 2u8,
+        subsystem: 2u16,
+        has_identifier: true,
+        identifier: |returned_settings|::TextSpan { offset: 4u64, length: 17u64 },
+        has_elf_interpreter_arm64: true,
+        elf_interpreter_arm64: |returned_settings|::TextSpan { offset: 21u64, length: 14u64 },
+        has_elf_interpreter_x64: true,
+        elf_interpreter_x64: |returned_settings|::TextSpan { offset: 35u64, length: 17u64 },
+        cpu_feature_row_count: 2u64
+    };
+    verify_settings_plan(backing, read_ok, |planner|::PLAN_OK);
+
+    // Negative twin: relative ELF interpreter path is refused by manifest planner.
+    let bad_elf_backing: @[u8] = "demorelative/ld.so";
+    let read_bad_elf: |returned_settings|::Settings = |returned_settings|::Settings {
+        seen_mask: |returned_settings|::MASK_ELF_INTERPRETER,
+        has_elf_interpreter_x64: true,
+        elf_interpreter_x64: |returned_settings|::TextSpan { offset: 4u64, length: 14u64 },
+        ..
+    };
+    verify_settings_plan(bad_elf_backing, read_bad_elf, |planner|::PLAN_ERR_INVALID_ELF_INTERPRETER);
+
+    machine verify_settings_plan(
+        text: @[u8],
+        read_settings: |returned_settings|::Settings,
+        expected_status: u8
+    )
+        reaches |os_vm|::OsPageMemory
+        crashes? Trap {
+        mutable manifest: |planner|::ParsedBuildManifest;
+        mutable validated: |planner|::ValidatedBuildPlan;
+        match |planner|::allocate_dynamic_manifest_buffers() {
+            |planner|::DynamicManifestBuffersOutcome::Failed -> {
+                crash Trap;
+            },
+            |planner|::DynamicManifestBuffersOutcome::Ok { buffers as mb } ->
+                match |planner|::allocate_dynamic_plan_buffers() {
+                    |planner|::DynamicPlanBuffersOutcome::Failed -> {
+                        |planner|::release_dynamic_manifest_buffers(move mb);
+                        crash Trap;
+                    },
+                    |planner|::DynamicPlanBuffersOutcome::Ok { buffers as pb } -> {
+                        mutable manifest_buffers: |planner|::DynamicManifestBuffers = move mb;
+                        mutable plan_buffers: |planner|::DynamicPlanBuffers = move pb;
+                        |planner|::manifest_init(@mutable manifest);
+                        manifest.free_build_machine_count = 1;
+                        let invocation: |receiver|::Invocation = |receiver|::Invocation::Completed {
+                            receiver_type: 3,
+                            root_id: 1,
+                            destination: |product|::Destination::Named {
+                                variant: |project|::PRODUCT_VARIANT_APPLICATION,
+                                length: 4u64
+                            },
+                            proof: |receiver|::ProofLimit::Absent,
+                            optimization_slots: |build_opt|::initial_optimization_slots(),
+                            tests_disabled: false,
+                            settings: read_settings
+                        };
+                        check(|plan|::apply(invocation, text, @mutable manifest, @mutable manifest_buffers));
+                        |planner|::plan_build_manifest(
+                            @manifest,
+                            @manifest_buffers,
+                            "build.omg",
+                            "linux_x86_64",
+                            |planner|::default_plan_request(),
+                            @mutable validated,
+                            @mutable plan_buffers
+                        );
+                        check(validated.status == expected_status);
+                        match expected_status == |planner|::PLAN_OK {
+                            true -> {
+                                check(validated.evaluated_settings.x86_deployment_claim == 1u8);
+                                check(validated.evaluated_settings.application_intent == 2u8);
+                                check(validated.evaluated_settings.subsystem == 2u16);
+                                check(validated.evaluated_settings.has_application_identifier);
+                                check(validated.evaluated_settings.application_identifier_len == 17u64);
+                                check(validated.evaluated_settings.elf_interpreters.has_linux_arm64);
+                                check(validated.evaluated_settings.elf_interpreters.has_linux_x64);
+                                check(validated.evaluated_settings.cpu_feature_row_count == 2u64);
+                            },
+                            false -> {}
+                        };
+                        |planner|::release_dynamic_plan_buffers(move plan_buffers);
+                        |planner|::release_dynamic_manifest_buffers(move manifest_buffers);
+                    }
+                }
+        }
     }
 }

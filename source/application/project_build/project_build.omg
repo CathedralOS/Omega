@@ -101,6 +101,8 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {application_source_to_native}/application_image.omg as executable;
 use {compiler_facade_installed_entry}/entry_candidates.omg;
 use {backend_target}/target_profile.omg as targets;
+use {backend_target}/image/image_request.omg as image_req;
+use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use project_build/inputs/build_directory.omg as output;
 use {omega_source}/source.omg as src;
 use {cli_options}/compile.omg;
@@ -8087,6 +8089,7 @@ public machine plan_target(
                 false -> {
                     let published: bool8 = blocks? emit_source(
                         |rollback|::rollback_settle(request.optimization_rollback, |selections|::opt_selections_default_enabled()),
+                        |settings_norm|::evaluated_build_settings_default(),
                         project,
                         workspace,
                         @slabs.bound_checked,
@@ -8352,6 +8355,7 @@ machine build_returned_product(
                             };
                             let published: bool8 = blocks? emit_source(
                                 |rollback|::rollback_settle(request.optimization_rollback, project.bound.planning.validated.evaluated_settings.optimizations),
+                                project.bound.planning.validated.evaluated_settings,
                                 project,
                                 workspace,
                                 @slabs.bound_checked,
@@ -8630,6 +8634,7 @@ machine check_package_with_dependencies(
 
 machine emit_source(
     settlement: |rollback|::OptimizationRollbackSettlement,
+    evaluated_settings: |settings_norm|::EvaluatedBuildSettings,
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
     bound_checked: @|frontend|::Stage06Workspace,
@@ -8646,28 +8651,55 @@ machine emit_source(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition |page_slabs|::allocate_installed_policy() {
-        |page_slabs|::InstalledPolicyAllocation::Failed -> failure("omega: could not allocate installed policy storage"),
-        |page_slabs|::InstalledPolicyAllocation::Ready { storage as owned_policy } -> {
-            mutable policy_storage: |entry_candidates|::InstalledProjection = move owned_policy;
-            emission.optimizations = settlement.effective;
-            let ok: bool8 = blocks? emit_source_with_policy(
-                project,
-                workspace,
-                bound_checked,
-                emission,
-                artifact_buf,
-                retained_bytes,
-                @mutable policy_storage,
-                directory,
-                slot,
-                portable,
-                bound_pool
+    let meta_ok: bool8 = match portable {
+        true -> true,
+        false -> {
+            let settled: |image_req|::ImageMetadataSettlement = |image_req|::settle_application_metadata_for_profile(
+                directory.target,
+                |image_req|::IMAGE_REQ_DIRECT,
+                evaluated_settings.subsystem,
+                false,
+                "",
+                evaluated_settings.application_intent,
+                evaluated_settings.subsystem,
+                evaluated_settings.has_application_identifier,
+                ""
             );
-            |page_slabs|::release_installed_policy(move policy_storage);
-            match ok && settlement.has_receipt {
-                true -> report_rollback(settlement.receipt),
-                false -> ok
+            match settled.error {
+                |image_req|::IMAGE_META_OK -> true,
+                |image_req|::IMAGE_META_ERR_MISSING_GUI_IDENTIFIER -> failure("omega: signed macOS GUI image emission requires the retained build identifier"),
+                |image_req|::IMAGE_META_ERR_MISSING_IOS_IDENTIFIER -> failure("omega: iOS application emission requires a code signature identifier"),
+                _ -> failure("omega: image application metadata does not match the selected target")
+            }
+        }
+    };
+    transition meta_ok {
+        false -> false,
+        true -> {
+            transition |page_slabs|::allocate_installed_policy() {
+                |page_slabs|::InstalledPolicyAllocation::Failed -> failure("omega: could not allocate installed policy storage"),
+                |page_slabs|::InstalledPolicyAllocation::Ready { storage as owned_policy } -> {
+                    mutable policy_storage: |entry_candidates|::InstalledProjection = move owned_policy;
+                    emission.optimizations = settlement.effective;
+                    let ok: bool8 = blocks? emit_source_with_policy(
+                        project,
+                        workspace,
+                        bound_checked,
+                        emission,
+                        artifact_buf,
+                        retained_bytes,
+                        @mutable policy_storage,
+                        directory,
+                        slot,
+                        portable,
+                        bound_pool
+                    );
+                    |page_slabs|::release_installed_policy(move policy_storage);
+                    match ok && settlement.has_receipt {
+                        true -> report_rollback(settlement.receipt),
+                        false -> ok
+                    }
+                }
             }
         }
     }

@@ -101,6 +101,7 @@ public const PLAN_ERR_INVALID_MANIFEST_PATH: u8 = 30u8;
 public const PLAN_ERR_MISSING_MAIN: u8 = 31u8;
 public const PLAN_ERR_MULTIPLE_MAIN: u8 = 32u8;
 public const PLAN_ERR_INVALID_ROOT_SLOT: u8 = 33u8;
+public const PLAN_ERR_INVALID_ELF_INTERPRETER: u8 = 34u8;
 
 public data ManifestTextSpan [copy] {
     offset: u64;
@@ -177,6 +178,11 @@ public data ParsedBuildManifest {
     identifier: ManifestTextSpan;
     has_x86_claim: bool8;
     x86_claim_variant: ManifestTextSpan;
+    has_elf_interpreter_arm64: bool8;
+    elf_interpreter_arm64: ManifestTextSpan;
+    has_elf_interpreter_x64: bool8;
+    elf_interpreter_x64: ManifestTextSpan;
+    cpu_feature_row_count: u64;
     has_proof_terms: bool8;
     proof_index_expansion_terms: u64;
     tests_disabled: bool8;
@@ -596,6 +602,7 @@ public machine plan_status_message(
         status == PLAN_ERR_INVALID_MANIFEST_PATH -> "manifest path is not a canonical relative `.omg` path",
         status == PLAN_ERR_MISSING_MAIN -> "default Build requires a free `machine main` in the selected file",
         status == PLAN_ERR_MULTIPLE_MAIN -> "default Build found more than one free `machine main` in the selected file",
+        status == PLAN_ERR_INVALID_ELF_INTERPRETER -> "invalid `builder.elf_interpreter` path",
         _ -> "build planning refused"
     }
 }
@@ -622,6 +629,11 @@ public machine manifest_init(
     manifest.identifier = ManifestTextSpan { offset: 0u64, length: 0u64 };
     manifest.has_x86_claim = false;
     manifest.x86_claim_variant = ManifestTextSpan { offset: 0u64, length: 0u64 };
+    manifest.has_elf_interpreter_arm64 = false;
+    manifest.elf_interpreter_arm64 = ManifestTextSpan { offset: 0u64, length: 0u64 };
+    manifest.has_elf_interpreter_x64 = false;
+    manifest.elf_interpreter_x64 = ManifestTextSpan { offset: 0u64, length: 0u64 };
+    manifest.cpu_feature_row_count = 0u64;
     manifest.has_proof_terms = false;
     manifest.proof_index_expansion_terms = 0u64;
     manifest.tests_disabled = false;
@@ -3073,10 +3085,12 @@ machine decode_manifest_settings(
     requires manifest.text_len <= manifest_text.length {
     mutable settings: |settings_norm|::EvaluatedBuildSettings = |settings_norm|::evaluated_build_settings_default();
     settings.tests_disabled = manifest.tests_disabled;
+    settings.cpu_feature_row_count = manifest.cpu_feature_row_count;
     transition {
         !read_deployment_claim(manifest, manifest_text, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_X86_CLAIM },
         !read_subsystem(manifest, manifest_text, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_SUBSYSTEM },
         !read_identifier(manifest, manifest_text, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_IDENTIFIER },
+        !read_elf_interpreters(manifest, manifest_text, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_ELF_INTERPRETER },
         _ -> {
             let limit: |build_config|::ProofWorkDecodeResult = |build_config|::decode_proof_work_limit(
                 manifest.has_proof_terms,
@@ -3088,6 +3102,34 @@ machine decode_manifest_settings(
                     settings.proof_index_expansion_terms = limit.index_expansion_terms;
                     settle_optimizations(@manifest.optimization_slots, disable_all, settings)
                 }
+            }
+        }
+    }
+
+    machine read_elf_interpreters(
+        manifest: @ParsedBuildManifest,
+        manifest_text: @[u8],
+        settings: @mutable |settings_norm|::EvaluatedBuildSettings
+    ) -> bool8
+        requires manifest.text_len <= manifest_text.length {
+        let arm_span: ManifestTextSpan = manifest.elf_interpreter_arm64;
+        let x64_span: ManifestTextSpan = manifest.elf_interpreter_x64;
+        transition {
+            manifest.has_elf_interpreter_arm64 && (arm_span.length > manifest.text_len || arm_span.offset > manifest.text_len - arm_span.length) -> false,
+            manifest.has_elf_interpreter_x64 && (x64_span.length > manifest.text_len || x64_span.offset > manifest.text_len - x64_span.length) -> false,
+            !manifest.has_elf_interpreter_arm64 && !manifest.has_elf_interpreter_x64 -> true,
+            _ -> {
+                let arm_bytes: @[u8] = match manifest.has_elf_interpreter_arm64 {
+                    true -> @manifest_text[arm_span.offset..arm_span.offset + arm_span.length],
+                    false -> ""
+                };
+                let x64_bytes: @[u8] = match manifest.has_elf_interpreter_x64 {
+                    true -> @manifest_text[x64_span.offset..x64_span.offset + x64_span.length],
+                    false -> ""
+                };
+                let decoded: |build_config|::ElfInterpreterDecodeResult = |build_config|::decode_elf_interpreters(arm_bytes, x64_bytes);
+                settings.elf_interpreters = decoded.selections;
+                decoded.status == |build_config|::CONFIG_OK
             }
         }
     }

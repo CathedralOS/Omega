@@ -13,6 +13,7 @@ use host/dependencies/package_closure.omg as closure;
 use host/dependencies/dependency_requests.omg as requests;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
+use activation/returned_settings.omg;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_host_requests}/registrations.omg;
 use {source_admission}/custody.omg;
@@ -150,7 +151,8 @@ machine named(
         optimization_slots: |build_opt|::initial_optimization_slots(),
         tests_disabled: false,
         proof: |receiver|::ProofLimit::Terms { value: 7 },
-        destination: |product|::Destination::Named { variant: variant, length: length }
+        destination: |product|::Destination::Named { variant: variant, length: length },
+        settings: |returned_settings|::defaults()
     }
 }
 

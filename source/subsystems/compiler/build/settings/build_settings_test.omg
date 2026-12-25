@@ -7,6 +7,7 @@ use {compiler_foundation}/optimization-selections/selections.omg as osel;
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/image/elf_loader.omg as el;
 use {backend_target}/features/x86_features.omg as xf;
+use {backend_target}/features/cpu_feature_policies.omg as cfp;
 use settings.omg as entrypoints;
 use normalized_settings.omg as ns;
 use optimization_requests.omg as req;
@@ -410,4 +411,56 @@ public machine test_wired_build_settings_entrypoints(
     assert_true(|entrypoints|::classify_plain_setting_field("subsystem") == |se|::SETTING_FIELD_SUBSYSTEM);
     assert_true(|entrypoints|::classify_plain_setting_field("unknown") == |se|::SETTING_FIELD_IGNORED);
     assert_true(bufs.text_out.length == 512u64);
+}
+
+public machine test_cpu_feature_rows_and_policies_for(
+    bufs: @mutable BuildSettingsBufs
+)
+    satisfies BuildSettingsTests::run
+    crashes? Trap {
+    mutable settings: |ns|::EvaluatedBuildSettings = |ns|::evaluated_build_settings_default();
+    settings.x86_deployment_claim = |ns|::X86_CLAIM_AVX_FMA3;
+    settings.cpu_feature_row_count = 1u64;
+
+    let overrides: [|cfp|::CpuFeatureOverride; 1] = [|cfp|::cpu_feature_override(|cfp|::cpu_feature_x86(|xf|::X86_FEAT_AES_NI), |cfp|::CPU_POLICY_GUARANTEED)];
+    let rows: [|ns|::CpuFeatureRow; 1] = [|ns|::CpuFeatureRow { profile: |tp|::PROFILE_LINUX_X64, override_start: 0u64, override_count: 1u64 }];
+    let x64_lookup: |ns|::CpuFeaturePoliciesLookupResult = |ns|::cpu_feature_policies_for(@settings, @rows[..], @overrides[..], |tp|::PROFILE_LINUX_X64);
+    assert_true(x64_lookup.error == |cfp|::CPU_POLICY_ERR_NONE && x64_lookup.has_policies);
+    assert_true(|xf|::x86_set_contains(x64_lookup.policies.x86_guaranteed, |xf|::X86_FEAT_AVX));
+    assert_true(|xf|::x86_set_contains(x64_lookup.policies.x86_guaranteed, |xf|::X86_FEAT_AES_NI));
+
+    // Unlisted profile falls back to preset features without borrowing another profile's override row.
+    let win_lookup: |ns|::CpuFeaturePoliciesLookupResult = |ns|::cpu_feature_policies_for(@settings, @rows[..], @overrides[..], |tp|::PROFILE_WINDOWS_X64);
+    assert_true(win_lookup.error == |cfp|::CPU_POLICY_ERR_NONE && win_lookup.has_policies);
+    assert_true(|xf|::x86_set_contains(win_lookup.policies.x86_guaranteed, |xf|::X86_FEAT_AVX));
+    assert_true(!|xf|::x86_set_contains(win_lookup.policies.x86_guaranteed, |xf|::X86_FEAT_AES_NI));
+
+    // Negative twin: disabling AVX while preset demands AVX+FMA3 fails closed with conflict.
+    let conflicting_overrides: [|cfp|::CpuFeatureOverride; 1] = [|cfp|::cpu_feature_override(|cfp|::cpu_feature_x86(|xf|::X86_FEAT_AVX), |cfp|::CPU_POLICY_DISABLED)];
+    let conflict_res: |ns|::CpuFeaturePoliciesLookupResult = |ns|::cpu_feature_policies_for(
+        @settings,
+        @rows[..],
+        @conflicting_overrides[..],
+        |tp|::PROFILE_LINUX_X64
+    );
+    assert_true(conflict_res.error == |cfp|::CPU_POLICY_ERR_CONFLICT && !conflict_res.has_policies);
+
+    // Negative twin: invalid preset, invalid profile, and out-of-bounds row span fail closed.
+    let oob_row: |ns|::CpuFeatureRow = |ns|::CpuFeatureRow {
+        profile: |tp|::PROFILE_LINUX_X64,
+        override_start: 1u64,
+        override_count: 1u64
+    };
+    assert_true(|ns|::cpu_feature_row_policies(oob_row, |ns|::X86_CLAIM_BASELINE, @overrides[..]).error != |cfp|::CPU_POLICY_ERR_NONE);
+    assert_true(|ns|::cpu_feature_row_policies(rows[0u64], 99u8, @overrides[..]).error != |cfp|::CPU_POLICY_ERR_NONE);
+    assert_true(|ns|::cpu_feature_policies_for(@settings, @rows[..], @overrides[..], 99u8).error != |cfp|::CPU_POLICY_ERR_NONE);
+
+    // Valid iOS profile accepted by x86_deployment_claim_admit_for (no longer rejected as invalid profile).
+    let ios_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(
+        @mutable bufs.enc,
+        |ns|::X86_CLAIM_AVX_FMA3,
+        true,
+        |tp|::PROFILE_IOS_ARM64
+    );
+    assert_true(ios_admit.status == |ns|::X86_CLAIM_ADMIT_NONE);
 }

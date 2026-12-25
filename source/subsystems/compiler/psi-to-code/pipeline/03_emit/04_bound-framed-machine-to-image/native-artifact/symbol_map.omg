@@ -1,0 +1,615 @@
+// Renders the target-neutral `omega-symbols.tsv` sidecar mapping emitted
+// symbol names (`omega_terminal_machine_<N>` and the entry symbol) back to
+// Terminal machine IDs, `.text` offsets, byte counts, authored machine names
+// from `TerminalMachineProvenance`, and interned declaration coordinates.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/symbol_map.rs` 1:1.
+//
+// Format:
+//   omega-symbols-v1
+//   symbol\tmachine_id\ttext_offset\tbyte_count\tlabel\tdeclaration
+
+public const SYMBOL_MAP_OK: u8 = 0u8;
+public const SYMBOL_MAP_ERR_CAPACITY: u8 = 1u8;
+public const SYMBOL_MAP_ERR_INVALID_SPAN: u8 = 2u8;
+public const SYMBOL_MAP_ERR_INVALID_INPUT: u8 = 3u8;
+
+public const SYMBOL_MAP_HEADER_LEN: u64 = 76u64;
+public const SYMBOLS_SIDECAR_NAME_LEN: u64 = 17u64;
+
+public data TextSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data SymbolMapRow [copy] {
+    symbol_name: TextSpan;
+    machine_id: u64;
+    text_offset: u64;
+    byte_count: u64;
+    label: TextSpan;
+    declaration: TextSpan;
+}
+
+public data SymbolMapRenderResult [copy] {
+    status: u8;
+    bytes_written: u64;
+    row_count: u64;
+}
+
+public machine symbol_map_header(
+) -> [u8; 76] {
+    "omega-symbols-v1\nsymbol\tmachine_id\ttext_offset\tbyte_count\tlabel\tdeclaration\n"
+}
+
+public machine symbols_sidecar_filename(
+) -> [u8; 17] {
+    "omega-symbols.tsv"
+}
+
+machine span_is_valid(
+    pool_length: u64,
+    span: TextSpan
+) -> bool8
+    reaches none {
+    span.len <= pool_length && span.start <= pool_length - span.len
+}
+
+machine row_less_than(
+    left: SymbolMapRow,
+    right: SymbolMapRow
+) -> bool8
+    reaches none {
+    left.text_offset < right.text_offset || (left.text_offset == right.text_offset && left.machine_id < right.machine_id)
+}
+
+machine rows_sorted_by_text_offset(
+    rows: @[SymbolMapRow],
+    index: u64
+) -> bool8
+    requires index >= 1u64 && index <= rows.length
+    reaches none
+    terminates by rows.length - index {
+    transition index < rows.length {
+        false -> true,
+        true ->
+            match rows[index].text_offset < rows[index - 1u64].text_offset {
+                true -> false,
+                false -> rows_sorted_by_text_offset(rows, index + 1u64)
+            }
+    }
+}
+
+machine init_order_indices(
+    order: @mutable [u64],
+    row_count: u64,
+    index: u64
+)
+    requires row_count <= order.length && index <= row_count
+    reaches none
+    terminates by row_count - index {
+    transition index < row_count {
+        false -> {},
+        true -> {
+            order[index] = index;
+            init_order_indices(order, row_count, index + 1u64)
+        }
+    }
+}
+
+machine sort_order_indices(
+    rows: @[SymbolMapRow],
+    order: @mutable [u64],
+    row_count: u64
+)
+    requires row_count == rows.length && row_count <= order.length
+    reaches none {
+    transition row_count > 1u64 {
+        true -> {
+            build_heap(rows, order, row_count, row_count / 2u64);
+            drain_heap(rows, order, row_count)
+        },
+        false -> {}
+    }
+
+    machine order_entry_less(
+        rows: @[SymbolMapRow],
+        left_index: u64,
+        right_index: u64
+    ) -> bool8
+        reaches none {
+        match left_index < rows.length && right_index < rows.length {
+            true ->
+                row_less_than(rows[left_index], rows[right_index]) || (rows[left_index].text_offset == rows[right_index].text_offset && rows[left_index].machine_id == rows[right_index].machine_id
+                    && left_index < right_index),
+            false -> left_index < right_index
+        }
+    }
+
+    machine sift_down(
+        rows: @[SymbolMapRow],
+        order: @mutable [u64],
+        heap_count: u64,
+        root_index: u64
+    )
+        requires heap_count <= order.length && root_index < heap_count
+        reaches none
+        terminates by heap_count - root_index {
+        let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+        transition root_index < remaining_after_root {
+            true -> {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_count - tail_count;
+                let best_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_count - (tail_count - 1u64);
+                        match order_entry_less(rows, order[left_child], order[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_count - best_child < heap_count - root_index && order_entry_less(rows, order[root_index], order[best_child]) {
+                    true -> {
+                        let saved_entry: u64 = order[root_index];
+                        order[root_index] = order[best_child];
+                        order[best_child] = saved_entry;
+                        sift_down(rows, order, heap_count, best_child)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine build_heap(
+        rows: @[SymbolMapRow],
+        order: @mutable [u64],
+        heap_count: u64,
+        cursor: u64
+    )
+        requires heap_count <= order.length && cursor <= heap_count
+        reaches none
+        terminates by cursor {
+        transition cursor > 0u64 {
+            true -> {
+                let next_root: u64 = cursor - 1u64;
+                sift_down(rows, order, heap_count, next_root);
+                build_heap(rows, order, heap_count, next_root)
+            },
+            false -> {}
+        }
+    }
+
+    machine drain_heap(
+        rows: @[SymbolMapRow],
+        order: @mutable [u64],
+        remaining: u64
+    )
+        requires remaining <= order.length
+        reaches none
+        terminates by remaining {
+        transition remaining > 1u64 {
+            true -> {
+                let last_index: u64 = remaining - 1u64;
+                let top_entry: u64 = order[0u64];
+                order[0u64] = order[last_index];
+                order[last_index] = top_entry;
+                sift_down(rows, order, last_index, 0u64);
+                drain_heap(rows, order, last_index)
+            },
+            false -> {}
+        }
+    }
+}
+
+data WriteCursor [copy] {
+    ok: bool8;
+    position: u64;
+}
+
+machine write_byte(
+    output: @mutable [u8],
+    position: u64,
+    value: u8
+) -> WriteCursor
+    ensures result.position <= output.length
+    reaches none {
+    match position < output.length {
+        true -> {
+            output[position] = value;
+            WriteCursor { ok: true, position: position + 1u64 }
+        },
+        false -> WriteCursor { ok: false, position: 0u64 }
+    }
+}
+
+machine write_raw_bytes(
+    source: @[u8],
+    output: @mutable [u8],
+    position: u64
+) -> WriteCursor
+    ensures result.position <= output.length
+    reaches none {
+    match source.length <= output.length && position <= output.length - source.length {
+        false -> WriteCursor { ok: false, position: 0u64 },
+        true -> {
+            copy_loop(source, @mutable output[position..position + source.length], 0u64);
+            WriteCursor { ok: true, position: position + source.length }
+        }
+    }
+
+    machine copy_loop(
+        source: @[u8],
+        destination: @mutable [u8],
+        byte_index: u64
+    )
+        requires source.length == destination.length
+        requires byte_index <= source.length
+        reaches none
+        terminates by source.length - byte_index {
+        transition byte_index < source.length {
+            true -> {
+                destination[byte_index] = source[byte_index];
+                copy_loop(source, destination, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Replaces `\t` (9), `\r` (13), and `\n` (10) with ASCII space (32); emits `-`
+// when empty, matching `symbol_map.rs::write_tsv_field`.
+machine write_tsv_field(
+    raw_bytes: @[u8],
+    output: @mutable [u8],
+    position: u64
+) -> WriteCursor
+    ensures result.position <= output.length
+    reaches none {
+    transition raw_bytes.length == 0u64 {
+        true -> write_byte(output, position, 45u8),
+        false ->
+            match raw_bytes.length <= output.length && position <= output.length - raw_bytes.length {
+                false -> WriteCursor { ok: false, position: 0u64 },
+                true -> {
+                    sanitize_loop(raw_bytes, @mutable output[position..position + raw_bytes.length], 0u64);
+                    WriteCursor { ok: true, position: position + raw_bytes.length }
+                }
+            }
+    }
+
+    machine sanitize_loop(
+        source: @[u8],
+        destination: @mutable [u8],
+        byte_index: u64
+    )
+        requires source.length == destination.length
+        requires byte_index <= source.length
+        reaches none
+        terminates by source.length - byte_index {
+        transition byte_index < source.length {
+            true -> {
+                let raw_byte: u8 = source[byte_index];
+                let sanitized_byte: u8 = match raw_byte == 9u8 || raw_byte == 10u8 || raw_byte == 13u8 {
+                    true -> 32u8,
+                    false -> raw_byte
+                };
+                destination[byte_index] = sanitized_byte;
+                sanitize_loop(source, destination, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine write_u64_decimal(
+    value: u64,
+    output: @mutable [u8],
+    position: u64
+) -> WriteCursor
+    ensures result.position <= output.length
+    reaches none {
+    transition value == 0u64 {
+        true -> write_byte(output, position, 48u8),
+        false -> {
+            mutable reversed_digits: [u8; 24];
+            let digit_count: u64 = collect_digits(value, @mutable reversed_digits[..], 0u64);
+            match digit_count <= output.length && position <= output.length - digit_count {
+                false -> WriteCursor { ok: false, position: 0u64 },
+                true -> {
+                    emit_reversed(@reversed_digits[..], digit_count, @mutable output[position..position + digit_count], 0u64);
+                    WriteCursor { ok: true, position: position + digit_count }
+                }
+            }
+        }
+    }
+
+    machine collect_digits(
+        remaining: u64,
+        digits: @mutable [u8],
+        written: u64
+    ) -> u64
+        requires written <= digits.length
+        ensures result <= digits.length
+        reaches none
+        terminates by digits.length - written {
+        transition remaining == 0u64 || written >= digits.length {
+            true -> written,
+            false -> {
+                digits[written] = (48u64 + (remaining % 10u64)) as u8;
+                collect_digits(remaining / 10u64, digits, written + 1u64)
+            }
+        }
+    }
+
+    machine emit_reversed(
+        digits: @[u8],
+        digit_count: u64,
+        destination: @mutable [u8],
+        digit_index: u64
+    )
+        requires digit_count <= digits.length
+        requires digit_count == destination.length
+        requires digit_index <= digit_count
+        reaches none
+        terminates by digit_count - digit_index {
+        transition digit_index < digit_count {
+            true -> {
+                destination[digit_index] = digits[digit_count - 1u64 - digit_index];
+                emit_reversed(digits, digit_count, destination, digit_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine write_u64_then_tab(
+    value: u64,
+    output: @mutable [u8],
+    cursor: WriteCursor
+) -> WriteCursor
+    ensures result.position <= output.length
+    reaches none {
+    transition !cursor.ok {
+        true -> WriteCursor { ok: false, position: 0u64 },
+        false -> {
+            let number: WriteCursor = write_u64_decimal(value, output, cursor.position);
+            transition !number.ok {
+                true -> WriteCursor { ok: false, position: 0u64 },
+                false -> write_byte(output, number.position, 9u8)
+            }
+        }
+    }
+}
+
+machine write_single_row(
+    text_pool: @[u8],
+    row: SymbolMapRow,
+    use_fallback_label: bool8,
+    output: @mutable [u8],
+    start_position: u64
+) -> SymbolMapRenderResult
+    ensures result.bytes_written <= output.length
+    reaches none {
+    transition row.symbol_name.len <= text_pool.length && row.symbol_name.start <= text_pool.length - row.symbol_name.len && row.label.len <= text_pool.length
+            && row.label.start <= text_pool.length - row.label.len && row.declaration.len <= text_pool.length && row.declaration.start <= text_pool.length - row.declaration.len {
+        false -> SymbolMapRenderResult {
+                status: SYMBOL_MAP_ERR_INVALID_SPAN,
+                bytes_written: 0u64,
+                row_count: 0u64
+            },
+        true -> {
+            let symbol_slice: @[u8] = @text_pool[row.symbol_name.start..row.symbol_name.start + row.symbol_name.len];
+            let label_slice: @[u8] = @text_pool[row.label.start..row.label.start + row.label.len];
+            let declaration_slice: @[u8] = @text_pool[row.declaration.start..row.declaration.start + row.declaration.len];
+            let after_symbol: WriteCursor = write_tsv_field(symbol_slice, output, start_position);
+            let after_symbol_tab: WriteCursor = match after_symbol.ok {
+                true -> write_byte(output, after_symbol.position, 9u8),
+                false -> WriteCursor { ok: false, position: 0u64 }
+            };
+            let after_machine_id: WriteCursor = write_u64_then_tab(row.machine_id, output, after_symbol_tab);
+            let after_offset: WriteCursor = write_u64_then_tab(row.text_offset, output, after_machine_id);
+            let after_bytes: WriteCursor = write_u64_then_tab(row.byte_count, output, after_offset);
+            transition after_bytes.ok {
+                false -> capacity_error(),
+                true -> write_label_and_declaration(row.machine_id, label_slice, declaration_slice, use_fallback_label, output, after_bytes.position)
+            }
+        }
+    }
+
+    machine capacity_error(
+    ) -> SymbolMapRenderResult
+        ensures result.bytes_written == 0u64
+        reaches none {
+        SymbolMapRenderResult {
+            status: SYMBOL_MAP_ERR_CAPACITY,
+            bytes_written: 0u64,
+            row_count: 0u64
+        }
+    }
+
+    machine write_label_and_declaration(
+        machine_id: u64,
+        label_slice: @[u8],
+        declaration_slice: @[u8],
+        use_fallback_label: bool8,
+        output: @mutable [u8],
+        position: u64
+    ) -> SymbolMapRenderResult
+        ensures result.bytes_written <= output.length
+        reaches none {
+        let step_label: WriteCursor = match use_fallback_label && label_slice.length == 0u64 {
+            true -> {
+                let prefix_cursor: WriteCursor = write_raw_bytes("Terminal machine ", output, position);
+                match prefix_cursor.ok {
+                    true -> write_u64_decimal(machine_id, output, prefix_cursor.position),
+                    false -> prefix_cursor
+                }
+            },
+            false -> write_tsv_field(label_slice, output, position)
+        };
+        transition step_label.ok {
+            false -> capacity_error(),
+            true -> {
+                let step_tab_five: WriteCursor = write_byte(output, step_label.position, 9u8);
+                transition step_tab_five.ok {
+                    false -> capacity_error(),
+                    true -> {
+                        let step_decl: WriteCursor = write_tsv_field(declaration_slice, output, step_tab_five.position);
+                        transition step_decl.ok {
+                            false -> capacity_error(),
+                            true -> {
+                                let step_newline: WriteCursor = write_byte(output, step_decl.position, 10u8);
+                                transition step_newline.ok {
+                                    false -> capacity_error(),
+                                    true -> SymbolMapRenderResult {
+                                            status: SYMBOL_MAP_OK,
+                                            bytes_written: step_newline.position,
+                                            row_count: 1u64
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine render_impl(
+    text_pool: @[u8],
+    rows: @[SymbolMapRow],
+    use_fallback_label: bool8,
+    order_scratch: @mutable [u64],
+    output: @mutable [u8]
+) -> SymbolMapRenderResult
+    ensures result.bytes_written <= output.length
+    reaches none {
+    let header: [u8; 76] = symbol_map_header();
+    let header_cursor: WriteCursor = write_raw_bytes(@header[..], output, 0u64);
+    transition header_cursor.ok {
+        false -> SymbolMapRenderResult {
+                status: SYMBOL_MAP_ERR_CAPACITY,
+                bytes_written: 0u64,
+                row_count: 0u64
+            },
+        true -> {
+            let already_sorted: bool8 = match rows.length <= 1u64 {
+                true -> true,
+                false -> rows_sorted_by_text_offset(rows, 1u64)
+            };
+            transition already_sorted {
+                true -> emit_rows_direct(text_pool, rows, use_fallback_label, output, 0u64, header_cursor.position),
+                false ->
+                    match rows.length <= order_scratch.length {
+                        false -> SymbolMapRenderResult {
+                                status: SYMBOL_MAP_ERR_CAPACITY,
+                                bytes_written: 0u64,
+                                row_count: 0u64
+                            },
+                        true -> {
+                            init_order_indices(order_scratch, rows.length, 0u64);
+                            sort_order_indices(rows, order_scratch, rows.length);
+                            emit_rows_ordered(text_pool, rows, @order_scratch[..], use_fallback_label, output, 0u64, header_cursor.position)
+                        }
+                    }
+            }
+        }
+    }
+
+    machine emit_rows_direct(
+        text_pool: @[u8],
+        rows: @[SymbolMapRow],
+        use_fallback_label: bool8,
+        output: @mutable [u8],
+        row_index: u64,
+        position: u64
+    ) -> SymbolMapRenderResult
+        requires row_index <= rows.length && position <= output.length
+        ensures result.bytes_written <= output.length
+        reaches none
+        terminates by rows.length - row_index {
+        transition row_index < rows.length {
+            false -> SymbolMapRenderResult {
+                    status: SYMBOL_MAP_OK,
+                    bytes_written: position,
+                    row_count: rows.length
+                },
+            true -> {
+                let row_result: SymbolMapRenderResult = write_single_row(text_pool, rows[row_index], use_fallback_label, output, position);
+                transition row_result.status == SYMBOL_MAP_OK {
+                    false -> row_result,
+                    true -> emit_rows_direct(text_pool, rows, use_fallback_label, output, row_index + 1u64, row_result.bytes_written)
+                }
+            }
+        }
+    }
+
+    machine emit_rows_ordered(
+        text_pool: @[u8],
+        rows: @[SymbolMapRow],
+        order: @[u64],
+        use_fallback_label: bool8,
+        output: @mutable [u8],
+        cursor_index: u64,
+        position: u64
+    ) -> SymbolMapRenderResult
+        requires rows.length <= order.length && cursor_index <= rows.length && position <= output.length
+        ensures result.bytes_written <= output.length
+        reaches none
+        terminates by rows.length - cursor_index {
+        transition cursor_index < rows.length {
+            false -> SymbolMapRenderResult {
+                    status: SYMBOL_MAP_OK,
+                    bytes_written: position,
+                    row_count: rows.length
+                },
+            true -> {
+                let row_index: u64 = order[cursor_index];
+                transition row_index < rows.length {
+                    false -> SymbolMapRenderResult {
+                            status: SYMBOL_MAP_ERR_INVALID_INPUT,
+                            bytes_written: 0u64,
+                            row_count: 0u64
+                        },
+                    true -> {
+                        let row_result: SymbolMapRenderResult = write_single_row(text_pool, rows[row_index], use_fallback_label, output, position);
+                        transition row_result.status == SYMBOL_MAP_OK {
+                            false -> row_result,
+                            true -> emit_rows_ordered(text_pool, rows, order, use_fallback_label, output, cursor_index + 1u64, row_result.bytes_written)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Renders pre-resolved symbol map rows in exact `.text` offset order (empty fields emit `-`).
+public machine render_symbol_map_rows(
+    text_pool: @[u8],
+    rows: @[SymbolMapRow],
+    order_scratch: @mutable [u64],
+    output: @mutable [u8]
+) -> SymbolMapRenderResult
+    ensures result.bytes_written <= output.length
+    reaches none {
+    render_impl(text_pool, rows, false, order_scratch, output)
+}
+
+// Renders machine symbol map rows mirroring `render_machine_symbol_map`: when
+// `has_provenance` is false and a row's label is empty, emits `Terminal machine <id>`.
+public machine render_machine_symbol_map(
+    text_pool: @[u8],
+    rows: @[SymbolMapRow],
+    has_provenance: bool8,
+    order_scratch: @mutable [u64],
+    output: @mutable [u8]
+) -> SymbolMapRenderResult
+    ensures result.bytes_written <= output.length
+    reaches none {
+    render_impl(text_pool, rows, !has_provenance, order_scratch, output)
+}

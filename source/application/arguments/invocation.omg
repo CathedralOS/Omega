@@ -184,6 +184,7 @@ public data PackagesUsageReason [copy] {
     case Selection(issue: |tokens|::PackageArgumentIssue);
     case InvalidGrantService;
     case InvalidGrantCombination;
+    case InvalidDirectoryMapping;
 }
 
 // A rejected option keeps its bytes in the caller's argument buffer.
@@ -254,8 +255,27 @@ public data Invocation [copy] {
     case PackagesInstallUsage(reason: PackagesUsageReason);
     case PackagesUpdateUsage(reason: PackagesUsageReason);
     case PackagesAuditUsage(reason: PackagesUsageReason);
-    case PackagesAuditProject(has_project: bool8, project_length: u64, details: bool8, offline: bool8);
-    case PackagesAuditSource(is_git: bool8, locator_length: u64, has_rev: bool8);
-    case PackagesCommandRun(selection: |planning|::Selection, resume: bool8, discard_review: bool8, has_project: bool8, project_length: u64);
+    case PackagesAuditProject(
+        has_project: bool8,
+        project_length: u64,
+        details: bool8,
+        offline: bool8,
+        allow_network: bool8,
+        allow_program_launch: bool8,
+        build_dir_mapping_count: u64,
+        build_input_count: u64
+    );
+    case PackagesAuditSource(is_git: bool8, locator_length: u64, has_rev: bool8, rev_offset: u64, rev_length: u64);
+    case PackagesCommandRun(
+        selection: |planning|::Selection,
+        resume: bool8,
+        discard_review: bool8,
+        has_project: bool8,
+        project_length: u64,
+        allow_network: bool8,
+        allow_program_launch: bool8,
+        build_dir_mapping_count: u64,
+        build_input_count: u64
+    );
     case ReadError;
 }

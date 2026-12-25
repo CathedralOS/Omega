@@ -4,6 +4,7 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
+use activation/returned_settings.omg as settings_read;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_build_settings}/normalized_settings.omg as settings;
@@ -16,7 +17,7 @@ public machine apply(
 ) -> bool8
     reaches |os_vm|::OsPageMemory {
     transition result {
-        |receiver|::Invocation::Completed { receiver_type, root_id, destination, proof, tests_disabled, optimization_slots } -> {
+        |receiver|::Invocation::Completed { receiver_type, root_id, destination, proof, tests_disabled, optimization_slots, settings as read_settings } -> {
             transition {
                 receiver_type == 0 || root_id == 0 || manifest.free_build_machine_count != 1 -> false,
                 manifest.product_count != 0 || manifest.has_malformed_statement || manifest.has_capacity_overflow -> false,
@@ -29,6 +30,7 @@ public machine apply(
                     transition {
                         terms == 0 && proof in |receiver|::ProofLimit::Terms -> false,
                         !retain_product(destination, text, manifest, manifest_buffers) -> false,
+                        !retain_settings(read_settings, text, manifest, manifest_buffers) -> false,
                         _ -> {
                             manifest.has_proof_terms = terms != 0;
                             manifest.proof_index_expansion_terms = terms;
@@ -42,6 +44,120 @@ public machine apply(
             }
         },
         _ -> false
+    }
+}
+
+machine retain_settings(
+    read_settings: |settings_read|::Settings,
+    text: @[u8],
+    manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
+    let x86_ok: bool8 = match read_settings.has_x86_claim {
+        false -> true,
+        true -> {
+            let variant: @[u8] = |settings_read|::x86_claim_variant_name(read_settings.x86_claim);
+            transition variant.length == 0u64 {
+                true -> false,
+                false -> {
+                    let stored: |planner|::TextAppendResult = |planner|::manifest_append_text(manifest, manifest_buffers, variant);
+                    match stored.ok {
+                        true -> {
+                            manifest.has_x86_claim = true;
+                            manifest.x86_claim_variant = stored.span;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    let sub_ok: bool8 = match !x86_ok || !read_settings.has_subsystem {
+        true -> x86_ok,
+        false -> {
+            let variant: @[u8] = |settings_read|::subsystem_variant_name(read_settings.application_intent, read_settings.subsystem);
+            let stored: |planner|::TextAppendResult = |planner|::manifest_append_text(manifest, manifest_buffers, variant);
+            match stored.ok {
+                true -> {
+                    manifest.has_subsystem = true;
+                    manifest.subsystem_variant = stored.span;
+                    let is_unspecified: bool8 = variant.length == 11u64;
+                    manifest.has_subsystem_unspec_value = is_unspecified;
+                    manifest.subsystem_unspec_value = match is_unspecified {
+                        true -> read_settings.subsystem as i64,
+                        false -> 0i64
+                    };
+                    true
+                },
+                false -> false
+            }
+        }
+    };
+    let id_ok: bool8 = match !sub_ok || !read_settings.has_identifier {
+        true -> sub_ok,
+        false -> copy_span(read_settings.identifier, text, manifest, manifest_buffers, @mutable manifest.has_identifier, @mutable manifest.identifier)
+    };
+    let arm_ok: bool8 = match !id_ok || !read_settings.has_elf_interpreter_arm64 {
+        true -> id_ok,
+        false ->
+            copy_span(
+                read_settings.elf_interpreter_arm64,
+                text,
+                manifest,
+                manifest_buffers,
+                @mutable manifest.has_elf_interpreter_arm64,
+                @mutable manifest.elf_interpreter_arm64
+            )
+    };
+    let x64_ok: bool8 = match !arm_ok || !read_settings.has_elf_interpreter_x64 {
+        true -> arm_ok,
+        false ->
+            copy_span(
+                read_settings.elf_interpreter_x64,
+                text,
+                manifest,
+                manifest_buffers,
+                @mutable manifest.has_elf_interpreter_x64,
+                @mutable manifest.elf_interpreter_x64
+            )
+    };
+    transition x64_ok {
+        false -> false,
+        true -> {
+            manifest.cpu_feature_row_count = read_settings.cpu_feature_row_count;
+            true
+        }
+    }
+
+    machine copy_span(
+        span: |settings_read|::TextSpan,
+        source_text: @[u8],
+        manifest: @mutable |planner|::ParsedBuildManifest,
+        manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+        out_present: @mutable bool8,
+        out_span: @mutable |planner|::ManifestTextSpan
+    ) -> bool8
+        reaches |os_vm|::OsPageMemory {
+        transition span.length == 0u64 || span.offset > source_text.length || span.length > source_text.length - span.offset {
+            true -> false,
+            false -> {
+                let stored: |planner|::TextAppendResult = |planner|::manifest_append_text(
+                    manifest,
+                    manifest_buffers,
+                    @source_text[span.offset..span.offset + span.length]
+                );
+                match stored.ok {
+                    true -> {
+                        $out_present = true;
+                        $out_span = stored.span;
+                        true
+                    },
+                    false -> false
+                }
+            }
+        }
     }
 }
 

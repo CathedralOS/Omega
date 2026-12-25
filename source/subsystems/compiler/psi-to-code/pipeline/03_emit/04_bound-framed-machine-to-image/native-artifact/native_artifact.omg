@@ -3,6 +3,7 @@
 // `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/lib.rs`.
 //
 // Directory map:
+// - Root: `symbol_map.omg` (`omega-symbols-v1` sidecar TSV renderer)
 // - `layout_and_identity/`: `artifact_identity_v20`, `component_description`,
 //   `evidence`, `runtime_layout`
 // - `providers/`: `hosted_builtins_and_settlement_identity`,
@@ -17,6 +18,7 @@
 //   `provider_replay_and_scope/`, `provisions_and_fragments/`
 
 use {backend_target}/target_profile.omg;
+use symbol_map.omg as na_sym;
 use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi_val;
 use {native_artifact_emission_and_identity}/artifact_emission_and_identity.omg as emit_id;
 use {native_artifact_foreign_calls}/foreign_calls.omg as fcalls;
@@ -412,4 +414,25 @@ public machine resolved_direct_call_matches(
             |op_app|::validate_resolved_call_destination(|op_app|::ARCH_X86_64, field - 1, @text[field - 1..field + 4], callee),
         _ -> false
     }
+}
+
+public machine na_render_symbol_map_rows(
+    text_pool: @[u8],
+    rows: @[|na_sym|::SymbolMapRow],
+    order_scratch: @mutable [u64],
+    output: @mutable [u8]
+) -> |na_sym|::SymbolMapRenderResult
+    ensures result.bytes_written <= output.length {
+    |na_sym|::render_symbol_map_rows(text_pool, rows, order_scratch, output)
+}
+
+public machine na_render_machine_symbol_map(
+    text_pool: @[u8],
+    rows: @[|na_sym|::SymbolMapRow],
+    has_provenance: bool8,
+    order_scratch: @mutable [u64],
+    output: @mutable [u8]
+) -> |na_sym|::SymbolMapRenderResult
+    ensures result.bytes_written <= output.length {
+    |na_sym|::render_machine_symbol_map(text_pool, rows, has_provenance, order_scratch, output)
 }

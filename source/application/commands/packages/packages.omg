@@ -1704,24 +1704,43 @@ public machine run_project_audit(
     profiles: @[u8],
     has_project: bool8,
     project_path: @[u8],
-    include_details: bool8
+    include_details: bool8,
+    offline: bool8,
+    allow_network: bool8,
+    allow_program_launch: bool8,
+    build_dir_mapping_count: u64,
+    build_input_count: u64
 )
     reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
-    let effective_path: @[u8] = match has_project {
-        true -> project_path,
-        false -> "."
-    };
-    let exit_code: i32 = blocks? audit_project_in_scratch(profiles, effective_path, include_details);
-    match exit_code == 0i32 {
-        true -> {},
+    transition allow_network || allow_program_launch || build_dir_mapping_count > 0u64 || build_input_count > 0u64 {
+        true -> {
+            |err|::ErrorConsole::write_line("omega: --allow, --build-input, and --build-directories-* are not yet wired in hosted packages audit");
+            |process_exit|::ProcessExit::exit_process(2);
+        },
         false -> {
-            |process_exit|::ProcessExit::exit_process(exit_code);
+            // Project inspection reads only local project sources; `offline`
+            // already forbids network acquisition.
+            match offline {
+                true -> {},
+                false -> {}
+            };
+            let effective_path: @[u8] = match has_project {
+                true -> project_path,
+                false -> "."
+            };
+            let exit_code: i32 = blocks? audit_project_in_scratch(profiles, effective_path, include_details);
+            match exit_code == 0i32 {
+                true -> {},
+                false -> {
+                    |process_exit|::ProcessExit::exit_process(exit_code);
+                }
+            };
         }
-    };
+    }
 }
 
 machine run_source_audit_in_slots(
@@ -1763,7 +1782,9 @@ machine classify_git_transport(
 }
 
 machine run_hardened_git_source_audit(
-    locator: @[u8]
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8]
 ) -> i32
     reaches |process|::StandardOutput + |process|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vmem|::OsPageMemory
     blocks?
@@ -1785,13 +1806,13 @@ machine run_hardened_git_source_audit(
         config_nosystem_env: true
     };
     let policy_status: u64 = |pm|::pm_verify_hardened_git_policy(policy, transport, transport, false);
-    transition policy_status != |git_policy|::HARDENED_OK {
+    transition policy_status != |git_policy|::HARDENED_OK || (has_rev && (rev.length == 0u64 || rev[0u64] == 45u8)) {
         true -> {
-            |err|::ErrorConsole::write_line("cannot inspect package source: Git transport or launch policy refused");
+            |err|::ErrorConsole::write_line("cannot inspect package source: Git transport, revision, or launch policy refused");
             1i32
         },
         false -> {
-            let git_args: [@[u8]; 21] = [
+            let git_args_plain: [@[u8]; 21] = [
                 "-c",
                 "protocol.file.allow=never",
                 "-c",
@@ -1814,6 +1835,30 @@ machine run_hardened_git_source_audit(
                 "--",
                 locator
             ];
+            let git_args_rev: [@[u8]; 22] = [
+                "-c",
+                "protocol.file.allow=never",
+                "-c",
+                "protocol.http.allow=never",
+                "-c",
+                "protocol.git.allow=never",
+                "-c",
+                "protocol.ext.allow=never",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "core.hooksPath=",
+                "-c",
+                "core.symlinks=false",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "submodule.recurse=false",
+                "ls-remote",
+                "--",
+                locator,
+                rev
+            ];
             let git_env: [@[u8]; 6] = [
                 "GIT_TERMINAL_PROMPT=0",
                 "GIT_CONFIG_NOSYSTEM=1",
@@ -1829,7 +1874,10 @@ machine run_hardened_git_source_audit(
                 },
                 |db|::CreateOutcome::Ok { buffer as out_owned } -> {
                     mutable out_buf: |db|::DynamicBuffer<u8> = move out_owned;
-                    let code: i32 = blocks? run_hardened_git_with_stdout(locator, @git_args[..], @git_env[..], |db|::as_mut_slice::<u8>(@mutable out_buf));
+                    let code: i32 = match has_rev {
+                        true -> blocks? run_hardened_git_with_stdout(locator, @git_args_rev[..], @git_env[..], |db|::as_mut_slice::<u8>(@mutable out_buf)),
+                        false -> blocks? run_hardened_git_with_stdout(locator, @git_args_plain[..], @git_env[..], |db|::as_mut_slice::<u8>(@mutable out_buf))
+                    };
                     |db|::release::<u8>(move out_buf);
                     code
                 }
@@ -1894,7 +1942,8 @@ machine run_hardened_git_with_stdout(
 public machine run_source_audit(
     is_git: bool8,
     locator: @[u8],
-    has_rev: bool8
+    has_rev: bool8,
+    rev: @[u8]
 )
     reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -1917,7 +1966,7 @@ public machine run_source_audit(
                             |process_exit|::ProcessExit::exit_process(64);
                         },
                         false -> {
-                            let git_exit: i32 = blocks? run_hardened_git_source_audit(locator);
+                            let git_exit: i32 = blocks? run_hardened_git_source_audit(locator, has_rev, rev);
                             match git_exit == 0i32 {
                                 true -> {},
                                 false -> {
@@ -1957,24 +2006,36 @@ public machine run_package_command(
     resume: bool8,
     discard_review: bool8,
     has_project: bool8,
-    project_path: @[u8]
+    project_path: @[u8],
+    allow_network: bool8,
+    allow_program_launch: bool8,
+    build_dir_mapping_count: u64,
+    build_input_count: u64
 )
     reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
-    let effective_path: @[u8] = match has_project {
-        true -> project_path,
-        false -> "."
-    };
-    let request: |recovery|::Request = match {
-        discard_review -> |recovery|::Request::Discard,
-        !resume -> |recovery|::Request::Begin,
-        selection.update -> |recovery|::Request::ResumeUpdate,
-        _ -> |recovery|::Request::ResumeInstall
-    };
-    blocks? complete_transaction(effective_path, request, @selection, profiles, arguments);
+    transition allow_network || allow_program_launch || build_dir_mapping_count > 0u64 || build_input_count > 0u64 {
+        true -> {
+            |err|::ErrorConsole::write_line("omega: --allow, --build-input, and --build-directories-* are not yet wired in hosted package commands");
+            |process_exit|::ProcessExit::exit_process(2);
+        },
+        false -> {
+            let effective_path: @[u8] = match has_project {
+                true -> project_path,
+                false -> "."
+            };
+            let request: |recovery|::Request = match {
+                discard_review -> |recovery|::Request::Discard,
+                !resume -> |recovery|::Request::Begin,
+                selection.update -> |recovery|::Request::ResumeUpdate,
+                _ -> |recovery|::Request::ResumeInstall
+            };
+            blocks? complete_transaction(effective_path, request, @selection, profiles, arguments);
+        }
+    }
 }
 
 machine write_u64_decimal_console(
