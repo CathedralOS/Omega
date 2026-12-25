@@ -1,8 +1,8 @@
 // Encodes closed conformance applications in the Source-v4 byte framing and
 // computes FNV-1a report fingerprints and domain-separated commitments for
 // conformances, machine applications, and applied requirements.
-use std::sync::Arc;
 use ::wire::digest_encoder::DomainDigestEncoder;
+use std::sync::Arc;
 use wire::fnv1a::Fnv1a;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -315,12 +315,7 @@ impl MachineApplicationCommitment {
         if !value.is_canonical_static_value() {
             return Err("machine application has no checked static carrier and value");
         }
-        (
-            "canonical-value.v2",
-            value.type_name.as_str(),
-            value.encoding.as_str(),
-        )
-            .hash(self);
+        ("canonical-value.v2", &*value.type_name, &*value.encoding).hash(self);
         Ok(())
     }
 

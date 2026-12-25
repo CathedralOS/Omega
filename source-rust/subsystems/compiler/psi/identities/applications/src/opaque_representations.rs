@@ -47,9 +47,9 @@ pub fn selected_application_commitment(
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct SelectedOpaqueApplication {
-    pub opaque_identity: String,                      // Must be non-empty.
-    pub carrier_identity: String,                     // Must be non-empty.
-    pub conformance_identity: String,                 // Must be non-empty.
+    pub opaque_identity: Box<str>,                    // Must be non-empty.
+    pub carrier_identity: Box<str>,                   // Must be non-empty.
+    pub conformance_identity: Box<str>,               // Must be non-empty.
     pub application_report_fingerprint: u64,          // FNV-1a digest of `identity_encoding`.
     pub conformance_application_commitment: [u8; 32], // Source-v4 commitment of `identity_encoding`.
     pub identity_encoding: Vec<u8>,                   // Non-empty Source-v4 preimage.

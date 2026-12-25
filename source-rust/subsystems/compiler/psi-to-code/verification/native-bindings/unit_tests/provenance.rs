@@ -574,7 +574,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
     base.interfaces
         .program_entry_contracts
         .push(TerminalProgramEntryContract {
-            target: profile.target_name().to_owned(),
+            target: profile.target_name().into(),
             entry: entry_machine_id,
             schema_declaration: entry_trait,
             schema_application: entry_trait,
@@ -1451,7 +1451,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         .interfaces
         .program_entry_contracts
         .push(TerminalProgramEntryContract {
-            target: profile.target_name().to_owned(),
+            target: profile.target_name().into(),
             entry: entry_machine_id,
             schema_declaration: entry_trait,
             schema_application: entry_trait,

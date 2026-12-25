@@ -74,8 +74,8 @@ fn encode_node(
             requirement,
         } => {
             if declaration.is_empty()
-                || application.as_ref().is_some_and(String::is_empty)
-                || requirement.as_ref().is_some_and(String::is_empty)
+                || application.as_deref().is_some_and(str::is_empty)
+                || requirement.as_deref().is_some_and(str::is_empty)
             {
                 return None;
             }
@@ -137,7 +137,7 @@ fn encode_node(
 }
 
 fn encode_fields(
-    fields: &[(String, DecodedCanonicalConstValue)],
+    fields: &[(Box<str>, DecodedCanonicalConstValue)],
     depth: usize,
     nodes: &mut usize,
     declaration: bool,

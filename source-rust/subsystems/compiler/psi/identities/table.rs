@@ -37,7 +37,7 @@ fn bucket_capacity_for(len: usize) -> usize {
 
 #[derive(Debug, Clone, Eq)]
 pub struct TerminalIdentityTable {
-    entries: Vec<String>, // Slot 0 is always `""` (`TerminalIdentityIndex::ABSENT`); all other entries are unique.
+    entries: Vec<Box<str>>, // Slot 0 is always `""` (`TerminalIdentityIndex::ABSENT`); all other entries are unique.
     invocation: Option<InvocationCodeScope>, // Present only for in-memory invocation tables; refused on wire serialization.
     invocation_local: Vec<TerminalIdentityIndex>, // Strictly increasing indices of entries bound to `invocation`.
     // Open-addressed FNV-1a index over `entries`; `EMPTY_BUCKET` marks an empty slot.
@@ -67,7 +67,7 @@ impl Eq for InvocationCodeScope {}
 impl Default for TerminalIdentityTable {
     fn default() -> Self {
         Self {
-            entries: vec![String::new()],
+            entries: vec![Box::from("")],
             invocation: None,
             invocation_local: Vec::new(),
             buckets: Vec::new(),
@@ -132,7 +132,7 @@ impl TerminalIdentityTable {
         &self.invocation_local
     }
 
-    pub fn entries(&self) -> &[String] {
+    pub fn entries(&self) -> &[Box<str>] {
         &self.entries
     }
 
@@ -144,7 +144,7 @@ impl TerminalIdentityTable {
             if position == EMPTY_BUCKET {
                 return Err(slot);
             }
-            if self.entries[position as usize] == text {
+            if self.entries[position as usize].as_ref() == text {
                 return Ok(position);
             }
             slot = (slot + 1) & mask;
@@ -158,12 +158,17 @@ impl TerminalIdentityTable {
         self.probe_slot(text, hash_identity_text(text)).ok()
     }
 
-    fn insert_bucket_overwrite(buckets: &mut [u32], entries: &[String], text: &str, position: u32) {
+    fn insert_bucket_overwrite(
+        buckets: &mut [u32],
+        entries: &[Box<str>],
+        text: &str,
+        position: u32,
+    ) {
         let mask = buckets.len() - 1;
         let mut slot = (hash_identity_text(text) as usize) & mask;
         loop {
             let current = buckets[slot];
-            if current == EMPTY_BUCKET || entries[current as usize] == text {
+            if current == EMPTY_BUCKET || entries[current as usize].as_ref() == text {
                 buckets[slot] = position;
                 return;
             }
@@ -173,7 +178,7 @@ impl TerminalIdentityTable {
 
     fn insert_bucket_unique(
         buckets: &mut [u32],
-        entries: &[String],
+        entries: &[Box<str>],
         text: &str,
         position: u32,
     ) -> bool {
@@ -185,7 +190,7 @@ impl TerminalIdentityTable {
                 buckets[slot] = position;
                 return true;
             }
-            if entries[current as usize] == text {
+            if entries[current as usize].as_ref() == text {
                 return false;
             }
             slot = (slot + 1) & mask;
@@ -208,14 +213,14 @@ impl TerminalIdentityTable {
             return self
                 .entries
                 .iter()
-                .rposition(|entry| entry == text)
+                .rposition(|entry| entry.as_ref() == text)
                 .map(|position| TerminalIdentityIndex(position as u32));
         }
         self.probe_bucket(text).map(TerminalIdentityIndex)
     }
 
     pub fn text(&self, index: TerminalIdentityIndex) -> Option<&str> {
-        self.entries.get(index.0 as usize).map(String::as_str)
+        self.entries.get(index.0 as usize).map(AsRef::as_ref)
     }
 
     pub fn into_builder(self) -> TerminalIdentityTableBuilder {
@@ -268,7 +273,7 @@ impl TerminalIdentityTableBuilder {
                 .table
                 .entries
                 .iter()
-                .rposition(|entry| entry == text)
+                .rposition(|entry| entry.as_ref() == text)
                 .map(|position| TerminalIdentityIndex(position as u32))
             {
                 return existing;
@@ -285,7 +290,7 @@ impl TerminalIdentityTableBuilder {
             .ok()
             .filter(|&position| position < EMPTY_BUCKET)
             .expect("terminal identity table overflowed u32 entries");
-        self.table.entries.push(text.to_owned());
+        self.table.entries.push(Box::from(text));
         let previous_capacity = self.table.buckets.len();
         self.table.ensure_bucket_capacity(self.table.entries.len());
         if self.table.buckets.len() == previous_capacity
@@ -319,6 +324,7 @@ impl TerminalIdentityTableBuilder {
 
 impl From<Vec<String>> for TerminalIdentityTable {
     fn from(entries: Vec<String>) -> Self {
+        let entries: Vec<Box<str>> = entries.into_iter().map(String::into_boxed_str).collect();
         let mut buckets = if entries.len() <= 1 {
             Vec::new()
         } else {
@@ -353,7 +359,7 @@ impl record_storage::Record for TerminalIdentityTable {
     fn read<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
-        let entries = Vec::<String>::read(input)?;
+        let entries = Vec::<Box<str>>::read(input)?;
         if entries.first().is_none_or(|entry| !entry.is_empty()) {
             return Err(input.error("identity table has no absent entry"));
         }

@@ -9,7 +9,7 @@ pub(super) struct Reader<'a> {
     position: usize,                   // Current byte offset in `text`; always on a UTF-8 boundary.
     pub(super) callable_regions: bool, // True inside `callable(...)` or callable-coordinate wrappers where region forms are permitted.
     pub(super) erased_schema: Option<Box<super::ErasedSchema>>, // Populated when erasing schema regions to compare against a carrier.
-    projected_owners: Option<Vec<(usize, usize, String)>>, // Recorded `(start, end, replacement)` edits when stripping toolchain source digests.
+    projected_owners: Option<Vec<(usize, usize, Box<str>)>>, // Recorded `(start, end, replacement)` edits when stripping toolchain source digests.
 }
 
 impl<'a> Reader<'a> {
@@ -31,9 +31,9 @@ impl<'a> Reader<'a> {
         self.projected_owners.is_some()
     }
 
-    pub(super) fn replace_owner(&mut self, start: usize, replacement: String) {
+    pub(super) fn replace_owner(&mut self, start: usize, replacement: impl Into<Box<str>>) {
         if let Some(edits) = &mut self.projected_owners {
-            edits.push((start, self.position, replacement));
+            edits.push((start, self.position, replacement.into()));
         }
     }
 

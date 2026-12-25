@@ -433,7 +433,7 @@ pub fn derive_interface_summary_from_encoded(
         .identities
         .entries()
         .iter()
-        .map(|entry| std::sync::Arc::from(entry.as_str()))
+        .map(|entry| std::sync::Arc::from(entry.as_ref()))
         .collect();
     if identities.is_empty() {
         identities.push("".into());

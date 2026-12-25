@@ -509,9 +509,9 @@ pub(crate) fn opaque_representation_application(
         origin,
     );
     Ok(SelectedOpaqueApplication {
-        opaque_identity,
-        carrier_identity,
-        conformance_identity,
+        opaque_identity: opaque_identity.into(),
+        carrier_identity: carrier_identity.into(),
+        conformance_identity: conformance_identity.into(),
         application_report_fingerprint,
         conformance_application_commitment,
         identity_encoding,

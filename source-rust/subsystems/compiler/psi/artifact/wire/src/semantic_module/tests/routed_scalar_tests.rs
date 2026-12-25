@@ -704,7 +704,7 @@ fn const_telescope_wire_round_trips_static_callable_records_and_refuses_bad_prof
                 (
                     "write".into(),
                     DecodedCanonicalConstValue::StaticCallable {
-                        declaration: template.to_owned(),
+                        declaration: template.into(),
                         application: None,
                         requirement: None,
                     },
@@ -792,7 +792,7 @@ fn const_telescope_wire_round_trips_static_callable_records_and_refuses_bad_prof
         else {
             unreachable!()
         };
-        argument.encoding = encoding;
+        argument.encoding = encoding.into();
         let error = decode_module(&encode_raw(&malformed).unwrap()).unwrap_err();
         assert_eq!(
             error,
@@ -809,7 +809,7 @@ fn const_telescope_wire_round_trips_static_callable_records_and_refuses_bad_prof
         if mutation == 0 {
             fields[1].1 = DecodedCanonicalConstValue::Boolean(false);
         } else if mutation == 4 {
-            type_name.push_str("Other");
+            *type_name = format!("{type_name}Other").into();
         } else {
             let DecodedCanonicalConstValue::StaticCallable {
                 declaration,
@@ -820,7 +820,7 @@ fn const_telescope_wire_round_trips_static_callable_records_and_refuses_bad_prof
                 unreachable!()
             };
             match mutation {
-                1 => declaration.push_str("::another-selected-declaration"),
+                1 => *declaration = format!("{declaration}::another-selected-declaration").into(),
                 2 => *application = Some("another-selected-application".into()),
                 _ => *requirement = Some("another-required-callable".into()),
             }

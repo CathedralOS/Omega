@@ -445,7 +445,7 @@ impl<'input> SideTableTyper<'input> {
                 let Item::Data(data) = self.root_declaration(data_sym)? else {
                     return None;
                 };
-                let type_name = data.name.as_str(self.ast).to_owned();
+                let type_name = Box::from(data.name.as_str(self.ast));
                 let mut field_types = Vec::new();
                 for member in self.ast.items.data_members(data.members) {
                     if let syntax_trees::item::DataMember::Field(field) = member {
@@ -464,7 +464,7 @@ impl<'input> SideTableTyper<'input> {
                         .find_map(|&(name, ty)| (name == field_name).then_some(ty))
                         .flatten();
                     let decoded = self.eval_canonical_const_expr(field.value, fty, depth + 1)?;
-                    fields.push((field_name.to_owned(), decoded));
+                    fields.push((Box::from(field_name), decoded));
                 }
                 Some(DecodedCanonicalConstValue::Record { type_name, fields })
             }
