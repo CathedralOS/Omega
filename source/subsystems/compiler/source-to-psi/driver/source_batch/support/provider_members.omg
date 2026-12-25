@@ -2,6 +2,8 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const MEMBER_BIND_OK: u8 = 0u8;
 public const MEMBER_BIND_ERR_OWNER: u8 = 1u8;
@@ -263,6 +265,12 @@ machine push_type_arg_pairs(
     }
 }
 
+data TypeMatchAttempt [copy] {
+    case Matched;
+    case Mismatched;
+    case Overflow;
+}
+
 machine matches_applied_type(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     pool: @|types|::TypePool,
@@ -279,7 +287,80 @@ machine matches_applied_type(
             mutable a_stack: [u32; 64];
             d_stack[0u64] = declared;
             a_stack[0u64] = actual;
-            drain(resolved, pool, receiver, @mutable d_stack[..], @mutable a_stack[..], 1u64, steps)
+            match drain(resolved, pool, receiver, @mutable d_stack[..], @mutable a_stack[..], 1u64, steps) {
+                TypeMatchAttempt::Matched -> true,
+                TypeMatchAttempt::Mismatched -> false,
+                TypeMatchAttempt::Overflow -> matches_applied_type_wide(resolved, pool, receiver, declared, actual, steps, 256u64, 16u64)
+            }
+        }
+    }
+
+    machine matches_applied_type_wide(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @|types|::TypePool,
+        receiver: u32,
+        declared: u32,
+        actual: u32,
+        steps: u64,
+        cap: u64,
+        attempts_left: u64
+    ) -> bool8
+        reaches |vm|::OsPageMemory
+        terminates by attempts_left {
+        transition |dyn|::allocate_zeroed::<u32>(cap) {
+            |dyn|::CreateOutcome::Failed -> false,
+            |dyn|::CreateOutcome::Ok { buffer as d_raw } ->
+                match |dyn|::allocate_zeroed::<u32>(cap) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<u32>(move d_raw);
+                        false
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as a_raw } -> {
+                        mutable d_buf: |dyn|::DynamicBuffer<u32> = move d_raw;
+                        mutable a_buf: |dyn|::DynamicBuffer<u32> = move a_raw;
+                        let attempt: TypeMatchAttempt = try_drain_slices(
+                            resolved,
+                            pool,
+                            receiver,
+                            declared,
+                            actual,
+                            steps,
+                            |dyn|::as_mut_slice::<u32>(@mutable d_buf),
+                            |dyn|::as_mut_slice::<u32>(@mutable a_buf)
+                        );
+                        |dyn|::release::<u32>(move a_buf);
+                        |dyn|::release::<u32>(move d_buf);
+                        match attempt {
+                            TypeMatchAttempt::Matched -> true,
+                            TypeMatchAttempt::Mismatched -> false,
+                            TypeMatchAttempt::Overflow ->
+                                match attempts_left == 0u64 {
+                                    true -> false,
+                                    false -> matches_applied_type_wide(resolved, pool, receiver, declared, actual, steps, cap *| 2u64, attempts_left - 1u64)
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine try_drain_slices(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @|types|::TypePool,
+        receiver: u32,
+        declared: u32,
+        actual: u32,
+        steps: u64,
+        d_mut: @mutable [u32],
+        a_mut: @mutable [u32]
+    ) -> TypeMatchAttempt {
+        transition d_mut.length > 0u64 && a_mut.length > 0u64 {
+            false -> TypeMatchAttempt::Mismatched,
+            true -> {
+                d_mut[0u64] = declared;
+                a_mut[0u64] = actual;
+                drain(resolved, pool, receiver, d_mut, a_mut, 1u64, steps)
+            }
         }
     }
 
@@ -291,18 +372,19 @@ machine matches_applied_type(
         a_stack: @mutable [u32],
         top: u64,
         remaining: u64
-    ) -> bool8
+    ) -> TypeMatchAttempt
         terminates by remaining {
         transition {
-            top == 0u64 -> true,
-            remaining == 0u64 || top > d_stack.length || top > a_stack.length -> false,
+            top == 0u64 -> TypeMatchAttempt::Matched,
+            top > d_stack.length || top > a_stack.length -> TypeMatchAttempt::Overflow,
+            remaining == 0u64 -> TypeMatchAttempt::Mismatched,
             _ -> {
                 let d_ty: u32 = d_stack[top - 1u64];
                 let a_ty: u32 = a_stack[top - 1u64];
                 let popped: u64 = top - 1u64;
                 transition {
                     d_ty == a_ty -> drain(resolved, pool, receiver, d_stack, a_stack, popped, remaining - 1u64),
-                    d_ty == |types|::TYPE_NONE || a_ty == |types|::TYPE_NONE -> false,
+                    d_ty == |types|::TYPE_NONE || a_ty == |types|::TYPE_NONE -> TypeMatchAttempt::Mismatched,
                     _ -> {
                         let d_kind: u8 = |types|::type_kind(pool, d_ty);
                         transition d_kind == |types|::TY_KIND_GENERIC_PARAM {
@@ -310,18 +392,18 @@ machine matches_applied_type(
                                 let mapped: u32 = substitute_receiver_param(resolved, pool, receiver, |types|::type_data_a(pool, d_ty));
                                 transition mapped != |types|::TYPE_NONE && mapped == a_ty {
                                     true -> drain(resolved, pool, receiver, d_stack, a_stack, popped, remaining - 1u64),
-                                    false -> false
+                                    false -> TypeMatchAttempt::Mismatched
                                 }
                             },
                             false -> {
                                 let a_kind: u8 = |types|::type_kind(pool, a_ty);
                                 transition d_kind != a_kind {
-                                    true -> false,
+                                    true -> TypeMatchAttempt::Mismatched,
                                     false -> {
                                         transition {
                                             d_kind == |types|::TY_KIND_REFERENCE -> {
                                                 transition |types|::type_data_b(pool, d_ty) == |types|::type_data_b(pool, a_ty) {
-                                                    false -> false,
+                                                    false -> TypeMatchAttempt::Mismatched,
                                                     true -> {
                                                         let next_top: u64 = push_type_pair(
                                                             d_stack,
@@ -346,7 +428,7 @@ machine matches_applied_type(
                                             },
                                             d_kind == |types|::TY_KIND_ARRAY -> {
                                                 transition |types|::type_data_b(pool, d_ty) == |types|::type_data_b(pool, a_ty) {
-                                                    false -> false,
+                                                    false -> TypeMatchAttempt::Mismatched,
                                                     true -> {
                                                         let next_top: u64 = push_type_pair(
                                                             d_stack,
@@ -365,7 +447,7 @@ machine matches_applied_type(
                                                         pool,
                                                         a_ty
                                                     ) as u64) {
-                                                    false -> false,
+                                                    false -> TypeMatchAttempt::Mismatched,
                                                     true -> {
                                                         let next_top: u64 = push_type_arg_pairs(
                                                             pool,
@@ -383,7 +465,7 @@ machine matches_applied_type(
                                             d_kind == |types|::TY_KIND_MACHINE -> {
                                                 let arity: u64 = |types|::type_data_b(pool, d_ty) as u64;
                                                 transition arity == (|types|::type_data_b(pool, a_ty) as u64) {
-                                                    false -> false,
+                                                    false -> TypeMatchAttempt::Mismatched,
                                                     true -> {
                                                         let with_ret: u64 = push_type_pair(
                                                             d_stack,
@@ -405,7 +487,7 @@ machine matches_applied_type(
                                                     }
                                                 }
                                             },
-                                            _ -> false
+                                            _ -> TypeMatchAttempt::Mismatched
                                         }
                                     }
                                 }

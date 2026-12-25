@@ -14,7 +14,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 public machine collect(
     roots: @|parser|::ParsedRootItems,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    table: @|headers|::Table,
+    headers: @[|headers|::Header],
     nodes: @[|analysis|::MachineEffectNode],
     candidates: @mutable [|plan|::RewriteCandidateRow],
     count: u64
@@ -24,14 +24,14 @@ public machine collect(
     let expressions: u64 = roots.tables.expressions.count;
     match {
         expressions > roots.tables.expressions.nodes.length || expressions > resolved.expr_syms.length || roots.count > roots.items.length -> count,
-        _ -> scan(roots, resolved, table, nodes, candidates, candidates.length, count, 0, expressions)
+        _ -> scan(roots, resolved, headers, nodes, candidates, candidates.length, count, 0, expressions)
     }
 }
 
 machine scan(
     roots: @|parser|::ParsedRootItems,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    table: @|headers|::Table,
+    headers: @[|headers|::Header],
     nodes: @[|analysis|::MachineEffectNode],
     candidates: @mutable [|plan|::RewriteCandidateRow],
     cap: u64,
@@ -52,7 +52,14 @@ machine scan(
             let next: u64 = match |values|::expr_nodes_get(@roots.tables.expressions, offset) {
                 |values|::ExpressionNode::Call { slot as call_slot } -> {
                     let value: |values|::TableCallExpression = |values|::call_at(@roots.tables.expressions, call_slot);
-                    let decision: |analysis|::CallMarkerStripDecision = select_markers(roots, resolved, table, nodes, |symbols|::expr_syms_get(resolved, offset), value);
+                    let decision: |analysis|::CallMarkerStripDecision = select_markers(
+                        roots,
+                        resolved,
+                        headers,
+                        nodes,
+                        |symbols|::expr_syms_get(resolved, offset),
+                        value
+                    );
                     match decision.emit {
                         false -> count,
                         true -> {
@@ -70,7 +77,7 @@ machine scan(
                 },
                 _ -> count
             };
-            scan(roots, resolved, table, nodes, candidates, cap, next, offset + 1, limit)
+            scan(roots, resolved, headers, nodes, candidates, cap, next, offset + 1, limit)
         }
     }
 }
@@ -100,7 +107,7 @@ machine direct_symbol(
 machine select_markers(
     roots: @|parser|::ParsedRootItems,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    table: @|headers|::Table,
+    headers: @[|headers|::Header],
     nodes: @[|analysis|::MachineEffectNode],
     selected: u32,
     call: |values|::TableCallExpression
@@ -116,10 +123,10 @@ machine select_markers(
         identifier == 0 || identifier > resolved.symbol_decl_index.length || symbol > resolved.symbol_count || |symbols|::overloaded(resolved, symbol) -> keep,
         _ -> {
             let root: u64 = |symbols|::symbol_decl_index_get(resolved, identifier - 1) as u64;
-            transition root >= table.items.length || table.items[root].symbol != symbol || table.items[root].has_type_parameters || table.items[root].slot >= nodes.length {
+            transition root >= headers.length || headers[root].symbol != symbol || headers[root].has_type_parameters || headers[root].slot >= nodes.length {
                 true -> keep,
                 false -> {
-                    let required: |analysis|::MachineEffectNode = nodes[table.items[root].slot];
+                    let required: |analysis|::MachineEffectNode = nodes[headers[root].slot];
                     let site: |analysis|::CallSiteAccum = |analysis|::CallSiteAccum {
                         has_suspend: |semantics|::modality_is_possible(acknowledgement.suspend_modality) == true,
                         has_block: |semantics|::modality_is_possible(acknowledgement.block_modality) == true,

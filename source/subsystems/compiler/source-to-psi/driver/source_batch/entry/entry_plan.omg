@@ -54,11 +54,10 @@ public data RecordPage {
 
 // Demand-zero scratch for installed entry planning so `check_in`,
 // `bind_shapes_in`, and `prepare_policy_in` never zero multi-megabyte
-// `TypedPage`, `ActiveBinding`, or `ResolvedPage` structs on the stack.
+// `TypedPage` or `ResolvedPage` structs on the stack.
 public data EntryPlanScratch {
     saved_typed: |pages|::TypedPage;
     provider_typed: |pages|::TypedPage;
-    saved_binding: |pages|::ActiveBinding;
     imported_binding: |bindings|::ResolvedPage;
     entry_binding: |bindings|::ResolvedPage;
 }
@@ -85,53 +84,6 @@ machine begin_entry_page(
     let extent: |symbols|::SyntaxExtent = |bindings|::syntax_extent(roots);
     |symbols|::begin_page(table, roots.tables.expressions.count, extent);
     |typed|::begin_page(typed, roots.tables.expressions.count, extent);
-}
-
-machine save_binding_prefix(
-    table: @|symbols|::ResolvedSyntaxSideTable,
-    dst: @mutable |pages|::ActiveBinding,
-    exprs: u64,
-    rows: |symbols|::SyntaxRows
-) {
-    let ec: u64 = clamp_u64(exprs, |symbols|::MAX_EXPR_SYMS);
-    let sc: u64 = clamp_u64(rows.static_arguments, |values|::STATIC_ARGUMENT_CAPACITY);
-    let tc: u64 = clamp_u64(rows.type_references, |symbols|::MAX_TYPE_SYMS);
-    let lc: u64 = clamp_u64(rows.statements, |symbols|::MAX_LOCAL_SYMS);
-    let fc: u64 = clamp_u64(rows.facts, |machines|::CONTRACT_ROW_CAPACITY);
-    dst.module_scope = table.active_module;
-    _ = |slice|::copy_range::<u32>(|dyn|::as_slice::<u32>(@table.static_syms), @mutable dst.static_syms[..], 0, 0, sc);
-    _ = |slice|::copy_range::<u32>(|dyn|::as_slice::<u32>(@table.type_syms), @mutable dst.type_syms[..], 0, 0, tc);
-    _ = |slice|::copy_range::<u32>(|dyn|::as_slice::<u32>(@table.local_syms), @mutable dst.local_syms[..], 0, 0, lc);
-    _ = |slice|::copy_range::<u32>(|dyn|::as_slice::<u32>(@table.result_owner), @mutable dst.result_owner[..], 0, 0, ec);
-    _ = |slice|::copy_range::<u32>(|dyn|::as_slice::<u32>(@table.expr_syms), @mutable dst.expr_syms[..], 0, 0, ec);
-    _ = |slice|::copy_range::<|symbols|::CallRoute>(|dyn|::as_slice::<|symbols|::CallRoute>(@table.call_routes), @mutable dst.call_routes[..], 0, 0, ec);
-    _ = |slice|::copy_range::<u32>(|dyn|::as_slice::<u32>(@table.scalar_guarantee_owner), @mutable dst.scalar_guarantee_owner[..], 0, 0, fc);
-    _ = |slice|::copy_range::<u32>(|dyn|::as_slice::<u32>(@table.fact_syms), @mutable dst.fact_syms[..], 0, 0, fc);
-}
-
-machine restore_binding_prefix(
-    src: @|pages|::ActiveBinding,
-    table: @mutable |symbols|::ResolvedSyntaxSideTable,
-    exprs: u64,
-    rows: |symbols|::SyntaxRows
-) {
-    let ec: u64 = clamp_u64(exprs, |symbols|::MAX_EXPR_SYMS);
-    let sc: u64 = clamp_u64(rows.static_arguments, |values|::STATIC_ARGUMENT_CAPACITY);
-    let tc: u64 = clamp_u64(rows.type_references, |symbols|::MAX_TYPE_SYMS);
-    let lc: u64 = clamp_u64(rows.statements, |symbols|::MAX_LOCAL_SYMS);
-    let fc: u64 = clamp_u64(rows.facts, |machines|::CONTRACT_ROW_CAPACITY);
-    |symbols|::clear_syntax(table);
-    |symbols|::clear_expressions(table);
-    |symbols|::begin_page(table, ec, |symbols|::SyntaxExtent::Rows { rows: rows });
-    table.active_module = src.module_scope;
-    _ = |slice|::copy_range::<u32>(@src.static_syms[..], |dyn|::as_mut_slice::<u32>(@mutable table.static_syms), 0, 0, sc);
-    _ = |slice|::copy_range::<u32>(@src.type_syms[..], |dyn|::as_mut_slice::<u32>(@mutable table.type_syms), 0, 0, tc);
-    _ = |slice|::copy_range::<u32>(@src.local_syms[..], |dyn|::as_mut_slice::<u32>(@mutable table.local_syms), 0, 0, lc);
-    _ = |slice|::copy_range::<u32>(@src.result_owner[..], |dyn|::as_mut_slice::<u32>(@mutable table.result_owner), 0, 0, ec);
-    _ = |slice|::copy_range::<u32>(@src.expr_syms[..], |dyn|::as_mut_slice::<u32>(@mutable table.expr_syms), 0, 0, ec);
-    _ = |slice|::copy_range::<|symbols|::CallRoute>(@src.call_routes[..], |dyn|::as_mut_slice::<|symbols|::CallRoute>(@mutable table.call_routes), 0, 0, ec);
-    _ = |slice|::copy_range::<u32>(@src.scalar_guarantee_owner[..], |dyn|::as_mut_slice::<u32>(@mutable table.scalar_guarantee_owner), 0, 0, fc);
-    _ = |slice|::copy_range::<u32>(@src.fact_syms[..], |dyn|::as_mut_slice::<u32>(@mutable table.fact_syms), 0, 0, fc);
 }
 
 machine clear_u8_prefix(
@@ -477,36 +429,57 @@ machine type_fields_in(
         |symbols|::SyntaxExtent::Rows { rows } -> rows,
         |symbols|::SyntaxExtent::Unknown -> |symbols|::SyntaxRows { .. }
     };
-    save_binding_prefix(table, @mutable scratch.saved_binding, prov_exprs, prov_rows);
-    |pages|::save_page(typed, @mutable scratch.saved_typed);
-    scratch.imported_binding.module_scope = scope;
-    scratch.imported_binding.occurrence_count = 0u64;
-    scratch.imported_binding.syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
-    |pages|::load_binding(@scratch.imported_binding, table);
-    clear_typed_prefix(typed, prov_exprs, prov_rows);
-    begin_entry_page(roots, table, typed);
-    mutable record_symbols: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
-    let ready: bool8 = type_field_decls(source, roots, scope, table, typed, 0) && predicates(
-        source,
-        roots,
-        table,
-        typed,
-        @mutable record_symbols[..],
-        source_id,
-        0
-    );
-    records_page.binding.module_scope = table.active_module;
-    |bindings|::save_binding(table, @mutable records_page.binding, roots.tables.expressions.count);
-    records_page.binding.root_syms = record_symbols;
-    records_page.binding.source_id = source_id;
-    records_page.binding.generation = generation;
-    records_page.types.source_id = source_id;
-    records_page.types.generation = generation;
-    records_page.types.module_scope = scope;
-    |pages|::save_page(typed, @mutable records_page.types);
-    |pages|::load_page(@scratch.saved_typed, typed);
-    restore_binding_prefix(@scratch.saved_binding, table, prov_exprs, prov_rows);
-    ready
+    transition |pages|::active_binding_capture_prefix(table, prov_exprs, prov_rows) {
+        |pages|::ActiveBindingCreateOutcome::Failed -> false,
+        |pages|::ActiveBindingCreateOutcome::Ok { binding as owned_saved } -> {
+            mutable saved_binding: |pages|::ActiveBinding = move owned_saved;
+            |pages|::save_page(typed, @mutable scratch.saved_typed);
+            scratch.imported_binding.module_scope = scope;
+            scratch.imported_binding.occurrence_count = 0u64;
+            scratch.imported_binding.syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
+            |pages|::load_binding(@scratch.imported_binding, table);
+            clear_typed_prefix(typed, prov_exprs, prov_rows);
+            begin_entry_page(roots, table, typed);
+            clear_u32_slice(@mutable records_page.binding.root_syms[..], 0u64, records_page.binding.root_syms.length);
+            let ready: bool8 = type_field_decls(source, roots, scope, table, typed, 0) && predicates(
+                source,
+                roots,
+                table,
+                typed,
+                @mutable records_page.binding.root_syms[..],
+                source_id,
+                0
+            );
+            records_page.binding.module_scope = table.active_module;
+            |bindings|::save_binding(table, @mutable records_page.binding, roots.tables.expressions.count);
+            records_page.binding.source_id = source_id;
+            records_page.binding.generation = generation;
+            records_page.types.source_id = source_id;
+            records_page.types.generation = generation;
+            records_page.types.module_scope = scope;
+            |pages|::save_page(typed, @mutable records_page.types);
+            |pages|::load_page(@scratch.saved_typed, typed);
+            |pages|::restore_binding_prefix(@saved_binding, table, prov_exprs, prov_rows);
+            |pages|::active_binding_release(move saved_binding);
+            ready
+        }
+    }
+
+    machine clear_u32_slice(
+        values: @mutable [u32],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= values.length
+        terminates by limit - index {
+        transition index == limit {
+            true -> {},
+            false -> {
+                values[index] = 0u32;
+                clear_u32_slice(values, index + 1u64, limit)
+            }
+        }
+    }
 }
 
 machine type_field_decls(
@@ -1176,55 +1149,69 @@ machine type_shapes_in(
         |symbols|::SyntaxExtent::Rows { rows } -> rows,
         |symbols|::SyntaxExtent::Unknown -> |symbols|::SyntaxRows { .. }
     };
-    save_binding_prefix(table, @mutable scratch.saved_binding, prov_exprs, prov_rows);
-    |pages|::save_page(typed, @mutable scratch.saved_typed);
-    let binding_slice: @mutable [|bindings|::ResolvedPage] = |vm_pages|::as_mut_slice::<|bindings|::ResolvedPage>(@mutable page.binding);
-    let types_slice: @mutable [|pages|::TypedPage] = |vm_pages|::as_mut_slice::<|pages|::TypedPage>(@mutable page.types);
-    transition binding_slice.length == 0u64 || types_slice.length == 0u64 {
-        true -> {
+    transition |pages|::active_binding_capture_prefix(table, prov_exprs, prov_rows) {
+        |pages|::ActiveBindingCreateOutcome::Failed -> false,
+        |pages|::ActiveBindingCreateOutcome::Ok { binding as owned_saved } -> {
+            mutable saved_binding: |pages|::ActiveBinding = move owned_saved;
+            let ready: bool8 = prepare_policy_with_saved(source, page, table, typed, scratch);
             |pages|::load_page(@scratch.saved_typed, typed);
-            restore_binding_prefix(@scratch.saved_binding, table, prov_exprs, prov_rows);
-            false
-        },
-        false -> {
-            match binding_slice[0u64].syntax_extent {
-                |symbols|::SyntaxExtent::Unknown -> {
-                    binding_slice[0u64].syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
-                },
-                |symbols|::SyntaxExtent::Rows { .. } -> {}
-            };
-            match types_slice[0u64].syntax_extent {
-                |symbols|::SyntaxExtent::Unknown -> {
-                    types_slice[0u64].syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
-                },
-                |symbols|::SyntaxExtent::Rows { .. } -> {}
-            };
-            |pages|::load_binding(@binding_slice[0u64], table);
-            |pages|::load_page(@types_slice[0u64], typed);
-            begin_entry_page(@page.parsed.roots, table, typed);
-            let count: u64 = page.parsed.roots.count;
-            let ready: bool8 = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
-                source,
-                @page.parsed.roots,
-                count,
-                HelperPass::Bodies,
-                table,
-                typed,
-                0
-            );
-            match ready {
-                true -> {
-                    |bindings|::save_binding(table, @mutable binding_slice[0u64], page.parsed.roots.tables.expressions.count);
-                    types_slice[0u64].source_id = binding_slice[0u64].source_id;
-                    types_slice[0u64].generation = binding_slice[0u64].generation;
-                    types_slice[0u64].module_scope = binding_slice[0u64].module_scope;
-                    |pages|::save_page(typed, @mutable types_slice[0u64]);
-                },
-                false -> {}
-            };
-            |pages|::load_page(@scratch.saved_typed, typed);
-            restore_binding_prefix(@scratch.saved_binding, table, prov_exprs, prov_rows);
+            |pages|::restore_binding_prefix(@saved_binding, table, prov_exprs, prov_rows);
+            |pages|::active_binding_release(move saved_binding);
             ready
+        }
+    }
+
+    machine prepare_policy_with_saved(
+        source: @[u8],
+        page: @mutable Shapes,
+        table: @mutable |symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed|::TypedSyntaxSideTable,
+        scratch: @mutable EntryPlanScratch
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
+        |pages|::save_page(typed, @mutable scratch.saved_typed);
+        let binding_slice: @mutable [|bindings|::ResolvedPage] = |vm_pages|::as_mut_slice::<|bindings|::ResolvedPage>(@mutable page.binding);
+        let types_slice: @mutable [|pages|::TypedPage] = |vm_pages|::as_mut_slice::<|pages|::TypedPage>(@mutable page.types);
+        transition binding_slice.length == 0u64 || types_slice.length == 0u64 {
+            true -> false,
+            false -> {
+                match binding_slice[0u64].syntax_extent {
+                    |symbols|::SyntaxExtent::Unknown -> {
+                        binding_slice[0u64].syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
+                    },
+                    |symbols|::SyntaxExtent::Rows { .. } -> {}
+                };
+                match types_slice[0u64].syntax_extent {
+                    |symbols|::SyntaxExtent::Unknown -> {
+                        types_slice[0u64].syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
+                    },
+                    |symbols|::SyntaxExtent::Rows { .. } -> {}
+                };
+                |pages|::load_binding(@binding_slice[0u64], table);
+                |pages|::load_page(@types_slice[0u64], typed);
+                begin_entry_page(@page.parsed.roots, table, typed);
+                let count: u64 = page.parsed.roots.count;
+                let ready: bool8 = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
+                    source,
+                    @page.parsed.roots,
+                    count,
+                    HelperPass::Bodies,
+                    table,
+                    typed,
+                    0
+                );
+                match ready {
+                    true -> {
+                        |bindings|::save_binding(table, @mutable binding_slice[0u64], page.parsed.roots.tables.expressions.count);
+                        types_slice[0u64].source_id = binding_slice[0u64].source_id;
+                        types_slice[0u64].generation = binding_slice[0u64].generation;
+                        types_slice[0u64].module_scope = binding_slice[0u64].module_scope;
+                        |pages|::save_page(typed, @mutable types_slice[0u64]);
+                    },
+                    false -> {}
+                };
+                ready
+            }
         }
     }
 }

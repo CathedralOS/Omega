@@ -41,28 +41,65 @@ public machine resolve_parsed_file(
     let member_count: u64 = roots.used as u64;
     transition item_count <= roots.items.length && member_count <= roots.members.length {
         false -> {},
-        true -> {
-            mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
-            index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms[..], PageOrigin::User, false, resolved);
-            transition |stage02_resolve|::work_stack_create() {
-                |stage02_resolve|::WorkStackCreateOutcome::Failed -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
-                |stage02_resolve|::WorkStackCreateOutcome::Ok { stack as created_work_stack } -> {
-                    mutable work_stack: |stage02_resolve|::WorkStack = move created_work_stack;
-                    resolve_roots_with_stack(
-                        source,
-                        roots,
-                        @roots.members[0..member_count],
-                        @root_syms[..],
-                        0u64,
-                        item_count,
-                        false,
-                        false,
-                        false,
-                        0,
-                        @mutable work_stack,
-                        resolved
-                    );
-                    |stage02_resolve|::work_stack_release(move work_stack);
+        true ->
+            match item_count <= 64u64 {
+                true -> {
+                    mutable root_syms: [u32; 64];
+                    resolve_parsed_file_with_root_syms(source, roots, member_count, item_count, @mutable root_syms[..], resolved);
+                },
+                false ->
+                    match |dyn|::allocate_zeroed::<u32>(item_count) {
+                        |dyn|::CreateOutcome::Failed -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                        |dyn|::CreateOutcome::Ok { buffer as owned_syms } -> {
+                            mutable root_syms_buf: |dyn|::DynamicBuffer<u32> = move owned_syms;
+                            resolve_parsed_file_with_root_syms(
+                                source,
+                                roots,
+                                member_count,
+                                item_count,
+                                |dyn|::as_mut_slice::<u32>(@mutable root_syms_buf),
+                                resolved
+                            );
+                            |dyn|::release::<u32>(move root_syms_buf);
+                        }
+                    }
+            }
+    }
+
+    machine resolve_parsed_file_with_root_syms(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        member_count: u64,
+        item_count: u64,
+        root_syms: @mutable [u32],
+        resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+    )
+        requires item_count <= roots.items.length && member_count <= roots.members.length
+        reaches |vm|::OsPageMemory {
+        transition item_count <= root_syms.length {
+            false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+            true -> {
+                index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, root_syms, PageOrigin::User, false, resolved);
+                transition |stage02_resolve|::work_stack_create() {
+                    |stage02_resolve|::WorkStackCreateOutcome::Failed -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                    |stage02_resolve|::WorkStackCreateOutcome::Ok { stack as created_work_stack } -> {
+                        mutable work_stack: |stage02_resolve|::WorkStack = move created_work_stack;
+                        resolve_roots_with_stack(
+                            source,
+                            roots,
+                            @roots.members[0..member_count],
+                            root_syms,
+                            0u64,
+                            item_count,
+                            false,
+                            false,
+                            false,
+                            0,
+                            @mutable work_stack,
+                            resolved
+                        );
+                        |stage02_resolve|::work_stack_release(move work_stack);
+                    }
                 }
             }
         }

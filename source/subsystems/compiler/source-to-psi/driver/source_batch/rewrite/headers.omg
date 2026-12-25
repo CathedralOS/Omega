@@ -11,10 +11,6 @@ use {source_rewrite}/plan.omg as rw_plan;
 use {source_rewrite}/tokens.omg as rw_tokens;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 
-public data Table {
-    items: [Header; |parser|::ROOT_ITEM_CAPACITY];
-}
-
 public machine index(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -23,14 +19,14 @@ public machine index(
     tokens: @[|rw_tokens|::CodeToken],
     allow_effect_edits: bool8,
     nodes: @mutable [|rw_analysis|::MachineEffectNode],
-    table: @mutable Table
+    headers: @mutable [Header]
 )
     requires nodes.length <= program.machines.length {
     // Bind each machine at its authored name. Only duplicate bodies at
     // the same root are ambiguous. Do not narrow effects until all bodies
     // have been seen, including non-editable specializations.
-    bind(source, roots, resolved, program, tokens, table, 0, nodes.length);
-    select_effects(table, nodes, allow_effect_edits, 0, roots.count)
+    bind(source, roots, resolved, program, tokens, headers, 0, nodes.length);
+    select_effects(headers, nodes, allow_effect_edits, 0, roots.count)
 }
 
 machine bind(
@@ -39,7 +35,7 @@ machine bind(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     tokens: @[|rw_tokens|::CodeToken],
-    table: @mutable Table,
+    headers: @mutable [Header],
     slot: u64,
     count: u64
 )
@@ -50,26 +46,26 @@ machine bind(
         false -> {
             let header: Header = header_for_machine(source, roots, resolved, |lowered_ir|::machines_at(program, slot).sym_id, slot, tokens);
             let root: u64 = header.root;
-            match header.symbol != 0 && root < table.items.length {
+            match header.symbol != 0 && root < headers.length {
                 true -> {
-                    match table.items[root].symbol == 0 {
+                    match headers[root].symbol == 0 {
                         true -> {
-                            table.items[root] = header;
+                            headers[root] = header;
                         },
                         false -> {
-                            table.items[root].slot = count;
+                            headers[root].slot = count;
                         }
                     };
                 },
                 false -> {}
             };
-            bind(source, roots, resolved, program, tokens, table, slot + 1, count)
+            bind(source, roots, resolved, program, tokens, headers, slot + 1, count)
         }
     }
 }
 
 machine select_effects(
-    table: @mutable Table,
+    headers: @mutable [Header],
     nodes: @mutable [|rw_analysis|::MachineEffectNode],
     allow_effect_edits: bool8,
     root: u64,
@@ -78,12 +74,12 @@ machine select_effects(
     requires root <= count
     terminates by count - root {
     transition {
-        root == count || root >= table.items.length -> {},
+        root == count || root >= headers.length -> {},
         _ -> {
-            let header: Header = table.items[root];
+            let header: Header = headers[root];
             match {
                 header.symbol == 0 || header.slot >= nodes.length || !nodes[header.slot].rewritable -> {
-                    table.items[root] = Header { .. };
+                    headers[root] = Header { .. };
                 },
                 _ -> {
                     let editable: bool8 = allow_effect_edits && !header.has_type_parameters && header.clauses.count != 0;
@@ -91,7 +87,7 @@ machine select_effects(
                     nodes[header.slot].may_block = retained(header.block_modality, editable) == true;
                 }
             };
-            select_effects(table, nodes, allow_effect_edits, root + 1, count)
+            select_effects(headers, nodes, allow_effect_edits, root + 1, count)
         }
     }
 }

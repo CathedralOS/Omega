@@ -379,7 +379,7 @@ machine exec_struct_byte_field_store(
         src_place: src_id.value,
         source_is_claimed: false,
         claimed_length: len_lookup.val.lo,
-        capacity: |st|::MAX_BYTE_ARENA,
+        capacity: |st|::MAX_U64,
         snapshot_length: src_lookup.binding.len,
         source_has_projected_quals: false,
         source_shape_valid: src_lookup.found,

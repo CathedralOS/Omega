@@ -149,6 +149,46 @@ machine collect_predicate_summaries(
     }
 }
 
+machine record_root_const_string(
+    roots: @|parser|::ParsedRootItems,
+    decoded: @[u8],
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    symbols: @[u32],
+    index: u64,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
+    let value: |pside|::ConstValue = match symbol != |rside|::SYMBOL_NONE {
+        true -> |pside|::get_sym_const(prepared, symbol),
+        false -> |pside|::const_none()
+    };
+    let expr_idx: u64 = value.source_expression as u64;
+    match value.kind == |pside|::CONST_AGGREGATE && value.source_module == resolved.active_module && value.u64_val == 0 && expr_idx > 0 && expr_idx <= roots.tables.expressions.count
+            && expr_idx <= roots.tables.expressions.nodes.length {
+        false -> {},
+        true ->
+            match |exprs|::expr_nodes_get(@roots.tables.expressions, expr_idx - 1u64) {
+                |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
+                    let b_start: u64 = byte_start as u64;
+                    let b_end: u64 = byte_end as u64;
+                    match {
+                        b_start == b_end -> {
+                            let empty_bytes: [u8; 0] = [];
+                            _ = |lpir|::record_const_string_bytes(program, value.source_module, value.source_expression, @empty_bytes[..]);
+                        },
+                        decoded.length == 0 -> {},
+                        b_start <= b_end && b_end <= decoded.length -> {
+                            _ = |lpir|::record_const_string_bytes(program, value.source_module, value.source_expression, @decoded[b_start..b_end]);
+                        },
+                        _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
+                    }
+                },
+                _ -> {}
+            }
+    }
+}
+
 machine emit(
     pass: Pass,
     source: @[u8],
@@ -319,47 +359,7 @@ machine emit(
                         },
                         |parser|::Root::Measure { .. } -> {},
                         |parser|::Root::Mathematical { .. } -> {},
-                        |parser|::Root::Constant { .. } -> {
-                            let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
-                            let value: |pside|::ConstValue = match symbol != |rside|::SYMBOL_NONE {
-                                true -> |pside|::get_sym_const(prepared, symbol),
-                                false -> |pside|::const_none()
-                            };
-                            let expr_idx: u64 = value.source_expression as u64;
-                            match value.kind == |pside|::CONST_AGGREGATE && value.source_module == resolved.active_module && value.u64_val == 0
-                                    && expr_idx > 0 && expr_idx <= roots.tables.expressions.count && expr_idx <= roots.tables.expressions.nodes.length {
-                                false -> {},
-                                true ->
-                                    match |exprs|::expr_nodes_get(@roots.tables.expressions, expr_idx - 1u64) {
-                                        |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
-                                            let b_start: u64 = byte_start as u64;
-                                            let b_end: u64 = byte_end as u64;
-                                            match {
-                                                b_start == b_end -> {
-                                                    let empty_bytes: [u8; 0] = [];
-                                                    _ = |lpir|::record_const_string_bytes(
-                                                        program,
-                                                        value.source_module,
-                                                        value.source_expression,
-                                                        @empty_bytes[..]
-                                                    );
-                                                },
-                                                decoded.length == 0 -> {},
-                                                b_start <= b_end && b_end <= decoded.length -> {
-                                                    _ = |lpir|::record_const_string_bytes(
-                                                        program,
-                                                        value.source_module,
-                                                        value.source_expression,
-                                                        @decoded[b_start..b_end]
-                                                    );
-                                                },
-                                                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
-                                            }
-                                        },
-                                        _ -> {}
-                                    }
-                            }
-                        },
+                        |parser|::Root::Constant { .. } -> record_root_const_string(roots, decoded, resolved, prepared, symbols, index, program),
                         |parser|::Root::Conformance { .. } -> {},
                         |parser|::Root::Capability { .. } -> {},
                         |parser|::Root::Package { .. } -> {},
@@ -1355,10 +1355,9 @@ public machine lower_with_entry(
                     let prior_facts_slice: @mutable [|prepare|::PreparedPage] = |vm_pages|::as_mut_slice::<|prepare|::PreparedPage>(@mutable pages_scratch.prior_facts);
                     let scratch_types_slice: @mutable [|typing|::TypedPage] = |vm_pages|::as_mut_slice::<|typing|::TypedPage>(@mutable pages_scratch.scratch_types);
                     let scratch_facts_slice: @mutable [|prepare|::PreparedPage] = |vm_pages|::as_mut_slice::<|prepare|::PreparedPage>(@mutable pages_scratch.scratch_facts);
-                    let result: ModuleResult = match prior_slice.length > 0u64 && prior_facts_slice.length > 0u64 && scratch_types_slice.length > 0u64
-                            && scratch_facts_slice.length > 0u64 {
-                        true ->
-                            lower_with_scratch(
+                    transition prior_slice.length > 0u64 && prior_facts_slice.length > 0u64 && scratch_types_slice.length > 0u64 && scratch_facts_slice.length > 0u64 {
+                        true -> {
+                            let result: ModuleResult = lower_with_scratch(
                                 source,
                                 parsed,
                                 entry,
@@ -1376,12 +1375,17 @@ public machine lower_with_entry(
                                 @mutable scratch,
                                 @mutable scratch_types_slice[0u64],
                                 @mutable scratch_facts_slice[0u64]
-                            ),
-                        false -> ModuleResult::Capacity
-                    };
-                    stage_page_scratch_release(move pages_scratch);
-                    |syntax|::parsed_text_release(move scratch);
-                    result
+                            );
+                            stage_page_scratch_release(move pages_scratch);
+                            |syntax|::parsed_text_release(move scratch);
+                            result
+                        },
+                        false -> {
+                            stage_page_scratch_release(move pages_scratch);
+                            |syntax|::parsed_text_release(move scratch);
+                            ModuleResult::Capacity
+                        }
+                    }
                 }
             }
         }
@@ -1413,26 +1417,12 @@ public machine lower_with_scratch(
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || !|pside|::is_ok(prepared) -> ModuleResult::PreparationFailed,
         |packed|::length(additional) != bindings.length || pages.length == 0 || facts.length == 0 -> ModuleResult::Capacity,
-        _ -> {
-            let saved: |typing|::ActiveBinding = |typing|::current_binding(resolved);
-            |typing|::save_page(typed, prior);
-            |typing|::clear_typed_page(typed);
-            // A finished batch already left the expression columns empty, and
-            // each visit empties the rows it loads. Only unknown columns need
-            // to be saved and restored.
-            let vacant: bool8 = prepared.expressions_empty;
-            match vacant {
-                true -> {},
-                false -> {
-                    |prepare|::save_page(prepared, prior_facts);
-                    |pside|::clear_expression_columns(prepared);
-                }
-            };
-            let result: ModuleResult = match |stage05|::expr_value_map_create() {
-                |stage05|::ExprValueMapCreateOutcome::Failed -> ModuleResult::Capacity,
-                |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
-                    mutable values: |stage05|::ExprValueMap = move created_values;
-                    let pass_result: ModuleResult = run_lower_passes(
+        _ ->
+            match |typing|::active_binding_capture(resolved) {
+                |typing|::ActiveBindingCreateOutcome::Failed -> ModuleResult::Capacity,
+                |typing|::ActiveBindingCreateOutcome::Ok { binding as owned_saved } -> {
+                    mutable saved: |typing|::ActiveBinding = move owned_saved;
+                    let result: ModuleResult = lower_imports_with_saved(
                         source,
                         parsed,
                         entry,
@@ -1444,38 +1434,99 @@ public machine lower_with_scratch(
                         resolved,
                         typed,
                         prepared,
-                        @mutable values,
                         program,
+                        prior,
+                        prior_facts,
                         scratch,
                         scratch_types,
                         scratch_facts
                     );
-                    |stage05|::expr_value_map_release(move values);
-                    pass_result
+                    |typing|::restore_binding(@saved, resolved);
+                    |typing|::active_binding_release(move saved);
+                    result
                 }
-            };
-            |typing|::restore_binding(@saved, resolved);
-            |typing|::load_page(prior, typed);
-            match vacant {
-                true -> {},
-                false -> |prepare|::load_page(prior_facts, prepared)
-            };
-            match result in ModuleResult::Complete {
-                true -> {},
-                false -> {
-                    // Never expose the successfully lowered prefix as a module.
-                    let reason: |lpir|::LowerRefusal = program.refusal;
-                    |stage05|::init_lowered_program_for_symbols(program, 0u64);
-                    match reason.kind == |lpir|::LOWER_REFUSAL_NONE {
-                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-                        false -> {
-                            program.refusal = reason;
-                        }
-                    };
-                }
-            };
-            result
-        }
+            }
+    }
+
+    machine lower_imports_with_saved(
+        source: @[u8],
+        parsed: @|syntax|::ParsedText,
+        entry: @|resolve|::ResolvedPage,
+        bytes: @[u8],
+        additional: |packed|::View,
+        bindings: @[|resolve|::ResolvedPage],
+        pages: @[|typing|::TypedPage],
+        facts: @[|prepare|::PreparedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        program: @mutable |lpir|::LoweredProgram,
+        prior: @mutable |typing|::TypedPage,
+        prior_facts: @mutable |prepare|::PreparedPage,
+        scratch: @mutable |syntax|::ParsedText,
+        scratch_types: @mutable |typing|::TypedPage,
+        scratch_facts: @mutable |prepare|::PreparedPage
+    ) -> ModuleResult
+        requires |packed|::length(additional) == bindings.length && pages.length > 0 && facts.length > 0 {
+        |typing|::save_page(typed, prior);
+        |typing|::clear_typed_page(typed);
+        // A finished batch already left the expression columns empty, and
+        // each visit empties the rows it loads. Only unknown columns need
+        // to be saved and restored.
+        let vacant: bool8 = prepared.expressions_empty;
+        match vacant {
+            true -> {},
+            false -> {
+                |prepare|::save_page(prepared, prior_facts);
+                |pside|::clear_expression_columns(prepared);
+            }
+        };
+        let result: ModuleResult = match |stage05|::expr_value_map_create() {
+            |stage05|::ExprValueMapCreateOutcome::Failed -> ModuleResult::Capacity,
+            |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
+                mutable values: |stage05|::ExprValueMap = move created_values;
+                let pass_result: ModuleResult = run_lower_passes(
+                    source,
+                    parsed,
+                    entry,
+                    bytes,
+                    additional,
+                    bindings,
+                    pages,
+                    facts,
+                    resolved,
+                    typed,
+                    prepared,
+                    @mutable values,
+                    program,
+                    scratch,
+                    scratch_types,
+                    scratch_facts
+                );
+                |stage05|::expr_value_map_release(move values);
+                pass_result
+            }
+        };
+        |typing|::load_page(prior, typed);
+        match vacant {
+            true -> {},
+            false -> |prepare|::load_page(prior_facts, prepared)
+        };
+        match result in ModuleResult::Complete {
+            true -> {},
+            false -> {
+                // Never expose the successfully lowered prefix as a module.
+                let reason: |lpir|::LowerRefusal = program.refusal;
+                |stage05|::init_lowered_program_for_symbols(program, 0u64);
+                match reason.kind == |lpir|::LOWER_REFUSAL_NONE {
+                    true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                    false -> {
+                        program.refusal = reason;
+                    }
+                };
+            }
+        };
+        result
     }
 }
 

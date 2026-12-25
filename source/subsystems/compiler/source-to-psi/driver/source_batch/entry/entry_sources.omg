@@ -5,6 +5,8 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
 use driver/source_batch/entry/entry_candidates.omg as frontend;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine retain_entry(
     workspace: @mutable |frontend|::Workspace,
@@ -69,16 +71,18 @@ machine revision(
     relative: @[u8],
     source: @[u8]
 ) -> |provenance|::DigestResult
-    requires relative.length <= 1048576 {
+    requires relative.length <= 1048576
+    reaches |vm|::OsPageMemory {
     mutable starts: [u64; 16];
     mutable lengths: [u64; 16];
     mutable entry: [u8; 512];
     mutable encoder: |digest|::DomainDigestEncoder;
     let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
     let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(relative, 0, @mutable starts[..], @mutable lengths[..]);
-    transition parts.status == |custody|::CUSTODY_OK && parts.count <= starts.length && parts.count <= lengths.length {
-        false -> failed,
-        true -> {
+    transition {
+        parts.status == |custody|::CUSTODY_ERR_CAPACITY -> revision_wide(relative, source, 64u64, 1024u64, 16u64),
+        parts.status != |custody|::CUSTODY_OK || parts.count > starts.length || parts.count > lengths.length -> failed,
+        _ -> {
             let content: [u8; 32] = |provenance|::source_content_digest(@mutable encoder, source);
             let encoded: |provenance|::ConsumedUnitEncodeResult = |provenance|::append_canonical_consumed_unit(
                 @mutable entry[..],
@@ -94,13 +98,105 @@ machine revision(
                 source.length,
                 content
             );
-            transition encoded.status == |provenance|::UNIT_OK && encoded.written <= entry.length {
-                false -> failed,
-                true ->
+            transition {
+                encoded.status == |provenance|::UNIT_ERR_CAPACITY -> revision_wide(relative, source, 64u64, 1024u64, 16u64),
+                encoded.status != |provenance|::UNIT_OK || encoded.written > entry.length -> failed,
+                _ ->
                     |provenance|::DigestResult {
                         ok: true,
                         digest: |provenance|::toolchain_source_revision_digest(@mutable encoder, @entry[..encoded.written])
                     }
+            }
+        }
+    }
+
+    machine revision_wide(
+        relative: @[u8],
+        source: @[u8],
+        comp_cap: u64,
+        entry_cap: u64,
+        attempts_left: u64
+    ) -> |provenance|::DigestResult
+        requires relative.length <= 1048576
+        reaches |vm|::OsPageMemory
+        terminates by attempts_left {
+        let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
+        transition |dyn|::allocate_zeroed::<u64>(comp_cap) {
+            |dyn|::CreateOutcome::Failed -> failed,
+            |dyn|::CreateOutcome::Ok { buffer as starts_raw } ->
+                match |dyn|::allocate_zeroed::<u64>(comp_cap) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |dyn|::release::<u64>(move starts_raw);
+                        failed
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as lengths_raw } ->
+                        match |dyn|::allocate_zeroed::<u8>(entry_cap) {
+                            |dyn|::CreateOutcome::Failed -> {
+                                |dyn|::release::<u64>(move lengths_raw);
+                                |dyn|::release::<u64>(move starts_raw);
+                                failed
+                            },
+                            |dyn|::CreateOutcome::Ok { buffer as entry_raw } -> {
+                                mutable starts_buf: |dyn|::DynamicBuffer<u64> = move starts_raw;
+                                mutable lengths_buf: |dyn|::DynamicBuffer<u64> = move lengths_raw;
+                                mutable entry_buf: |dyn|::DynamicBuffer<u8> = move entry_raw;
+                                let out: |provenance|::DigestResult = revision_wide_try(
+                                    relative,
+                                    source,
+                                    |dyn|::as_mut_slice::<u64>(@mutable starts_buf),
+                                    |dyn|::as_mut_slice::<u64>(@mutable lengths_buf),
+                                    |dyn|::as_mut_slice::<u8>(@mutable entry_buf)
+                                );
+                                |dyn|::release::<u8>(move entry_buf);
+                                |dyn|::release::<u64>(move lengths_buf);
+                                |dyn|::release::<u64>(move starts_buf);
+                                match out.ok || attempts_left == 0u64 {
+                                    true -> out,
+                                    false -> revision_wide(relative, source, comp_cap *| 2u64, entry_cap *| 2u64, attempts_left - 1u64)
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine revision_wide_try(
+        relative: @[u8],
+        source: @[u8],
+        starts_mut: @mutable [u64],
+        lengths_mut: @mutable [u64],
+        entry_mut: @mutable [u8]
+    ) -> |provenance|::DigestResult
+        requires relative.length <= 1048576 {
+        mutable encoder: |digest|::DomainDigestEncoder;
+        let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
+        let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(relative, 0, starts_mut, lengths_mut);
+        transition parts.status != |custody|::CUSTODY_OK || parts.count > starts_mut.length || parts.count > lengths_mut.length {
+            true -> failed,
+            false -> {
+                let content: [u8; 32] = |provenance|::source_content_digest(@mutable encoder, source);
+                let encoded: |provenance|::ConsumedUnitEncodeResult = |provenance|::append_canonical_consumed_unit(
+                    entry_mut,
+                    0,
+                    |provenance|::UNIT_KIND_TOOLCHAIN_CONTRACT,
+                    false,
+                    |provenance|::package_key_zero(),
+                    true,
+                    ".target-entry-contracts",
+                    relative,
+                    @starts_mut[..parts.count],
+                    @lengths_mut[..parts.count],
+                    source.length,
+                    content
+                );
+                match encoded.status == |provenance|::UNIT_OK && encoded.written <= entry_mut.length {
+                    true ->
+                        |provenance|::DigestResult {
+                            ok: true,
+                            digest: |provenance|::toolchain_source_revision_digest(@mutable encoder, @entry_mut[..encoded.written])
+                        },
+                    false -> failed
+                }
             }
         }
     }
