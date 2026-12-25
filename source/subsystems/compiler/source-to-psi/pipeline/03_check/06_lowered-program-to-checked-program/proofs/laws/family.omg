@@ -1,0 +1,1770 @@
+// Stage 06 indexed-data family induction, integer goal checking, over-data
+// hypothesis partitioning, frame variable renaming, law frames, and arrow binders.
+//
+// 1:1 Omega port of `source-rust/.../06_lowered-program-to-checked-program/src/proofs/laws/family.rs`.
+
+use arena.omg as ar;
+use judgment.omg as judg;
+
+// Rename subject value modes (`family.rs::rename`).
+public const RENAME_VALUE_BOUND_VAR: u8 = 0u8;
+public const RENAME_VALUE_SHIFTED_TERM: u8 = 1u8;
+
+public data WhnfRewriteRule [copy] {
+    source_handle: u64;
+    target_handle: u64;
+}
+
+public data WhnfResult [copy] {
+    term_handle: u64;
+    steps_used: u64;
+    budget_exhausted: bool8;
+}
+
+public data IntegerPositionsSpec [copy] {
+    carrier: u64;
+    less_than: u64;
+    less_or_equal: u64;
+    add: u64;
+    subtract: u64;
+    multiply: u64;
+    numeral_zero: u64;
+    numeral_double: u64;
+    numeral_odd: u64;
+    numeral_negate: u64;
+}
+
+public data SourceIntegerVocabularySpec [copy] {
+    carrier: u64;
+    less_than: u64;
+    less_or_equal: u64;
+    add: u64;
+    subtract: u64;
+    multiply: u64;
+}
+
+public data SourceIntegerPositionsSpec [copy] {
+    vocabulary: SourceIntegerVocabularySpec;
+    numeral_zero: u64;
+    numeral_double: u64;
+    numeral_odd: u64;
+    numeral_negate: u64;
+}
+
+public data HypothesisPartitionResult [copy] {
+    about_count: u64;
+    all_integer: bool8;
+}
+
+public data FamilyCaseSpec [copy] {
+    payload_count: u64;
+    payload_domain_length: u64;
+    constraint_start: u64;
+    constraint_length: u64;
+    owed_start: u64;
+    owed_length: u64;
+    natural_start: u64;
+    natural_length: u64;
+    descent_start: u64;
+    descent_length: u64;
+    child_start: u64;
+    child_length: u64;
+    source_span: u64;
+    has_source: bool8;
+}
+
+public data FamilyChildSpec [copy] {
+    index_argument_start: u64;
+    index_argument_length: u64;
+    cited: bool8;
+}
+
+public data FamilyProofInput [copy] {
+    family_index: u64;
+    family_count: u64;
+    statement_row: u64;
+    machine_symbol: u64;
+    formal_count: u64;
+    law_goal: u64;
+    integer_carrier_term: u64;
+    local_declaration_count: u64;
+    case_start: u64;
+    case_length: u64;
+    has_integers: bool8;
+}
+
+public data FamilyCaseOracleRow [copy] {
+    goal_proof_term: u64;
+    conversion_steps: u64;
+    owed_ok: bool8;
+    descent_ok: bool8;
+    goal_ok: bool8;
+}
+
+public data FamilyProofOutcome [copy] {
+    lemma_count: u64;
+    theorem_symbol: u64;
+    conversion_steps: u64;
+    arena_length: u64;
+    failure: |judg|::LawFailure;
+    ok: bool8;
+    has_theorem: bool8;
+}
+
+public data IntegerGoalOutcome [copy] {
+    proof_term: u64;
+    proved_type: u64;
+    abstract_start: u64;
+    abstract_count: u64;
+    conversion_steps: u64;
+    arena_length: u64;
+    failure: |judg|::LawFailure;
+    ok: bool8;
+}
+
+public data LawFrameSummary [copy] {
+    arena_length: u64;
+    goal_handle: u64;
+    telescope_length: u64;
+    names_length: u64;
+    evidence_length: u64;
+    ok: bool8;
+}
+
+public data ArrowBindersResult [copy] {
+    found: u64;
+    steps_used: u64;
+    ok: bool8;
+    budget_exhausted: bool8;
+}
+
+// ============================================================================
+// Section 2: `family.rs` — Source Integer Positions, Over-Data Partitioning,
+//            Variable Renaming, Law Frames, Arrow Binders, Family & Integer Proving
+// ============================================================================
+
+public machine source_positions(
+    positions: IntegerPositionsSpec
+) -> SourceIntegerPositionsSpec {
+    SourceIntegerPositionsSpec {
+        vocabulary: SourceIntegerVocabularySpec {
+            carrier: positions.carrier,
+            less_than: positions.less_than,
+            less_or_equal: positions.less_or_equal,
+            add: positions.add,
+            subtract: positions.subtract,
+            multiply: positions.multiply
+        },
+        numeral_zero: positions.numeral_zero,
+        numeral_double: positions.numeral_double,
+        numeral_odd: positions.numeral_odd,
+        numeral_negate: positions.numeral_negate
+    }
+}
+
+// Exact mirror of `family.rs:51-54` (`over_data`):
+// An `Id { ty, .. }` over any type other than the integer carrier is over data;
+// non-`Id` propositions are not over data.
+public machine proposition_is_over_data(
+    nodes: @[|ar|::LawTermNode],
+    arena_length: u64,
+    proposition_handle: u64,
+    has_integer: bool8,
+    integer_handle: u64,
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> bool8 {
+    match arena_length <= nodes.length && proposition_handle < arena_length {
+        false -> false,
+        true -> {
+            let proposition_node: |ar|::LawTermNode = nodes[proposition_handle];
+            match proposition_node.kind == |ar|::TERM_ID {
+                false -> false,
+                true ->
+                    match has_integer {
+                        false -> true,
+                        true -> !|ar|::arena_terms_equal(nodes, arena_length, proposition_node.aux, integer_handle, eq_scratch)
+                    }
+            }
+        }
+    }
+}
+
+machine partition_integer_hypotheses_step(
+    nodes: @[|ar|::LawTermNode],
+    arena_length: u64,
+    hypotheses: @[u64],
+    hypothesis_count: u64,
+    hypothesis_index: u64,
+    has_integer: bool8,
+    integer_handle: u64,
+    about_indices_out: @mutable [u64],
+    about_count: u64,
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> HypothesisPartitionResult
+    requires hypothesis_count <= hypotheses.length
+    requires hypothesis_index <= hypothesis_count
+    requires about_count <= about_indices_out.length
+    terminates by hypothesis_count - hypothesis_index {
+    transition hypothesis_index < hypothesis_count {
+        false -> HypothesisPartitionResult {
+                about_count: about_count,
+                all_integer: about_count == hypothesis_count
+            },
+        true -> {
+            let hypothesis_handle: u64 = hypotheses[hypothesis_index];
+            let is_data_hypothesis: bool8 = proposition_is_over_data(nodes, arena_length, hypothesis_handle, has_integer, integer_handle, eq_scratch);
+            transition !is_data_hypothesis && about_count < about_indices_out.length {
+                true -> {
+                    about_indices_out[about_count] = hypothesis_index;
+                    partition_integer_hypotheses_step(
+                        nodes,
+                        arena_length,
+                        hypotheses,
+                        hypothesis_count,
+                        hypothesis_index + 1u64,
+                        has_integer,
+                        integer_handle,
+                        about_indices_out,
+                        about_count + 1u64,
+                        eq_scratch
+                    )
+                },
+                false ->
+                    partition_integer_hypotheses_step(
+                        nodes,
+                        arena_length,
+                        hypotheses,
+                        hypothesis_count,
+                        hypothesis_index + 1u64,
+                        has_integer,
+                        integer_handle,
+                        about_indices_out,
+                        about_count,
+                        eq_scratch
+                    )
+            }
+        }
+    }
+}
+
+public machine partition_integer_hypotheses(
+    nodes: @[|ar|::LawTermNode],
+    arena_length: u64,
+    hypotheses: @[u64],
+    hypothesis_count: u64,
+    has_integer: bool8,
+    integer_handle: u64,
+    about_indices_out: @mutable [u64],
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> HypothesisPartitionResult {
+    match hypothesis_count <= hypotheses.length {
+        false -> HypothesisPartitionResult { about_count: 0u64, all_integer: false },
+        true ->
+            partition_integer_hypotheses_step(
+                nodes,
+                arena_length,
+                hypotheses,
+                hypothesis_count,
+                0u64,
+                has_integer,
+                integer_handle,
+                about_indices_out,
+                0u64,
+                eq_scratch
+            )
+    }
+}
+
+machine build_filtered_argument_variables_step(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    total_hypotheses: u64,
+    about_indices: @[u64],
+    about_count: u64,
+    about_index: u64,
+    arguments_out: @mutable [u64]
+) -> |ar|::TermWriteResult
+    requires arena_length <= nodes.length
+    requires about_count <= about_indices.length
+    requires about_count <= arguments_out.length
+    requires about_index <= about_count
+    ensures result.next_length <= nodes.length
+    terminates by about_count - about_index {
+    transition about_index < about_count {
+        false -> |ar|::TermWriteResult { handle: about_count, next_length: arena_length, ok: true },
+        true -> {
+            let hypothesis_position: u64 = about_indices[about_index];
+            transition hypothesis_position < total_hypotheses {
+                false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: arena_length, ok: false },
+                true -> {
+                    let last_hypothesis: u64 = total_hypotheses - 1u64;
+                    let variable_index: u64 = match hypothesis_position <= last_hypothesis {
+                        true -> last_hypothesis - hypothesis_position,
+                        false -> 0u64
+                    };
+                    let pushed: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(variable_index));
+                    transition pushed.ok {
+                        false -> pushed,
+                        true -> {
+                            arguments_out[about_index] = pushed.handle;
+                            build_filtered_argument_variables_step(
+                                nodes,
+                                pushed.next_length,
+                                total_hypotheses,
+                                about_indices,
+                                about_count,
+                                about_index + 1u64,
+                                arguments_out
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `family.rs:116-129`: lifts a proof over the filtered integer hypotheses
+// into a lambda function over ALL `hypotheses`.
+public machine wrap_filtered_integer_proof(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    integer_proof_handle: u64,
+    hypotheses: @[u64],
+    hypothesis_count: u64,
+    about_indices: @[u64],
+    about_count: u64,
+    argument_scratch: @mutable [u64],
+    walk_stack: @mutable [|ar|::TermWalkFrame],
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> |ar|::TermWriteResult
+    ensures result.next_length <= nodes.length {
+    match arena_length <= nodes.length && hypothesis_count <= hypotheses.length && about_count <= about_indices.length && about_count <= argument_scratch.length {
+        false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: nodes.length, ok: false },
+        true -> {
+            let shifted_proof: |ar|::TermWriteResult = |ar|::arena_shift(
+                nodes,
+                arena_length,
+                integer_proof_handle,
+                0u64,
+                hypothesis_count,
+                walk_stack,
+                eq_scratch
+            );
+            match shifted_proof.ok {
+                false -> shifted_proof,
+                true -> {
+                    let built_arguments: |ar|::TermWriteResult = build_filtered_argument_variables_step(
+                        nodes,
+                        shifted_proof.next_length,
+                        hypothesis_count,
+                        about_indices,
+                        about_count,
+                        0u64,
+                        argument_scratch
+                    );
+                    match built_arguments.ok {
+                        false -> built_arguments,
+                        true -> {
+                            let applied: |ar|::TermWriteResult = |ar|::arena_apply_arguments(
+                                nodes,
+                                built_arguments.next_length,
+                                shifted_proof.handle,
+                                argument_scratch,
+                                about_count
+                            );
+                            match applied.ok {
+                                false -> applied,
+                                true -> |ar|::arena_wrap_lambdas_reverse(nodes, applied.next_length, applied.handle, hypotheses, hypothesis_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_others_below_step(
+    others: @[u64],
+    others_count: u64,
+    upto: u64,
+    scan_index: u64,
+    found_count: u64
+) -> u64
+    requires others_count <= others.length
+    requires scan_index <= others_count
+    requires found_count <= scan_index
+    terminates by others_count - scan_index {
+    transition scan_index < others_count {
+        false -> found_count,
+        true ->
+            match others[scan_index] < upto {
+                true -> count_others_below_step(others, others_count, upto, scan_index + 1u64, found_count + 1u64),
+                false -> count_others_below_step(others, others_count, upto, scan_index + 1u64, found_count)
+            }
+    }
+}
+
+machine find_in_others_step(
+    others: @[u64],
+    others_count: u64,
+    target_entry: u64,
+    scan_index: u64
+) -> u64
+    requires others_count <= others.length
+    requires scan_index <= others_count
+    terminates by others_count - scan_index {
+    transition scan_index < others_count {
+        false -> |ar|::NO_TERM,
+        true ->
+            match others[scan_index] == target_entry {
+                true -> scan_index,
+                false -> find_in_others_step(others, others_count, target_entry, scan_index + 1u64)
+            }
+    }
+}
+
+machine rename_frame_variables_step(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    others: @[u64],
+    others_count: u64,
+    frame_count: u64,
+    place: u64,
+    upto: u64,
+    between: u64,
+    inner_count: u64,
+    value_mode: u8,
+    case_value_base: u64,
+    entry_index: u64,
+    actuals_out: @mutable [u64],
+    walk_stack: @mutable [|ar|::TermWalkFrame],
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> |ar|::TermWriteResult
+    requires arena_length <= nodes.length
+    requires others_count <= others.length
+    requires upto <= actuals_out.length
+    requires upto <= frame_count
+    requires entry_index <= upto
+    ensures result.next_length <= nodes.length
+    terminates by upto - entry_index {
+    transition entry_index < upto {
+        false -> |ar|::TermWriteResult { handle: upto, next_length: arena_length, ok: true },
+        true -> {
+            let other_position: u64 = find_in_others_step(others, others_count, entry_index, 0u64);
+            transition other_position != |ar|::NO_TERM {
+                true ->
+                    match other_position < inner_count {
+                        false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: arena_length, ok: false },
+                        true -> {
+                            let last_inner: u64 = inner_count - 1u64;
+                            let variable_index: u64 = last_inner - other_position;
+                            let pushed: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(variable_index));
+                            transition pushed.ok {
+                                false -> pushed,
+                                true -> {
+                                    actuals_out[entry_index] = pushed.handle;
+                                    rename_frame_variables_step(
+                                        nodes,
+                                        pushed.next_length,
+                                        others,
+                                        others_count,
+                                        frame_count,
+                                        place,
+                                        upto,
+                                        between,
+                                        inner_count,
+                                        value_mode,
+                                        case_value_base,
+                                        entry_index + 1u64,
+                                        actuals_out,
+                                        walk_stack,
+                                        eq_scratch
+                                    )
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match entry_index == place {
+                        true -> {
+                            let value_result: |ar|::TermWriteResult = match value_mode == RENAME_VALUE_BOUND_VAR {
+                                true -> |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(inner_count)),
+                                false -> |ar|::arena_shift(nodes, arena_length, case_value_base, 0u64, inner_count, walk_stack, eq_scratch)
+                            };
+                            transition value_result.ok {
+                                false -> value_result,
+                                true -> {
+                                    actuals_out[entry_index] = value_result.handle;
+                                    rename_frame_variables_step(
+                                        nodes,
+                                        value_result.next_length,
+                                        others,
+                                        others_count,
+                                        frame_count,
+                                        place,
+                                        upto,
+                                        between,
+                                        inner_count,
+                                        value_mode,
+                                        case_value_base,
+                                        entry_index + 1u64,
+                                        actuals_out,
+                                        walk_stack,
+                                        eq_scratch
+                                    )
+                                }
+                            }
+                        },
+                        false ->
+                            match inner_count <= |ar|::MAX_SAFE_COUNT && between <= |ar|::MAX_SAFE_COUNT && frame_count <= |ar|::MAX_SAFE_COUNT
+                                    && entry_index < frame_count {
+                                false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: arena_length, ok: false },
+                                true -> {
+                                    let last_frame: u64 = frame_count - 1u64;
+                                    let tail_offset: u64 = last_frame - entry_index;
+                                    let outer_variable: u64 = inner_count + between + tail_offset;
+                                    let pushed: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(outer_variable));
+                                    transition pushed.ok {
+                                        false -> pushed,
+                                        true -> {
+                                            actuals_out[entry_index] = pushed.handle;
+                                            rename_frame_variables_step(
+                                                nodes,
+                                                pushed.next_length,
+                                                others,
+                                                others_count,
+                                                frame_count,
+                                                place,
+                                                upto,
+                                                between,
+                                                inner_count,
+                                                value_mode,
+                                                case_value_base,
+                                                entry_index + 1u64,
+                                                actuals_out,
+                                                walk_stack,
+                                                eq_scratch
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Exact 1:1 port of `family.rs:473-492` (`rename`).
+public machine rename_frame_variables(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    others: @[u64],
+    others_count: u64,
+    frame_count: u64,
+    place: u64,
+    upto: u64,
+    between: u64,
+    value_mode: u8,
+    case_value_base: u64,
+    actuals_out: @mutable [u64],
+    walk_stack: @mutable [|ar|::TermWalkFrame],
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> |ar|::TermWriteResult
+    ensures result.next_length <= nodes.length {
+    match arena_length <= nodes.length && others_count <= others.length && upto <= actuals_out.length && upto <= frame_count {
+        false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: nodes.length, ok: false },
+        true -> {
+            let inner_count: u64 = count_others_below_step(others, others_count, upto, 0u64, 0u64);
+            rename_frame_variables_step(
+                nodes,
+                arena_length,
+                others,
+                others_count,
+                frame_count,
+                place,
+                upto,
+                between,
+                inner_count,
+                value_mode,
+                case_value_base,
+                0u64,
+                actuals_out,
+                walk_stack,
+                eq_scratch
+            )
+        }
+    }
+}
+
+public machine copy_u64_slice_step(
+    source: @[u64],
+    copy_count: u64,
+    copy_index: u64,
+    destination: @mutable [u64]
+) -> bool8
+    requires copy_count <= source.length
+    requires copy_count <= destination.length
+    requires copy_index <= copy_count
+    terminates by copy_count - copy_index {
+    transition copy_index < copy_count {
+        false -> true,
+        true -> {
+            destination[copy_index] = source[copy_index];
+            copy_u64_slice_step(source, copy_count, copy_index + 1u64, destination)
+        }
+    }
+}
+
+machine append_shifted_premises_step(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    premises: @[u64],
+    premise_count: u64,
+    premise_index: u64,
+    telescope_out: @mutable [u64],
+    telescope_offset: u64,
+    walk_stack: @mutable [|ar|::TermWalkFrame],
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> |ar|::TermWriteResult
+    requires arena_length <= nodes.length
+    requires premise_count <= premises.length
+    requires premise_index <= premise_count
+    requires telescope_offset <= telescope_out.length
+    requires premise_count <= telescope_out.length - telescope_offset
+    ensures result.next_length <= nodes.length
+    terminates by premise_count - premise_index {
+    transition premise_index < premise_count {
+        false -> |ar|::TermWriteResult {
+                handle: telescope_offset + premise_count,
+                next_length: arena_length,
+                ok: true
+            },
+        true -> {
+            let shifted: |ar|::TermWriteResult = |ar|::arena_shift(nodes, arena_length, premises[premise_index], 0u64, premise_index, walk_stack, eq_scratch);
+            transition shifted.ok {
+                false -> shifted,
+                true -> {
+                    telescope_out[telescope_offset + premise_index] = shifted.handle;
+                    append_shifted_premises_step(
+                        nodes,
+                        shifted.next_length,
+                        premises,
+                        premise_count,
+                        premise_index + 1u64,
+                        telescope_out,
+                        telescope_offset,
+                        walk_stack,
+                        eq_scratch
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine fill_descending_variables_step(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    item_count: u64,
+    item_index: u64,
+    extra_shift: u64,
+    variables_out: @mutable [u64]
+) -> |ar|::TermWriteResult
+    requires arena_length <= nodes.length
+    requires item_count <= variables_out.length
+    requires item_index <= item_count
+    ensures result.next_length <= nodes.length
+    terminates by item_count - item_index {
+    transition item_index < item_count {
+        false -> |ar|::TermWriteResult { handle: item_count, next_length: arena_length, ok: true },
+        true ->
+            match item_count <= |ar|::MAX_SAFE_COUNT && extra_shift <= |ar|::MAX_SAFE_COUNT {
+                false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: arena_length, ok: false },
+                true -> {
+                    let last_item: u64 = item_count - 1u64;
+                    let base_variable: u64 = last_item - item_index;
+                    let pushed: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(base_variable + extra_shift));
+                    transition pushed.ok {
+                        false -> pushed,
+                        true -> {
+                            variables_out[item_index] = pushed.handle;
+                            fill_descending_variables_step(nodes, pushed.next_length, item_count, item_index + 1u64, extra_shift, variables_out)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Exact 1:1 port of `family.rs:496-515` (`law_frame`).
+public machine build_law_frame(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    formals: @[u64],
+    formal_count: u64,
+    premises: @[u64],
+    premise_count: u64,
+    law_goal: u64,
+    telescope_out: @mutable [u64],
+    names_out: @mutable [u64],
+    evidence_out: @mutable [u64],
+    walk_stack: @mutable [|ar|::TermWalkFrame],
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> LawFrameSummary {
+    match arena_length <= nodes.length && formal_count <= formals.length && premise_count <= premises.length && formal_count <= telescope_out.length
+            && premise_count <= telescope_out.length - formal_count && formal_count <= names_out.length && premise_count <= evidence_out.length {
+        false ->
+            LawFrameSummary {
+                arena_length: arena_length,
+                goal_handle: |ar|::NO_TERM,
+                telescope_length: 0u64,
+                names_length: 0u64,
+                evidence_length: 0u64,
+                ok: false
+            },
+        true -> {
+            let _copied: bool8 = copy_u64_slice_step(formals, formal_count, 0u64, telescope_out);
+            let with_premises: |ar|::TermWriteResult = append_shifted_premises_step(
+                nodes,
+                arena_length,
+                premises,
+                premise_count,
+                0u64,
+                telescope_out,
+                formal_count,
+                walk_stack,
+                eq_scratch
+            );
+            match with_premises.ok {
+                false ->
+                    LawFrameSummary {
+                        arena_length: with_premises.next_length,
+                        goal_handle: |ar|::NO_TERM,
+                        telescope_length: 0u64,
+                        names_length: 0u64,
+                        evidence_length: 0u64,
+                        ok: false
+                    },
+                true -> {
+                    let shifted_goal: |ar|::TermWriteResult = |ar|::arena_shift(
+                        nodes,
+                        with_premises.next_length,
+                        law_goal,
+                        0u64,
+                        premise_count,
+                        walk_stack,
+                        eq_scratch
+                    );
+                    match shifted_goal.ok {
+                        false ->
+                            LawFrameSummary {
+                                arena_length: shifted_goal.next_length,
+                                goal_handle: |ar|::NO_TERM,
+                                telescope_length: 0u64,
+                                names_length: 0u64,
+                                evidence_length: 0u64,
+                                ok: false
+                            },
+                        true -> {
+                            let built_names: |ar|::TermWriteResult = fill_descending_variables_step(
+                                nodes,
+                                shifted_goal.next_length,
+                                formal_count,
+                                0u64,
+                                premise_count,
+                                names_out
+                            );
+                            match built_names.ok {
+                                false ->
+                                    LawFrameSummary {
+                                        arena_length: built_names.next_length,
+                                        goal_handle: |ar|::NO_TERM,
+                                        telescope_length: 0u64,
+                                        names_length: 0u64,
+                                        evidence_length: 0u64,
+                                        ok: false
+                                    },
+                                true -> {
+                                    let built_evidence: |ar|::TermWriteResult = fill_descending_variables_step(
+                                        nodes,
+                                        built_names.next_length,
+                                        premise_count,
+                                        0u64,
+                                        0u64,
+                                        evidence_out
+                                    );
+                                    LawFrameSummary {
+                                        arena_length: built_evidence.next_length,
+                                        goal_handle: shifted_goal.handle,
+                                        telescope_length: formal_count + premise_count,
+                                        names_length: formal_count,
+                                        evidence_length: premise_count,
+                                        ok: built_evidence.ok
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_whnf_rule_step(
+    rules: @[WhnfRewriteRule],
+    rule_index: u64,
+    term_handle: u64
+) -> u64
+    requires rule_index <= rules.length
+    terminates by rules.length - rule_index {
+    transition rule_index < rules.length {
+        false -> |ar|::NO_TERM,
+        true ->
+            match rules[rule_index].source_handle == term_handle {
+                true -> rules[rule_index].target_handle,
+                false -> find_whnf_rule_step(rules, rule_index + 1u64, term_handle)
+            }
+    }
+}
+
+machine whnf_term_step(
+    rules: @[WhnfRewriteRule],
+    current_handle: u64,
+    steps_used: u64,
+    step_budget: u64
+) -> WhnfResult
+    requires steps_used <= step_budget
+    terminates by step_budget - steps_used {
+    let rewritten: u64 = find_whnf_rule_step(rules, 0u64, current_handle);
+    transition rewritten == |ar|::NO_TERM {
+        true -> WhnfResult {
+                term_handle: current_handle,
+                steps_used: steps_used,
+                budget_exhausted: false
+            },
+        false ->
+            match steps_used < step_budget {
+                false -> WhnfResult {
+                        term_handle: current_handle,
+                        steps_used: steps_used,
+                        budget_exhausted: true
+                    },
+                true -> whnf_term_step(rules, rewritten, steps_used + 1u64, step_budget)
+            }
+    }
+}
+
+public machine whnf_term(
+    rules: @[WhnfRewriteRule],
+    term_handle: u64,
+    step_budget: u64
+) -> WhnfResult {
+    whnf_term_step(rules, term_handle, 0u64, step_budget)
+}
+
+machine count_arrow_binders_step(
+    nodes: @[|ar|::LawTermNode],
+    arena_length: u64,
+    whnf_rules: @[WhnfRewriteRule],
+    current_term: u64,
+    wanted_binders: u64,
+    found_binders: u64,
+    steps_used: u64,
+    step_budget: u64,
+    remaining_peels: u64
+) -> ArrowBindersResult
+    requires arena_length <= nodes.length
+    requires found_binders <= wanted_binders
+    requires steps_used <= step_budget
+    terminates by remaining_peels {
+    match {
+        found_binders >= wanted_binders -> ArrowBindersResult {
+                found: found_binders,
+                steps_used: steps_used,
+                ok: true,
+                budget_exhausted: false
+            },
+        remaining_peels == 0u64 -> ArrowBindersResult {
+                found: found_binders,
+                steps_used: steps_used,
+                ok: false,
+                budget_exhausted: true
+            },
+        _ -> {
+            let remaining_budget: u64 = step_budget - steps_used;
+            let normalized: WhnfResult = whnf_term(whnf_rules, current_term, remaining_budget);
+            let next_steps: u64 = match normalized.steps_used <= remaining_budget {
+                true -> steps_used + normalized.steps_used,
+                false -> step_budget
+            };
+            match {
+                normalized.budget_exhausted -> ArrowBindersResult {
+                        found: found_binders,
+                        steps_used: next_steps,
+                        ok: false,
+                        budget_exhausted: true
+                    },
+                !(normalized.term_handle < arena_length) ->
+                    ArrowBindersResult {
+                        found: found_binders,
+                        steps_used: next_steps,
+                        ok: true,
+                        budget_exhausted: false
+                    },
+                _ -> {
+                    let term_node: |ar|::LawTermNode = nodes[normalized.term_handle];
+                    match {
+                        term_node.kind == |ar|::TERM_BOX || term_node.kind == |ar|::TERM_SQUASH ->
+                            count_arrow_binders_step(
+                                nodes,
+                                arena_length,
+                                whnf_rules,
+                                term_node.left,
+                                wanted_binders,
+                                found_binders,
+                                next_steps,
+                                step_budget,
+                                remaining_peels - 1u64
+                            ),
+                        term_node.kind == |ar|::TERM_PI ->
+                            count_arrow_binders_step(
+                                nodes,
+                                arena_length,
+                                whnf_rules,
+                                term_node.right,
+                                wanted_binders,
+                                found_binders + 1u64,
+                                next_steps,
+                                step_budget,
+                                remaining_peels - 1u64
+                            ),
+                        _ -> ArrowBindersResult {
+                                found: found_binders,
+                                steps_used: next_steps,
+                                ok: true,
+                                budget_exhausted: false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Exact 1:1 port of `family.rs:519-541` (`arrow_binders`).
+public machine count_arrow_binders(
+    nodes: @[|ar|::LawTermNode],
+    arena_length: u64,
+    whnf_rules: @[WhnfRewriteRule],
+    goal_handle: u64,
+    wanted_binders: u64,
+    step_budget: u64
+) -> ArrowBindersResult {
+    match arena_length <= nodes.length {
+        false -> ArrowBindersResult {
+                found: 0u64,
+                steps_used: 0u64,
+                ok: false,
+                budget_exhausted: false
+            },
+        true -> count_arrow_binders_step(nodes, arena_length, whnf_rules, goal_handle, wanted_binders, 0u64, 0u64, step_budget, 256u64)
+    }
+}
+
+machine project_constraint_arguments_step(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    all_constraints_variable: u64,
+    constraint_count: u64,
+    constraint_index: u64,
+    arguments_out: @mutable [u64]
+) -> |ar|::TermWriteResult
+    requires arena_length <= nodes.length
+    requires constraint_count <= arguments_out.length
+    requires constraint_index <= constraint_count
+    ensures result.next_length <= nodes.length
+    terminates by constraint_count - constraint_index {
+    transition constraint_index < constraint_count {
+        false -> |ar|::TermWriteResult {
+                handle: constraint_count,
+                next_length: arena_length,
+                ok: true
+            },
+        true -> {
+            let component: |ar|::TermWriteResult = |ar|::arena_tuple_component(
+                nodes,
+                arena_length,
+                all_constraints_variable,
+                constraint_index,
+                constraint_count
+            );
+            transition component.ok {
+                false -> component,
+                true -> {
+                    arguments_out[constraint_index] = component.handle;
+                    project_constraint_arguments_step(
+                        nodes,
+                        component.next_length,
+                        all_constraints_variable,
+                        constraint_count,
+                        constraint_index + 1u64,
+                        arguments_out
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine append_cited_child_variables_step(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    children: @[FamilyChildSpec],
+    child_start: u64,
+    child_count: u64,
+    child_offset: u64,
+    arguments_out: @mutable [u64],
+    argument_count: u64
+) -> |ar|::TermWriteResult
+    requires arena_length <= nodes.length
+    requires child_start <= children.length
+    requires child_count <= children.length - child_start
+    requires child_offset <= child_count
+    requires argument_count <= arguments_out.length
+    ensures result.next_length <= nodes.length
+    terminates by child_count - child_offset {
+    transition child_offset < child_count {
+        false -> |ar|::TermWriteResult { handle: argument_count, next_length: arena_length, ok: true },
+        true -> {
+            let child_spec: FamilyChildSpec = children[child_start + child_offset];
+            transition child_spec.cited {
+                false ->
+                    append_cited_child_variables_step(
+                        nodes,
+                        arena_length,
+                        children,
+                        child_start,
+                        child_count,
+                        child_offset + 1u64,
+                        arguments_out,
+                        argument_count
+                    ),
+                true ->
+                    match argument_count < arguments_out.length {
+                        false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: arena_length, ok: false },
+                        true -> {
+                            let last_child: u64 = child_count - 1u64;
+                            let variable_index: u64 = last_child - child_offset;
+                            let pushed: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(variable_index));
+                            transition pushed.ok {
+                                false -> pushed,
+                                true -> {
+                                    arguments_out[argument_count] = pushed.handle;
+                                    append_cited_child_variables_step(
+                                        nodes,
+                                        pushed.next_length,
+                                        children,
+                                        child_start,
+                                        child_count,
+                                        child_offset + 1u64,
+                                        arguments_out,
+                                        argument_count + 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Exact 1:1 port of `family.rs:198-241` case lemma construction:
+// Given a case proof expecting `(constraints..., cited_children...)`, constructs
+// `fun (all: Sigma constraints) (h_0: theorem_0) ... (h_{k-1}: theorem_{k-1}) =>
+//      proof (proj_0 all) ... (proj_{m-1} all) h_{cited}...`
+machine wrap_family_case_lemma(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    case_proof_handle: u64,
+    constraints: @[u64],
+    constraint_count: u64,
+    child_theorems: @[u64],
+    child_count: u64,
+    argument_scratch: @[u64],
+    arg_count: u64
+) -> |ar|::TermWriteResult
+    requires arena_length <= nodes.length
+    requires constraint_count > 0u64 && constraint_count <= constraints.length
+    requires child_count <= child_theorems.length
+    requires arg_count <= argument_scratch.length
+    ensures result.next_length <= nodes.length {
+    let applied: |ar|::TermWriteResult = |ar|::arena_apply_arguments(nodes, arena_length, case_proof_handle, argument_scratch, arg_count);
+    transition applied.ok {
+        false -> applied,
+        true -> {
+            let wrapped_children: |ar|::TermWriteResult = |ar|::arena_wrap_lambdas_reverse(
+                nodes,
+                applied.next_length,
+                applied.handle,
+                child_theorems,
+                child_count
+            );
+            transition wrapped_children.ok {
+                false -> wrapped_children,
+                true -> {
+                    let sigma_constraints: |ar|::TermWriteResult = |ar|::arena_build_sigma_tuple(
+                        nodes,
+                        wrapped_children.next_length,
+                        constraints,
+                        constraint_count
+                    );
+                    transition sigma_constraints.ok {
+                        false -> sigma_constraints,
+                        true ->
+                            |ar|::arena_push_node(
+                                nodes,
+                                sigma_constraints.next_length,
+                                |ar|::make_binder_node(|ar|::TERM_LAMBDA, sigma_constraints.handle, wrapped_children.handle)
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_family_case_lemma(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    case_proof_handle: u64,
+    constraints: @[u64],
+    constraint_count: u64,
+    child_theorems: @[u64],
+    child_specs: @[FamilyChildSpec],
+    child_start: u64,
+    child_count: u64,
+    argument_scratch: @mutable [u64]
+) -> |ar|::TermWriteResult
+    ensures result.next_length <= nodes.length {
+    transition arena_length <= nodes.length && constraint_count > 0u64 && constraint_count <= constraints.length && child_count <= child_theorems.length
+            && child_start <= child_specs.length && child_count <= child_specs.length - child_start && constraint_count <= argument_scratch.length {
+        false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: nodes.length, ok: false },
+        true -> {
+            let all_variable: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(child_count));
+            transition all_variable.ok {
+                false -> all_variable,
+                true -> {
+                    let projected: |ar|::TermWriteResult = project_constraint_arguments_step(
+                        nodes,
+                        all_variable.next_length,
+                        all_variable.handle,
+                        constraint_count,
+                        0u64,
+                        argument_scratch
+                    );
+                    transition projected.ok {
+                        false -> projected,
+                        true -> {
+                            let with_children: |ar|::TermWriteResult = append_cited_child_variables_step(
+                                nodes,
+                                projected.next_length,
+                                child_specs,
+                                child_start,
+                                child_count,
+                                0u64,
+                                argument_scratch,
+                                constraint_count
+                            );
+                            transition with_children.ok && with_children.handle <= argument_scratch.length {
+                                false -> |ar|::TermWriteResult {
+                                        handle: |ar|::NO_TERM,
+                                        next_length: with_children.next_length,
+                                        ok: false
+                                    },
+                                true ->
+                                    wrap_family_case_lemma(
+                                        nodes,
+                                        with_children.next_length,
+                                        case_proof_handle,
+                                        constraints,
+                                        constraint_count,
+                                        child_theorems,
+                                        child_count,
+                                        @argument_scratch[..],
+                                        with_children.handle
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_unknown_constants_step(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    first_declaration: u64,
+    unknown_count: u64,
+    unknown_index: u64,
+    unknowns_out: @mutable [u64]
+) -> |ar|::TermWriteResult
+    requires arena_length <= nodes.length
+    requires unknown_count <= unknowns_out.length
+    requires unknown_index <= unknown_count
+    ensures result.next_length <= nodes.length
+    terminates by unknown_count - unknown_index {
+    transition unknown_index < unknown_count {
+        false -> |ar|::TermWriteResult { handle: unknown_count, next_length: arena_length, ok: true },
+        true ->
+            match first_declaration <= |ar|::MAX_SAFE_COUNT && unknown_index <= |ar|::MAX_SAFE_COUNT {
+                false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: arena_length, ok: false },
+                true -> {
+                    let pushed: |ar|::TermWriteResult = |ar|::arena_push_node(
+                        nodes,
+                        arena_length,
+                        |ar|::make_constant_node(first_declaration + unknown_index, 0u64)
+                    );
+                    transition pushed.ok {
+                        false -> pushed,
+                        true -> {
+                            unknowns_out[unknown_index] = pushed.handle;
+                            fill_unknown_constants_step(nodes, pushed.next_length, first_declaration, unknown_count, unknown_index + 1u64, unknowns_out)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine instantiate_slice_step(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    source_terms: @[u64],
+    source_start: u64,
+    source_count: u64,
+    source_offset: u64,
+    actuals: @[u64],
+    actual_count: u64,
+    output_terms: @mutable [u64],
+    walk_stack: @mutable [|ar|::TermWalkFrame],
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> |ar|::TermWriteResult
+    requires arena_length <= nodes.length
+    requires source_start <= source_terms.length
+    requires source_count <= source_terms.length - source_start
+    requires source_offset <= source_count
+    requires source_count <= output_terms.length
+    ensures result.next_length <= nodes.length
+    terminates by source_count - source_offset {
+    transition source_offset < source_count {
+        false -> |ar|::TermWriteResult { handle: source_count, next_length: arena_length, ok: true },
+        true -> {
+            let instantiated: |ar|::TermWriteResult = |ar|::arena_instantiate(
+                nodes,
+                arena_length,
+                source_terms[source_start + source_offset],
+                actuals,
+                actual_count,
+                walk_stack,
+                eq_scratch
+            );
+            transition instantiated.ok {
+                false -> instantiated,
+                true -> {
+                    output_terms[source_offset] = instantiated.handle;
+                    instantiate_slice_step(
+                        nodes,
+                        instantiated.next_length,
+                        source_terms,
+                        source_start,
+                        source_count,
+                        source_offset + 1u64,
+                        actuals,
+                        actual_count,
+                        output_terms,
+                        walk_stack,
+                        eq_scratch
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine instantiate_child_theorems_step(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    law_goal: u64,
+    child_specs: @[FamilyChildSpec],
+    child_start: u64,
+    child_count: u64,
+    child_offset: u64,
+    child_index_terms: @[u64],
+    unknowns: @[u64],
+    unknown_count: u64,
+    child_argument_scratch: @mutable [u64],
+    child_theorems_out: @mutable [u64],
+    walk_stack: @mutable [|ar|::TermWalkFrame],
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> |ar|::TermWriteResult
+    requires arena_length <= nodes.length
+    requires child_start <= child_specs.length
+    requires child_count <= child_specs.length - child_start
+    requires child_offset <= child_count
+    requires child_count <= child_theorems_out.length
+    ensures result.next_length <= nodes.length
+    terminates by child_count - child_offset {
+    transition child_offset < child_count {
+        false -> |ar|::TermWriteResult { handle: child_count, next_length: arena_length, ok: true },
+        true -> {
+            let child_spec: FamilyChildSpec = child_specs[child_start + child_offset];
+            let argument_start: u64 = child_spec.index_argument_start;
+            let argument_length: u64 = child_spec.index_argument_length;
+            match argument_start <= child_index_terms.length && argument_length <= child_index_terms.length - argument_start && argument_length <= child_argument_scratch.length {
+                false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: arena_length, ok: false },
+                true -> {
+                    let instantiated_arguments: |ar|::TermWriteResult = instantiate_slice_step(
+                        nodes,
+                        arena_length,
+                        child_index_terms,
+                        argument_start,
+                        argument_length,
+                        0u64,
+                        unknowns,
+                        unknown_count,
+                        child_argument_scratch,
+                        walk_stack,
+                        eq_scratch
+                    );
+                    transition instantiated_arguments.ok {
+                        false -> instantiated_arguments,
+                        true -> {
+                            let child_theorem: |ar|::TermWriteResult = |ar|::arena_instantiate(
+                                nodes,
+                                instantiated_arguments.next_length,
+                                law_goal,
+                                child_argument_scratch,
+                                argument_length,
+                                walk_stack,
+                                eq_scratch
+                            );
+                            transition child_theorem.ok {
+                                false -> child_theorem,
+                                true -> {
+                                    child_theorems_out[child_offset] = child_theorem.handle;
+                                    instantiate_child_theorems_step(
+                                        nodes,
+                                        child_theorem.next_length,
+                                        law_goal,
+                                        child_specs,
+                                        child_start,
+                                        child_count,
+                                        child_offset + 1u64,
+                                        child_index_terms,
+                                        unknowns,
+                                        unknown_count,
+                                        child_argument_scratch,
+                                        child_theorems_out,
+                                        walk_stack,
+                                        eq_scratch
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine make_law_failure(
+    has_case: bool8,
+    case_index: u64,
+    cause: u8
+) -> |judg|::LawFailure {
+    |judg|::LawFailure {
+        has_case: has_case,
+        case_index: case_index,
+        cause: cause,
+        has_call: false,
+        call_span: |judg|::NO_SPAN
+    }
+}
+
+machine make_family_failure(
+    lemma_count: u64,
+    conversion_steps: u64,
+    arena_length: u64,
+    has_case: bool8,
+    case_index: u64,
+    cause: u8
+) -> FamilyProofOutcome {
+    FamilyProofOutcome {
+        lemma_count: lemma_count,
+        theorem_symbol: |judg|::NO_THEOREM,
+        conversion_steps: conversion_steps,
+        arena_length: arena_length,
+        failure: make_law_failure(has_case, case_index, cause),
+        ok: false,
+        has_theorem: false
+    }
+}
+
+machine build_single_family_case_lemma(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    input: FamilyProofInput,
+    case_spec: FamilyCaseSpec,
+    oracle_row: FamilyCaseOracleRow,
+    constraint_terms: @[u64],
+    child_specs: @[FamilyChildSpec],
+    child_index_terms: @[u64],
+    unknowns_scratch: @mutable [u64],
+    constraints_scratch: @mutable [u64],
+    child_theorems_scratch: @mutable [u64],
+    argument_scratch: @mutable [u64],
+    walk_stack: @mutable [|ar|::TermWalkFrame],
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> |ar|::TermWriteResult
+    requires arena_length <= nodes.length
+    ensures result.next_length <= nodes.length {
+    transition case_spec.constraint_length > 0u64 && input.formal_count <= |ar|::MAX_SAFE_COUNT && case_spec.payload_count <= |ar|::MAX_SAFE_COUNT
+            && input.formal_count + case_spec.payload_count <= unknowns_scratch.length && case_spec.constraint_start <= constraint_terms.length
+            && case_spec.constraint_length <= constraint_terms.length - case_spec.constraint_start && case_spec.constraint_length <= constraints_scratch.length
+            && case_spec.child_start <= child_specs.length && case_spec.child_length <= child_specs.length - case_spec.child_start && case_spec.child_length <= child_theorems_scratch.length {
+        false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: arena_length, ok: false },
+        true -> {
+            let total_unknowns: u64 = input.formal_count + case_spec.payload_count;
+            let built_unknowns: |ar|::TermWriteResult = fill_unknown_constants_step(
+                nodes,
+                arena_length,
+                input.local_declaration_count,
+                total_unknowns,
+                0u64,
+                unknowns_scratch
+            );
+            transition built_unknowns.ok {
+                false -> built_unknowns,
+                true -> {
+                    let instantiated_constraints: |ar|::TermWriteResult = instantiate_slice_step(
+                        nodes,
+                        built_unknowns.next_length,
+                        constraint_terms,
+                        case_spec.constraint_start,
+                        case_spec.constraint_length,
+                        0u64,
+                        unknowns_scratch,
+                        total_unknowns,
+                        constraints_scratch,
+                        walk_stack,
+                        eq_scratch
+                    );
+                    transition instantiated_constraints.ok {
+                        false -> instantiated_constraints,
+                        true -> {
+                            let instantiated_children: |ar|::TermWriteResult = instantiate_child_theorems_step(
+                                nodes,
+                                instantiated_constraints.next_length,
+                                input.law_goal,
+                                child_specs,
+                                case_spec.child_start,
+                                case_spec.child_length,
+                                0u64,
+                                child_index_terms,
+                                unknowns_scratch,
+                                total_unknowns,
+                                argument_scratch,
+                                child_theorems_scratch,
+                                walk_stack,
+                                eq_scratch
+                            );
+                            transition instantiated_children.ok {
+                                false -> instantiated_children,
+                                true ->
+                                    build_family_case_lemma(
+                                        nodes,
+                                        instantiated_children.next_length,
+                                        oracle_row.goal_proof_term,
+                                        constraints_scratch,
+                                        case_spec.constraint_length,
+                                        child_theorems_scratch,
+                                        child_specs,
+                                        case_spec.child_start,
+                                        case_spec.child_length,
+                                        argument_scratch
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prove_family_cases_step(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    input: FamilyProofInput,
+    cases: @[FamilyCaseSpec],
+    constraint_terms: @[u64],
+    child_specs: @[FamilyChildSpec],
+    child_index_terms: @[u64],
+    case_oracles: @[FamilyCaseOracleRow],
+    case_offset: u64,
+    total_steps: u64,
+    lemmas_out: @mutable [u64],
+    unknowns_scratch: @mutable [u64],
+    constraints_scratch: @mutable [u64],
+    child_theorems_scratch: @mutable [u64],
+    argument_scratch: @mutable [u64],
+    walk_stack: @mutable [|ar|::TermWalkFrame],
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> FamilyProofOutcome
+    requires arena_length <= nodes.length
+    requires input.case_start <= cases.length
+    requires input.case_length <= cases.length - input.case_start
+    requires case_offset <= input.case_length
+    requires input.case_length <= case_oracles.length
+    requires input.case_length <= lemmas_out.length
+    terminates by input.case_length - case_offset {
+    transition case_offset < input.case_length {
+        false ->
+            FamilyProofOutcome {
+                lemma_count: input.case_length,
+                theorem_symbol: input.machine_symbol,
+                conversion_steps: total_steps,
+                arena_length: arena_length,
+                failure: make_law_failure(false, 0u64, |judg|::CAUSE_NO_DERIVATION),
+                ok: true,
+                has_theorem: true
+            },
+        true -> {
+            let case_spec: FamilyCaseSpec = cases[input.case_start + case_offset];
+            let oracle_row: FamilyCaseOracleRow = case_oracles[case_offset];
+            let oracle_ok: bool8 = oracle_row.owed_ok && oracle_row.descent_ok && oracle_row.goal_ok;
+            match {
+                case_spec.payload_domain_length != case_spec.payload_count ->
+                    make_family_failure(case_offset, total_steps, arena_length, true, case_offset, |judg|::CAUSE_KERNEL_REFUSED),
+                !oracle_ok -> make_family_failure(case_offset, total_steps, arena_length, true, case_offset, |judg|::CAUSE_NO_DERIVATION),
+                _ -> {
+                    let lemma_result: |ar|::TermWriteResult = build_single_family_case_lemma(
+                        nodes,
+                        arena_length,
+                        input,
+                        case_spec,
+                        oracle_row,
+                        constraint_terms,
+                        child_specs,
+                        child_index_terms,
+                        unknowns_scratch,
+                        constraints_scratch,
+                        child_theorems_scratch,
+                        argument_scratch,
+                        walk_stack,
+                        eq_scratch
+                    );
+                    transition lemma_result.ok {
+                        false -> make_family_failure(case_offset, total_steps, lemma_result.next_length, true, case_offset, |judg|::CAUSE_KERNEL_REFUSED),
+                        true -> {
+                            lemmas_out[case_offset] = lemma_result.handle;
+                            let next_steps: u64 = match total_steps <= |ar|::MAX_SAFE_COUNT && oracle_row.conversion_steps <= |ar|::MAX_SAFE_COUNT {
+                                true -> total_steps + oracle_row.conversion_steps,
+                                false -> total_steps
+                            };
+                            prove_family_cases_step(
+                                nodes,
+                                lemma_result.next_length,
+                                input,
+                                cases,
+                                constraint_terms,
+                                child_specs,
+                                child_index_terms,
+                                case_oracles,
+                                case_offset + 1u64,
+                                next_steps,
+                                lemmas_out,
+                                unknowns_scratch,
+                                constraints_scratch,
+                                child_theorems_scratch,
+                                argument_scratch,
+                                walk_stack,
+                                eq_scratch
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Exact 1:1 port of `family.rs:16-264` (`prove_family`).
+public machine prove_family_cases(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    input: FamilyProofInput,
+    cases: @[FamilyCaseSpec],
+    constraint_terms: @[u64],
+    child_specs: @[FamilyChildSpec],
+    child_index_terms: @[u64],
+    case_oracles: @[FamilyCaseOracleRow],
+    lemmas_out: @mutable [u64],
+    unknowns_scratch: @mutable [u64],
+    constraints_scratch: @mutable [u64],
+    child_theorems_scratch: @mutable [u64],
+    argument_scratch: @mutable [u64],
+    walk_stack: @mutable [|ar|::TermWalkFrame],
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> FamilyProofOutcome {
+    match arena_length <= nodes.length && input.family_index < input.family_count && input.case_start <= cases.length && input.case_length <= cases.length - input.case_start
+            && input.case_length <= case_oracles.length && input.case_length <= lemmas_out.length {
+        false -> make_family_failure(0u64, 0u64, arena_length, false, 0u64, |judg|::CAUSE_KERNEL_REFUSED),
+        true ->
+            prove_family_cases_step(
+                nodes,
+                arena_length,
+                input,
+                cases,
+                constraint_terms,
+                child_specs,
+                child_index_terms,
+                case_oracles,
+                0u64,
+                0u64,
+                lemmas_out,
+                unknowns_scratch,
+                constraints_scratch,
+                child_theorems_scratch,
+                argument_scratch,
+                walk_stack,
+                eq_scratch
+            )
+    }
+}
+
+machine make_integer_goal_failure(
+    local_declaration_count: u64,
+    arena_length: u64,
+    cause: u8
+) -> IntegerGoalOutcome {
+    IntegerGoalOutcome {
+        proof_term: |ar|::NO_TERM,
+        proved_type: |ar|::NO_TERM,
+        abstract_start: local_declaration_count,
+        abstract_count: 0u64,
+        conversion_steps: 0u64,
+        arena_length: arena_length,
+        failure: make_law_failure(false, 0u64, cause),
+        ok: false
+    }
+}
+
+// Exact 1:1 port of `family.rs:362-438` (`prove_integers`).
+public machine prove_integers_goal(
+    nodes: @mutable [|ar|::LawTermNode],
+    arena_length: u64,
+    has_integers: bool8,
+    local_declaration_count: u64,
+    formal_count: u64,
+    premises: @[u64],
+    premise_count: u64,
+    law_goal: u64,
+    oracle_proved: bool8,
+    oracle_proof_term: u64,
+    oracle_conversion_steps: u64,
+    unknowns_scratch: @mutable [u64],
+    hypotheses_scratch: @mutable [u64],
+    walk_stack: @mutable [|ar|::TermWalkFrame],
+    eq_scratch: @mutable [|ar|::EqWorkItem]
+) -> IntegerGoalOutcome {
+    match has_integers && arena_length <= nodes.length && formal_count <= unknowns_scratch.length && premise_count <= premises.length && premise_count <= hypotheses_scratch.length {
+        false -> make_integer_goal_failure(local_declaration_count, arena_length, |judg|::CAUSE_KERNEL_REFUSED),
+        true -> {
+            let built_unknowns: |ar|::TermWriteResult = fill_unknown_constants_step(
+                nodes,
+                arena_length,
+                local_declaration_count,
+                formal_count,
+                0u64,
+                unknowns_scratch
+            );
+            match built_unknowns.ok {
+                false -> make_integer_goal_failure(local_declaration_count, built_unknowns.next_length, |judg|::CAUSE_KERNEL_REFUSED),
+                true -> {
+                    let instantiated_premises: |ar|::TermWriteResult = instantiate_slice_step(
+                        nodes,
+                        built_unknowns.next_length,
+                        premises,
+                        0u64,
+                        premise_count,
+                        0u64,
+                        unknowns_scratch,
+                        formal_count,
+                        hypotheses_scratch,
+                        walk_stack,
+                        eq_scratch
+                    );
+                    match instantiated_premises.ok {
+                        false -> make_integer_goal_failure(local_declaration_count, instantiated_premises.next_length, |judg|::CAUSE_KERNEL_REFUSED),
+                        true -> {
+                            let instantiated_goal: |ar|::TermWriteResult = |ar|::arena_instantiate(
+                                nodes,
+                                instantiated_premises.next_length,
+                                law_goal,
+                                unknowns_scratch,
+                                formal_count,
+                                walk_stack,
+                                eq_scratch
+                            );
+                            match instantiated_goal.ok {
+                                false -> make_integer_goal_failure(local_declaration_count, instantiated_goal.next_length, |judg|::CAUSE_KERNEL_REFUSED),
+                                true ->
+                                    match oracle_proved {
+                                        false ->
+                                            IntegerGoalOutcome {
+                                                proof_term: |ar|::NO_TERM,
+                                                proved_type: instantiated_goal.handle,
+                                                abstract_start: local_declaration_count,
+                                                abstract_count: formal_count,
+                                                conversion_steps: oracle_conversion_steps,
+                                                arena_length: instantiated_goal.next_length,
+                                                failure: make_law_failure(false, 0u64, |judg|::CAUSE_NO_DERIVATION),
+                                                ok: false
+                                            },
+                                        true -> {
+                                            let proved_pi: |ar|::TermWriteResult = |ar|::arena_wrap_pis_reverse(
+                                                nodes,
+                                                instantiated_goal.next_length,
+                                                instantiated_goal.handle,
+                                                hypotheses_scratch,
+                                                premise_count
+                                            );
+                                            IntegerGoalOutcome {
+                                                proof_term: oracle_proof_term,
+                                                proved_type: proved_pi.handle,
+                                                abstract_start: local_declaration_count,
+                                                abstract_count: formal_count,
+                                                conversion_steps: oracle_conversion_steps,
+                                                arena_length: proved_pi.next_length,
+                                                failure: make_law_failure(false, 0u64, |judg|::CAUSE_NO_DERIVATION),
+                                                ok: proved_pi.ok
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
