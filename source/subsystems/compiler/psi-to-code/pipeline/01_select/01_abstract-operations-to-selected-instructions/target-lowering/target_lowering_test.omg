@@ -1705,12 +1705,22 @@ public machine test_target_lowering_context_provider_binding_coordination_and_re
     crashes? Trap {
     require_ok(bufs.out[0u64].start <= 4294967295u32);
 
-    // 1. require_lowering_context: X86ScaledIndexedLoad permitted on x86_64, rejected on aarch64
+    // 1. require_lowering_context: admit all 11 TargetOperations IDs (#47,#48,#49,#62,#63,#67-#72);
+    //    X86ScaledIndexedLoad (#48) permitted on x86_64 only; wrong-phase/unknown IDs rejected.
     mutable context: |tlo|::LoweringContext;
     context.target_arch = |tlo|::ARCH_X86_64;
-    let rules: [u8; 2] = [
+    let rules: [u8; 11] = [
         |tlo|::OPT_UNSIGNED_POW2_REM_MASK,
-        |tlo|::OPT_X86_SCALED_INDEXED_LOAD
+        |tlo|::OPT_X86_SCALED_INDEXED_LOAD,
+        |tlo|::OPT_SELECTED_ACYCLIC_CALL_INLINING,
+        |tlo|::OPT_LOOP_FUSION,
+        |tlo|::OPT_AUTO_VECTORIZE,
+        |tlo|::OPT_LOOP_LENGTH_HOISTING,
+        |tlo|::OPT_INVARIANT_BLOCK_PARAMETER_ELIMINATION,
+        |tlo|::OPT_TARGET_TAIL_CALL_OPTIMIZATION,
+        |tlo|::OPT_TARGET_INSTRUCTION_FUSION,
+        |tlo|::OPT_TARGET_SCALAR_CLEANUP,
+        |tlo|::OPT_WASM_POST_LOWERING_OPTIMIZATIONS
     ];
     context.facts_context_ok = true;
     context.runtime_evidence_ok = true;
@@ -1718,9 +1728,22 @@ public machine test_target_lowering_context_provider_binding_coordination_and_re
     context.native_callbacks_psi = 42u64;
     context.installed_interrupts_psi = 42u64;
     require_ok(|tlo|::require_lowering_context(@context, @rules[..]) == |tlo|::LERR_OK);
+    require_ok(|tlo|::target_opt_rule_owner(|tlo|::OPT_SELECTED_ACYCLIC_CALL_INLINING) == |tlo|::TARGET_OPT_OWNER_ABSTRACT_INLINING);
+    require_ok(|tlo|::target_opt_rule_owner(50u8) == |tlo|::TARGET_OPT_OWNER_UNCONSUMED);
 
     context.target_arch = |tlo|::ARCH_AARCH64;
     require_ok(|tlo|::require_lowering_context(@context, @rules[..]) == |tlo|::LERR_TARGET_OPT_ARCHITECTURE);
+    let cross_arch_rules: [u8; 2] = [
+        |tlo|::OPT_SELECTED_ACYCLIC_CALL_INLINING,
+        |tlo|::OPT_TARGET_INSTRUCTION_FUSION
+    ];
+    require_ok(|tlo|::require_lowering_context(@context, @cross_arch_rules[..]) == |tlo|::LERR_OK);
+    context.target_arch = |tlo|::ARCH_WASM32;
+    require_ok(|tlo|::require_lowering_context(@context, @rules[..]) == |tlo|::LERR_TARGET_OPT_ARCHITECTURE);
+    let wrong_phase_rules: [u8; 1] = [66u8];
+    require_ok(|tlo|::require_lowering_context(@context, @wrong_phase_rules[..]) == |tlo|::LERR_UNCONSUMED_OPT_PHASE);
+    let unknown_rules: [u8; 1] = [|tlo|::OPT_OTHER_UNCONSUMED];
+    require_ok(|tlo|::require_lowering_context(@context, @unknown_rules[..]) == |tlo|::LERR_UNCONSUMED_OPT_PHASE);
     context.target_arch = |tlo|::ARCH_X86_64;
     context.installed_interrupts_psi = 99u64;
     require_ok(|tlo|::require_lowering_context(@context, @rules[..]) == |tlo|::LERR_FOREIGN_INSTALLED_INTERRUPT_COHORT);

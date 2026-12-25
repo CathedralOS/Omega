@@ -1,0 +1,636 @@
+use cfg_cleanup.omg as cfg;
+
+public trait CfgCleanupTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data CfgCleanupTestFn = machine() crashes? Trap;
+
+public machine run_cfg_cleanup_test<const Test: CfgCleanupTestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine require_true(
+    cond: bool8
+)
+    crashes? Trap {
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_cfg_cleanup_edge_transfer_and_threading()
+    satisfies CfgCleanupTests::run
+    crashes? Trap {
+    // 1. Edge-transfer bypass vs fold-into-A classification.
+    mutable cand: |cfg|::EdgeTransferCandidate;
+    cand.a_index = 0;
+    cand.e_index = 1;
+    cand.b_index = 2;
+    cand.entry_block_index = 0;
+    cand.a_origin = |cfg|::ORIGIN_SOURCE;
+    cand.a_source_block = 10;
+    cand.a_is_jump = true;
+    cand.e_origin = |cfg|::ORIGIN_EDGE_TRANSFER;
+    cand.e_pred_count = 1;
+    cand.e_is_jump = true;
+    cand.e_all_bindings_reg_or_unused = true;
+    cand.e_has_register_binding = true;
+    cand.e_all_reg_classes_copyable = true;
+    cand.b_origin = |cfg|::ORIGIN_SOURCE;
+    cand.b_source_block = 10;
+    cand.b_pred_count = 2;
+    cand.b_terminator_kind = |cfg|::TERM_RETURN;
+    cand.b_all_params_bound = true;
+
+    // Empty edge transfer with multi-pred Source B -> Bypass.
+    require_true(|cfg|::classify_edge_transfer_action(@cand) == |cfg|::EDGE_ACTION_BYPASS);
+
+    // Non-empty E with single-pred B -> FoldIntoA.
+    mutable fold_cand: |cfg|::EdgeTransferCandidate = cand;
+    fold_cand.e_inst_count = 1;
+    fold_cand.b_pred_count = 1;
+    require_true(|cfg|::classify_edge_transfer_action(@fold_cand) == |cfg|::EDGE_ACTION_FOLD_INTO_A);
+
+    // Cross-source OperationContinuation in B refuses FoldIntoA.
+    mutable cross_cont: |cfg|::EdgeTransferCandidate = fold_cand;
+    cross_cont.b_source_block = 20;
+    cross_cont.b_has_operation_continuation = true;
+    require_true(|cfg|::classify_edge_transfer_action(@cross_cont) == |cfg|::EDGE_ACTION_NONE);
+
+    // 2. Trivial jump chain resolution + fallthrough cycle guard.
+    mutable blocks: [|cfg|::TrivialJumpBlockRow; 4];
+    blocks[0].block_id = 10;
+    blocks[0].origin = |cfg|::ORIGIN_SOURCE;
+    blocks[0].inst_count = 1;
+
+    blocks[1].block_id = 11;
+    blocks[1].origin = |cfg|::ORIGIN_EDGE_TRANSFER;
+    blocks[1].is_jump = true;
+    blocks[1].jump_target_block_id = 12;
+
+    blocks[2].block_id = 12;
+    blocks[2].origin = |cfg|::ORIGIN_OPERATION;
+    blocks[2].is_jump = true;
+    blocks[2].jump_target_block_id = 13;
+
+    blocks[3].block_id = 13;
+    blocks[3].origin = |cfg|::ORIGIN_SOURCE;
+    blocks[3].inst_count = 2;
+
+    mutable visited4: [bool8; 4];
+    let chain: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain_with_visited(@blocks[..], 10u64, 1u64, @mutable visited4[..]);
+    require_true(chain.resolved && chain.target_block_index == 3 && chain.hops == 2);
+
+    // 18-block trivial jump chain beyond old MAX_BLOCKS = 16 resolves cleanly.
+    mutable blocks18: [|cfg|::TrivialJumpBlockRow; 18];
+    blocks18[0].block_id = 100;
+    blocks18[0].origin = |cfg|::ORIGIN_SOURCE;
+    blocks18[0].inst_count = 1;
+    blocks18[1].block_id = 101;
+    blocks18[1].origin = |cfg|::ORIGIN_EDGE_TRANSFER;
+    blocks18[1].is_jump = true;
+    blocks18[1].jump_target_block_id = 117;
+    blocks18[17].block_id = 117;
+    blocks18[17].origin = |cfg|::ORIGIN_SOURCE;
+    blocks18[17].inst_count = 1;
+    mutable visited18: [bool8; 18];
+    let chain18: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain_with_visited(@blocks18[..], 100u64, 1u64, @mutable visited18[..]);
+    require_true(chain18.resolved && chain18.target_block_index == 17 && chain18.hops == 1);
+
+    // Fallthrough chain 3 -> 0 would form a cycle when threading 0 -> 3.
+    mutable ft_next: [u64; 4];
+    mutable has_ft: [bool8; 4];
+    ft_next[3] = 0;
+    has_ft[3] = true;
+    require_true(!|cfg|::can_thread_fallthrough_edge(0, 3, 0, 0, @ft_next[..], @has_ft[..], 1));
+    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 1, @ft_next[..], @has_ft[..], 1));
+    // Under-bounded fallthrough_edge_count (0 while chain 3 -> 0 is active) fails closed.
+    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next[..], @has_ft[..], 0));
+    // Corrupt out-of-bounds active fallthrough target fails closed.
+    ft_next[3] = 99;
+    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next[..], @has_ft[..], 1));
+    has_ft[3] = false;
+    require_true(|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next[..], @has_ft[..], 0));
+}
+
+public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
+    satisfies CfgCleanupTests::run
+    crashes? Trap {
+    // 1. Single-predecessor block merge admission & fallthrough cycle refusal.
+    mutable merge: |cfg|::SinglePredMergeCandidate;
+    merge.same_source_only = false;
+    merge.b1_index = 0;
+    merge.b2_index = 1;
+    merge.entry_block_index = 0;
+    merge.b1_origin = |cfg|::ORIGIN_SOURCE;
+    merge.b1_source_block = 10;
+    merge.b1_is_jump = true;
+    merge.b1_jump_has_any_payload = true;
+    merge.b2_origin = |cfg|::ORIGIN_SOURCE;
+    merge.b2_source_block = 20;
+    merge.b2_pred_count = 1;
+    merge.b2_terminator_kind = |cfg|::TERM_COND_BRANCH;
+    merge.b2_has_fallthrough = true;
+    merge.b2_fallthrough_index = 2;
+
+    mutable ft_next: [u64; 3];
+    mutable has_ft: [bool8; 3];
+    require_true(|cfg|::can_merge_single_predecessor_pair(@merge, @ft_next[..], @has_ft[..], 0));
+
+    // Adding fallthrough 2 -> 0 creates cycle 0 -> 2 -> 0 -> refused.
+    ft_next[2] = 0;
+    has_ft[2] = true;
+    require_true(!|cfg|::can_merge_single_predecessor_pair(@merge, @ft_next[..], @has_ft[..], 1));
+
+    // Out-of-bounds b2_fallthrough_index fails closed.
+    mutable bad_ft_merge: |cfg|::SinglePredMergeCandidate = merge;
+    bad_ft_merge.b2_fallthrough_index = 99;
+    require_true(!|cfg|::can_merge_single_predecessor_pair(@bad_ft_merge, @ft_next[..], @has_ft[..], 1));
+
+    // 2. IEEE-754 float minmax diamond classification.
+    mutable diamond: |cfg|::FloatMinMaxDiamondHeader;
+    diamond.is_x86_64 = true;
+    diamond.has_float_and_jump_rows = true;
+    diamond.c_is_source_cond_branch = true;
+    diamond.branch_targets_distinct = true;
+    diamond.branch_edges_clean = true;
+    diamond.branch_work_units_equal = true;
+    diamond.cmp_tail_kind = |cfg|::CMP_TAIL_MATERIALIZE_ONE_COMPARE;
+    diamond.materialize_one_single_use_clean = true;
+    diamond.cmp_op = |cfg|::FLOAT_CMP_LESS;
+    diamond.cmp_lhs_vreg = 5;
+    diamond.cmp_rhs_vreg = 6;
+    diamond.cmp_bool_single_use_clean = true;
+    diamond.true_edge_has_psi_edge = true;
+    diamond.arms_same_join_and_work = true;
+    let true_args: [u64; 2] = [9, 6];
+    let false_args: [u64; 2] = [9, 5];
+
+    // (lhs < rhs) ? rhs : lhs  ==>  Maximum(rhs, lhs) with pop_count 3.
+    let mm: |cfg|::FloatMinMaxMatchResult = |cfg|::classify_float_minmax_diamond_slices(@diamond, @true_args[..], @false_args[..]);
+    require_true(mm.matched && mm.float_op == |cfg|::FLOAT_OP_MAXIMUM);
+    require_true(mm.op0_vreg == 6 && mm.op1_vreg == 5 && mm.diff_binding_index == 1 && mm.pop_count == 3);
+
+    // 3. Float-bit roundtrip cancellation across CopyI64.
+    let insts: [|cfg|::RoundtripInstRow; 3] = [
+        // v1 = Float32ToBits(v0); v2 = CopyI64(v1); v3 = BitsToFloat32(v2) -> aliases v3 -> v0
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_FLOAT32_TO_BITS,
+            src_vreg: 0,
+            dst_vreg: 1,
+            ..
+        },
+        |cfg|::RoundtripInstRow { kind: |cfg|::INST_COPY_I64, src_vreg: 1, dst_vreg: 2, .. },
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_BITS_TO_FLOAT32,
+            src_vreg: 2,
+            dst_vreg: 3,
+            ..
+        }
+    ];
+
+    let defs: [u64; 4] = [1, 1, 1, 1];
+    let classes: [u64; 4] = [2, 1, 1, 2];
+
+    mutable has_f32_to_bits: [bool8; 4];
+    mutable f32_to_bits_val: [u64; 4];
+    mutable has_bits_to_f32: [bool8; 4];
+    mutable bits_to_f32_val: [u64; 4];
+    mutable has_f64_to_bits: [bool8; 4];
+    mutable f64_to_bits_val: [u64; 4];
+    mutable has_bits_to_f64: [bool8; 4];
+    mutable bits_to_f64_val: [u64; 4];
+    mutable aliased_dst: [u64; 4];
+    mutable aliased_target: [u64; 4];
+
+    let rt: |cfg|::RoundtripSliceResult = |cfg|::cancel_float_bit_roundtrips_block_into(
+        @insts[..],
+        @defs[..],
+        @classes[..],
+        false,
+        @mutable has_f32_to_bits[..],
+        @mutable f32_to_bits_val[..],
+        @mutable has_bits_to_f32[..],
+        @mutable bits_to_f32_val[..],
+        @mutable has_f64_to_bits[..],
+        @mutable f64_to_bits_val[..],
+        @mutable has_bits_to_f64[..],
+        @mutable bits_to_f64_val[..],
+        @mutable aliased_dst[..],
+        @mutable aliased_target[..]
+    );
+    require_true(rt.alias_count == 1 && aliased_dst[0] == 3 && aliased_target[0] == 0);
+    require_true(rt.deleted_count == 2);
+
+    // Settlement block preserves dead transfer instructions.
+    let rt_settled: |cfg|::RoundtripSliceResult = |cfg|::cancel_float_bit_roundtrips_block_into(
+        @insts[..],
+        @defs[..],
+        @classes[..],
+        true,
+        @mutable has_f32_to_bits[..],
+        @mutable f32_to_bits_val[..],
+        @mutable has_bits_to_f32[..],
+        @mutable bits_to_f32_val[..],
+        @mutable has_f64_to_bits[..],
+        @mutable f64_to_bits_val[..],
+        @mutable has_bits_to_f64[..],
+        @mutable bits_to_f64_val[..],
+        @mutable aliased_dst[..],
+        @mutable aliased_target[..]
+    );
+    require_true(rt_settled.alias_count == 1 && rt_settled.deleted_count == 0);
+
+    // Incremental retain + def_counts decrement removes both dead xfers and clears candidate block.
+    mutable inc_defs: [u64; 4] = defs;
+    let inc_out: |cfg|::RoundtripRetainOutcome = |cfg|::retain_roundtrip_block_and_decrement_defs(@insts[..], false, @mutable inc_defs[..]);
+    require_true(inc_out.deleted_count == 2 && !inc_out.still_has_xfer);
+    require_true(inc_defs[1] == 0 && inc_defs[3] == 0 && inc_defs[2] == 1);
+
+    // Settlement block keeps candidate block active without decrementing def_counts.
+    mutable settled_defs: [u64; 4] = defs;
+    let settled_out: |cfg|::RoundtripRetainOutcome = |cfg|::retain_roundtrip_block_and_decrement_defs(@insts[..], true, @mutable settled_defs[..]);
+    require_true(settled_out.deleted_count == 0 && settled_out.still_has_xfer && settled_defs[1] == 1);
+
+    // 40-vreg roundtrip cancellation beyond old MAX_VREGS = 32 via `_into`.
+    let wide_insts: [|cfg|::RoundtripInstRow; 2] = [
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_FLOAT64_TO_BITS,
+            src_vreg: 35,
+            dst_vreg: 36,
+            ..
+        },
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_BITS_TO_FLOAT64,
+            src_vreg: 36,
+            dst_vreg: 37,
+            ..
+        }
+    ];
+    mutable defs40: [u64; 40];
+    defs40[35] = 1;
+    defs40[36] = 1;
+    defs40[37] = 1;
+    mutable classes40: [u64; 40];
+    classes40[35] = 2;
+    classes40[36] = 1;
+    classes40[37] = 2;
+    mutable hf32: [bool8; 40];
+    mutable vf32: [u64; 40];
+    mutable hb32: [bool8; 40];
+    mutable vb32: [u64; 40];
+    mutable hf64: [bool8; 40];
+    mutable vf64: [u64; 40];
+    mutable hb64: [bool8; 40];
+    mutable vb64: [u64; 40];
+    mutable alias_dst: [u64; 2];
+    mutable alias_tgt: [u64; 2];
+    let wide_rt: |cfg|::RoundtripSliceResult = |cfg|::cancel_float_bit_roundtrips_block_into(
+        @wide_insts[..],
+        @defs40[..],
+        @classes40[..],
+        false,
+        @mutable hf32[..],
+        @mutable vf32[..],
+        @mutable hb32[..],
+        @mutable vb32[..],
+        @mutable hf64[..],
+        @mutable vf64[..],
+        @mutable hb64[..],
+        @mutable vb64[..],
+        @mutable alias_dst[..],
+        @mutable alias_tgt[..]
+    );
+    require_true(wide_rt.alias_count == 1 && alias_dst[0] == 37 && alias_tgt[0] == 35 && wide_rt.deleted_count == 2);
+}
+
+public machine test_cfg_cleanup_float_settlements_flags_provenance_and_spills()
+    satisfies CfgCleanupTests::run
+    crashes? Trap {
+    // 1. Float minmax diamond: positive twin matches, each #19213 hazard refuses.
+    mutable base_diamond: |cfg|::FloatMinMaxDiamondHeader;
+    base_diamond.is_x86_64 = true;
+    base_diamond.has_float_and_jump_rows = true;
+    base_diamond.c_is_source_cond_branch = true;
+    base_diamond.branch_targets_distinct = true;
+    base_diamond.branch_edges_clean = true;
+    base_diamond.branch_work_units_equal = true;
+    base_diamond.cmp_tail_kind = |cfg|::CMP_TAIL_COMPARE_ZERO;
+    base_diamond.cmp_op = |cfg|::FLOAT_CMP_LESS;
+    base_diamond.cmp_lhs_vreg = 2u64;
+    base_diamond.cmp_rhs_vreg = 3u64;
+    base_diamond.cmp_bool_single_use_clean = true;
+    base_diamond.true_edge_has_psi_edge = true;
+    base_diamond.arms_same_join_and_work = true;
+    let base_true: [u64; 1] = [2u64];
+    let base_false: [u64; 1] = [3u64];
+    require_true(|cfg|::classify_float_minmax_diamond_slices(@base_diamond, @base_true[..], @base_false[..]).matched);
+
+    mutable settled_diamond: |cfg|::FloatMinMaxDiamondHeader = base_diamond;
+    settled_diamond.cond_or_arm_has_settlement = true;
+    require_true(!|cfg|::classify_float_minmax_diamond_slices(@settled_diamond, @base_true[..], @base_false[..]).matched);
+
+    mutable flag_join_diamond: |cfg|::FloatMinMaxDiamondHeader = base_diamond;
+    flag_join_diamond.join_reads_flags_on_entry = true;
+    require_true(!|cfg|::classify_float_minmax_diamond_slices(@flag_join_diamond, @base_true[..], @base_false[..]).matched);
+
+    mutable pinned_diamond: |cfg|::FloatMinMaxDiamondHeader = base_diamond;
+    pinned_diamond.popped_has_pinned_or_tied_or_origin_dep = true;
+    require_true(!|cfg|::classify_float_minmax_diamond_slices(@pinned_diamond, @base_true[..], @base_false[..]).matched);
+
+    mutable spill_diamond: |cfg|::FloatMinMaxDiamondHeader = base_diamond;
+    spill_diamond.cmp_bool_or_materialize_used_by_spill_or_edge = true;
+    require_true(!|cfg|::classify_float_minmax_diamond_slices(@spill_diamond, @base_true[..], @base_false[..]).matched);
+
+    // 2. Float-bit roundtrip cancellation: positive twin aliases + deletes 2 xfers,
+    //    negative twins guard tied operands, origin dependents, non-empty provenance, and spill/edge refs.
+    let defs: [u64; 4] = [1u64, 1u64, 1u64, 1u64];
+    let classes: [u64; 4] = [2u64, 1u64, 1u64, 2u64];
+    mutable has_f32_to_bits: [bool8; 4];
+    mutable f32_to_bits_val: [u64; 4];
+    mutable has_bits_to_f32: [bool8; 4];
+    mutable bits_to_f32_val: [u64; 4];
+    mutable has_f64_to_bits: [bool8; 4];
+    mutable f64_to_bits_val: [u64; 4];
+    mutable has_bits_to_f64: [bool8; 4];
+    mutable bits_to_f64_val: [u64; 4];
+    mutable aliased_dst: [u64; 4];
+    mutable aliased_target: [u64; 4];
+
+    // Negative twin: tied operand on BitsToFloat32 blocks BOTH alias and deletion.
+    let tied_insts: [|cfg|::RoundtripInstRow; 2] = [
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_FLOAT32_TO_BITS,
+            src_vreg: 0u64,
+            dst_vreg: 1u64,
+            ..
+        },
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_BITS_TO_FLOAT32,
+            src_vreg: 1u64,
+            dst_vreg: 2u64,
+            has_tied_operand: true,
+            ..
+        }
+    ];
+    let tied_res: |cfg|::RoundtripSliceResult = |cfg|::cancel_float_bit_roundtrips_block_into(
+        @tied_insts[..],
+        @defs[..],
+        @classes[..],
+        false,
+        @mutable has_f32_to_bits[..],
+        @mutable f32_to_bits_val[..],
+        @mutable has_bits_to_f32[..],
+        @mutable bits_to_f32_val[..],
+        @mutable has_f64_to_bits[..],
+        @mutable f64_to_bits_val[..],
+        @mutable has_bits_to_f64[..],
+        @mutable bits_to_f64_val[..],
+        @mutable aliased_dst[..],
+        @mutable aliased_target[..]
+    );
+    require_true(tied_res.alias_count == 0u64 && tied_res.deleted_count == 1u64);
+
+    // Negative twins for dead-transfer deletion: origin dependent, non-empty provenance, spill/edge ref.
+    let guarded_insts: [|cfg|::RoundtripInstRow; 3] = [
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_FLOAT32_TO_BITS,
+            src_vreg: 0u64,
+            dst_vreg: 1u64,
+            has_origin_dependent: true,
+            ..
+        },
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_BITS_TO_FLOAT32,
+            src_vreg: 1u64,
+            dst_vreg: 2u64,
+            has_non_empty_provenance: true,
+            ..
+        },
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_FLOAT64_TO_BITS,
+            src_vreg: 2u64,
+            dst_vreg: 3u64,
+            dst_referenced_by_spill_or_edge: true,
+            ..
+        }
+    ];
+    let guarded_res: |cfg|::RoundtripSliceResult = |cfg|::cancel_float_bit_roundtrips_block_into(
+        @guarded_insts[..],
+        @defs[..],
+        @classes[..],
+        false,
+        @mutable has_f32_to_bits[..],
+        @mutable f32_to_bits_val[..],
+        @mutable has_bits_to_f32[..],
+        @mutable bits_to_f32_val[..],
+        @mutable has_f64_to_bits[..],
+        @mutable f64_to_bits_val[..],
+        @mutable has_bits_to_f64[..],
+        @mutable bits_to_f64_val[..],
+        @mutable aliased_dst[..],
+        @mutable aliased_target[..]
+    );
+    require_true(guarded_res.deleted_count == 0u64);
+
+    mutable retain_defs: [u64; 4] = defs;
+    let retain_out: |cfg|::RoundtripRetainOutcome = |cfg|::retain_roundtrip_block_and_decrement_defs(@guarded_insts[..], false, @mutable retain_defs[..]);
+    require_true(retain_out.deleted_count == 0u64 && retain_out.still_has_xfer);
+    require_true(retain_defs[1u64] == 1u64 && retain_defs[2u64] == 1u64 && retain_defs[3u64] == 1u64);
+}
+
+public machine test_compute_flags_live_on_entry_csr_propagation_and_barriers()
+    satisfies CfgCleanupTests::run
+    crashes? Trap {
+    // 1. Block flag-effect classification: use-before-def, def-before-use, and transparent.
+    let use_first: [|cfg|::FlagInstEffect; 2] = [
+        |cfg|::FlagInstEffect { reads_flags: true, writes_or_clobbers_flags: false },
+        |cfg|::FlagInstEffect { reads_flags: false, writes_or_clobbers_flags: true }
+    ];
+    let def_first: [|cfg|::FlagInstEffect; 2] = [
+        |cfg|::FlagInstEffect { reads_flags: false, writes_or_clobbers_flags: true },
+        |cfg|::FlagInstEffect { reads_flags: true, writes_or_clobbers_flags: false }
+    ];
+    let noop_insts: [|cfg|::FlagInstEffect; 1] = [|cfg|::FlagInstEffect { reads_flags: false, writes_or_clobbers_flags: false }];
+    let noop_term: |cfg|::FlagInstEffect = |cfg|::FlagInstEffect { reads_flags: false, writes_or_clobbers_flags: false };
+    let read_term: |cfg|::FlagInstEffect = |cfg|::FlagInstEffect { reads_flags: true, writes_or_clobbers_flags: false };
+    require_true(|cfg|::classify_block_flag_effect(@use_first[..], noop_term) == |cfg|::FLAG_EFFECT_USE_BEFORE_DEF);
+    require_true(|cfg|::classify_block_flag_effect(@def_first[..], read_term) == |cfg|::FLAG_EFFECT_DEF_OR_CLOBBER);
+    require_true(|cfg|::classify_block_flag_effect(@noop_insts[..], read_term) == |cfg|::FLAG_EFFECT_USE_BEFORE_DEF);
+    require_true(|cfg|::classify_block_flag_effect(@noop_insts[..], noop_term) == |cfg|::FLAG_EFFECT_TRANSPARENT);
+
+    // 2. Diamond + barrier CFG:
+    //    b0 (transparent) -> b1 (transparent), b2 (def/clobber barrier)
+    //    b1 (transparent) -> b3 (use_before_def)
+    //    b2 (def/clobber) -> b3 (use_before_def)
+    //    b4 (transparent) -> b2 (blocked by b2's def/clobber barrier!)
+    // Expected live_in: b3=true, b1=true, b0=true, b2=false, b4=false.
+    let blocks: [|cfg|::FlagBlockSummary; 5] = [
+        |cfg|::FlagBlockSummary {
+            block_id: 0u32,
+            effect: |cfg|::FLAG_EFFECT_TRANSPARENT,
+            succ_start: 0u64,
+            succ_len: 2u64
+        },
+        |cfg|::FlagBlockSummary {
+            block_id: 1u32,
+            effect: |cfg|::FLAG_EFFECT_TRANSPARENT,
+            succ_start: 2u64,
+            succ_len: 1u64
+        },
+        |cfg|::FlagBlockSummary {
+            block_id: 2u32,
+            effect: |cfg|::FLAG_EFFECT_DEF_OR_CLOBBER,
+            succ_start: 3u64,
+            succ_len: 1u64
+        },
+        |cfg|::FlagBlockSummary {
+            block_id: 3u32,
+            effect: |cfg|::FLAG_EFFECT_USE_BEFORE_DEF,
+            succ_start: 4u64,
+            succ_len: 0u64
+        },
+        |cfg|::FlagBlockSummary {
+            block_id: 4u32,
+            effect: |cfg|::FLAG_EFFECT_TRANSPARENT,
+            succ_start: 4u64,
+            succ_len: 1u64
+        }
+    ];
+    let succs: [u32; 5] = [1u32, 2u32, 3u32, 3u32, 2u32];
+    mutable pred_offsets: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable pred_cursors: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable pred_ids: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable transparent: [bool8; 5] = [false, false, false, false, false];
+    mutable pending: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable live_in: [bool8; 5] = [false, false, false, false, false];
+
+    require_true(|cfg|::compute_flags_live_on_entry(
+        @blocks[..],
+        @succs[..],
+        5u64,
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_ids[..],
+        @mutable transparent[..],
+        @mutable pending[..],
+        @mutable live_in[..]
+    ));
+    require_true(live_in[0u64] && live_in[1u64] && !live_in[2u64] && live_in[3u64] && !live_in[4u64]);
+
+    // 3. Empty-worklist fast path: no block reads flags before defining -> all false without needing pred_ids capacity.
+    mutable no_readers: [|cfg|::FlagBlockSummary; 5] = blocks;
+    no_readers[3u64].effect = |cfg|::FLAG_EFFECT_DEF_OR_CLOBBER;
+    mutable zero_pids: [u32; 0] = [];
+    require_true(|cfg|::compute_flags_live_on_entry(
+        @no_readers[..],
+        @succs[..],
+        5u64,
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable zero_pids[..],
+        @mutable transparent[..],
+        @mutable pending[..],
+        @mutable live_in[..]
+    ));
+    require_true(!live_in[0u64] && !live_in[1u64] && !live_in[2u64] && !live_in[3u64] && !live_in[4u64]);
+
+    // 4. Negative twin: undersized pred_ids buffer when propagation is needed fails closed.
+    require_true(!|cfg|::compute_flags_live_on_entry(
+        @blocks[..],
+        @succs[..],
+        5u64,
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable zero_pids[..],
+        @mutable transparent[..],
+        @mutable pending[..],
+        @mutable live_in[..]
+    ));
+}
+
+public machine test_cfg_cleanup_jump_chain_and_minmax_slices()
+    satisfies CfgCleanupTests::run
+    crashes? Trap {
+    mutable vis72: [bool8; 72];
+    mutable jblocks: [|cfg|::TrivialJumpBlockRow; 72];
+    build_72_jump_blocks(@mutable jblocks[..], 0u64);
+    let jc_ok: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain_with_visited(@jblocks[..], 1000u64, 65u64, @mutable vis72[..]);
+    require_true(jc_ok.resolved && jc_ok.target_block_index == 68u64 && jc_ok.hops == 3u64);
+    let jc_cyc: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain_with_visited(@jblocks[..], 1000u64, 69u64, @mutable vis72[..]);
+    require_true(!jc_cyc.resolved && jc_cyc.hops == 2u64);
+
+    let mm_hdr: |cfg|::FloatMinMaxDiamondHeader = |cfg|::FloatMinMaxDiamondHeader {
+        cmp_tail_kind: |cfg|::CMP_TAIL_COMPARE_ZERO,
+        cmp_op: |cfg|::FLOAT_CMP_LESS,
+        cmp_lhs_vreg: 500u64,
+        cmp_rhs_vreg: 600u64,
+        is_x86_64: true,
+        has_float_and_jump_rows: true,
+        c_is_source_cond_branch: true,
+        branch_targets_distinct: true,
+        branch_edges_clean: true,
+        branch_work_units_equal: true,
+        materialize_one_single_use_clean: false,
+        cmp_bool_single_use_clean: true,
+        true_edge_has_psi_edge: true,
+        arms_same_join_and_work: true,
+        cond_or_arm_has_settlement: false,
+        join_reads_flags_on_entry: false,
+        popped_has_pinned_or_tied_or_origin_dep: false,
+        cmp_bool_or_materialize_used_by_spill_or_edge: false
+    };
+    mutable t_args: [u64; 14] = [
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 500u64, 13u64, 14u64
+    ];
+    mutable f_args: [u64; 14] = [
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 600u64, 13u64, 14u64
+    ];
+    let mm_ok: |cfg|::FloatMinMaxMatchResult = |cfg|::classify_float_minmax_diamond_slices(@mm_hdr, @t_args[..], @f_args[..]);
+    require_true(mm_ok.matched && mm_ok.float_op == |cfg|::FLOAT_OP_MINIMUM && mm_ok.diff_binding_index == 11u64 && mm_ok.pop_count == 2u64);
+    f_args[13] = 999u64;
+    require_true(!|cfg|::classify_float_minmax_diamond_slices(@mm_hdr, @t_args[..], @f_args[..]).matched);
+
+    machine build_72_jump_blocks(
+        blocks: @mutable [|cfg|::TrivialJumpBlockRow],
+        index: u64
+    )
+        requires
+        blocks.length == 72u64 && index <= 72u64
+        terminates by 72u64 - index {
+        transition index < 72u64 {
+            false -> {},
+            true -> {
+                let target_id: u64 = match index == 69u64 {
+                    true -> 1070u64,
+                    false ->
+                        match index == 70u64 {
+                            true -> 1069u64,
+                            false -> 1000u64 + index + 1u64
+                        }
+                };
+                let is_triv: bool8 = index == 65u64 || index == 66u64 || index == 67u64 || index == 69u64 || index == 70u64;
+                blocks[index] = |cfg|::TrivialJumpBlockRow {
+                    block_id: 1000u64 + index,
+                    origin: |cfg|::ORIGIN_SOURCE,
+                    inst_count: match is_triv {
+                        true -> 0u64,
+                        false -> 1u64
+                    },
+                    has_block_params: false,
+                    is_jump: is_triv,
+                    jump_target_block_id: target_id,
+                    jump_has_live_bindings_or_payload: false,
+                    jump_has_work_edges_or_obligations: false
+                };
+                build_72_jump_blocks(blocks, index + 1u64)
+            }
+        }
+    }
+}

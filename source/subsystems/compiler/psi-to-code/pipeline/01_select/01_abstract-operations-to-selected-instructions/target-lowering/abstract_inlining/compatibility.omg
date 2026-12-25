@@ -1,0 +1,1564 @@
+// Soundness, <=64B indexed shared-borrow materialization, and call-site
+// structural/cleanup compatibility checks for Stage 01 abstract inlining.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/
+// 01_abstract-operations-to-selected-instructions/target-lowering/src/abstract_inlining/compatibility.rs`,
+// including:
+// - `1d6263c1`: refuse callees containing `AbstractOperation::BorrowAt`.
+// - `7cef984b`: materialize <=64B indexed shared-borrow Record/FixedArray leaves
+//   via `StructuralLeafCopy` while failing closed on >64B, WriteOnlyBorrow,
+//   claims, nominal cleanup, or unsupported field shapes.
+// - `566ab5f7`: require unprojected matching root type when inlining
+//   `EstablishReference`, `EstablishAccessReference`, or `UpgradeMutability`.
+
+public const MAX_MATERIALIZED_SHARED_BORROW_BYTES: u32 = 64u32;
+public const MAX_PLAIN_COPY_TYPE_DEPTH: u64 = 16u64;
+
+// Structural multiplicity tags.
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+// Structural access tags.
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+public const ACCESS_NONE: u8 = 255u8;
+
+// Structural type shape tags.
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
+public const SHAPE_FIXED_ARRAY: u8 = 1u8;
+public const SHAPE_RECORD: u8 = 2u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 3u8;
+public const SHAPE_REFERENCE: u8 = 4u8;
+public const SHAPE_BYTE_SEQUENCE: u8 = 5u8;
+public const SHAPE_OPAQUE: u8 = 6u8;
+public const SHAPE_BORROWING_OPAQUE: u8 = 7u8;
+public const SHAPE_SUM: u8 = 8u8;
+public const SHAPE_MIXED: u8 = 9u8;
+public const SHAPE_TARGET_SUM: u8 = 10u8;
+public const SHAPE_ATOMIC_CELL: u8 = 11u8;
+public const SHAPE_TYPE_PARAMETER: u8 = 12u8;
+
+// Structural field type tags.
+public const FIELD_STRUCTURAL: u8 = 0u8;
+public const FIELD_SCALAR: u8 = 1u8;
+public const FIELD_IEEE_FLOAT: u8 = 2u8;
+public const FIELD_ERASED: u8 = 3u8;
+public const FIELD_BOUNDED_INTEGER: u8 = 4u8;
+public const FIELD_REFINED_SCALAR: u8 = 5u8;
+public const FIELD_ATOMIC: u8 = 6u8;
+public const FIELD_ATOMIC_BOUNDED_INTEGER: u8 = 7u8;
+public const FIELD_BYTE_SEQUENCE_BORROWED: u8 = 8u8;
+public const FIELD_BYTE_SEQUENCE_OWNED: u8 = 9u8;
+public const FIELD_PREDICATE_BYTE_SEQUENCE: u8 = 10u8;
+
+// Structural path segment tags.
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_FIXED_INDEX: u8 = 1u8;
+public const SEG_RUNTIME_INDEX: u8 = 2u8;
+public const SEG_REFERENT: u8 = 3u8;
+public const SEG_ALL_ELEMENTS: u8 = 4u8;
+public const SEG_FIXED_RANGE: u8 = 5u8;
+public const SEG_CASE: u8 = 6u8;
+public const SEG_REPRESENTATION_VIEW: u8 = 7u8;
+
+// Structural window root tags.
+public const ROOT_PARAMETER: u8 = 0u8;
+public const ROOT_OWNED_RESULT: u8 = 1u8;
+public const ROOT_OWNED_BLOCK_PARAMETER: u8 = 2u8;
+
+// Abstract operation tags used by soundness and compatibility checks.
+public const OP_RETURN_NORMAL: u8 = 1u8;
+public const OP_RETURN_STRUCTURAL: u8 = 2u8;
+public const OP_JUMP_OR_BRANCH: u8 = 3u8;
+public const OP_STRUCTURAL_CASE: u8 = 4u8;
+public const OP_SCALAR_PURE: u8 = 5u8;
+public const OP_CALL_SCALAR: u8 = 6u8;
+public const OP_CALL_STRUCTURAL: u8 = 7u8;
+public const OP_INVOKE_NO_NORMAL: u8 = 8u8;
+public const OP_CRASH: u8 = 9u8;
+public const OP_REGISTER_ACCESS: u8 = 10u8;
+public const OP_BORROW_AT: u8 = 11u8;
+public const OP_ESTABLISH_REFERENCE: u8 = 12u8;
+public const OP_ESTABLISH_ACCESS_REFERENCE: u8 = 13u8;
+public const OP_UPGRADE_MUTABILITY: u8 = 14u8;
+public const OP_PACKED_UNARY: u8 = 15u8;
+public const OP_PACKED_BINARY: u8 = 16u8;
+public const OP_PACKED_TERNARY: u8 = 17u8;
+public const OP_ESTABLISH_RECORD_OR_CASE: u8 = 18u8;
+public const OP_ESTABLISH_STRUCTURAL_ARRAY: u8 = 19u8;
+public const OP_MOVE_OR_DECOMPOSE_STRUCTURAL: u8 = 20u8;
+public const OP_SCALAR_FIELD_OR_CASE_READ: u8 = 21u8;
+public const OP_STRUCTURAL_LEAF_COPY: u8 = 22u8;
+public const OP_ATOMIC_EVENT: u8 = 23u8;
+public const OP_BOUNDARY_CALL: u8 = 24u8;
+public const OP_EXTERNAL_COMPLETION: u8 = 25u8;
+public const OP_OBSERVE_OR_RELEASE_REF: u8 = 26u8;
+public const OP_BYTE_SEQ_OR_VIEW_READ: u8 = 27u8;
+public const OP_STRUCTURAL_FIELD_STORE: u8 = 28u8;
+public const OP_PRIMITIVE_LOCAL_STORE: u8 = 29u8;
+public const OP_ESTABLISH_ELEMENT_VIEW: u8 = 30u8;
+public const OP_VIEW_OR_BYTE_WRITE: u8 = 31u8;
+public const OP_PRIVILEGED_OR_ACTIVATION: u8 = 32u8;
+public const OP_STRUCTURAL_CASE_MEMBERSHIP: u8 = 33u8;
+public const OP_RELEASE_REFERENCE: u8 = 34u8;
+
+// Register access event tags (mirrors `RegisterAccessEvent` soundness partition).
+public const REG_EVENT_CPU_PAUSE: u8 = 0u8;
+public const REG_EVENT_PREFETCH_READ: u8 = 1u8;
+public const REG_EVENT_MEMORY_FENCE: u8 = 2u8;
+public const REG_EVENT_CPU_FEATURE_PROBE: u8 = 3u8;
+public const REG_EVENT_TSC_READ: u8 = 4u8;
+public const REG_EVENT_PRIVILEGED_IO: u8 = 5u8;
+
+public const NO_PLACE: u64 = 18446744073709551615u64;
+
+public data StructuralTypeDesc [copy] {
+    type_id: u64;
+    shape: u8;
+    multiplicity: u8;
+    owns_linear_claim: bool8;
+    has_nominal_cleanup: bool8;
+    scalar_byte_size: u32;
+    byte_seq_is_bounded_owned: bool8;
+    element_type_id: u64;
+    element_access: u8;
+    array_len_is_literal: bool8;
+    array_len: u64;
+    field_start: u64;
+    field_count: u64;
+}
+
+public data StructuralFieldDesc [copy] {
+    field_identity: u64;
+    field_type_tag: u8;
+    structural_type_id: u64;
+    scalar_byte_size: u32;
+}
+
+public data StructuralPathSegmentDesc [copy] {
+    kind: u8;
+    field_identity: u64;
+}
+
+public data StructuralWindowRootDesc [copy] {
+    place_id: u64;
+    root_kind: u8;
+    structural_type_id: u64;
+    access: u8;
+    has_claims: bool8;
+}
+
+public data CalleeParamDesc [copy] {
+    place_id: u64;
+    structural_type_id: u64;
+    access: u8;
+    multiplicity: u8;
+    has_qualifications: bool8;
+}
+
+public data CallSiteArgDesc [copy] {
+    param_place_id: u64;
+    arg_place_id: u64;
+    path_start: u64;
+    path_len: u64;
+    arg_access: u8;
+}
+
+public data PlaceSizeFact [copy] {
+    place_id: u64;
+    byte_size: u32;
+}
+
+public data CalleeSoundnessHeader [copy] {
+    entry_has_params: bool8;
+    has_assembly_call_plan: bool8;
+    has_entry_claims: bool8;
+    block_count: u64;
+    has_normal_return: bool8;
+    is_excluded_machine: bool8;
+}
+
+public data AbstractOpDesc [copy] {
+    kind: u8;
+    reg_access_event: u8;
+    has_suspension_crossing: bool8;
+    has_opening: bool8;
+    has_claim_transfers: bool8;
+    has_returned_claims: bool8;
+    has_invoke_owned_cleanup: bool8;
+    has_frontier_lower_bound: bool8;
+    has_package_storage_type: bool8;
+    call_target_is_machine: bool8;
+    call_result_is_structural: bool8;
+    call_result_type_id: u64;
+    call_has_external_origins: bool8;
+    path_is_case_copy: bool8;
+    place_a: u64;
+    place_b: u64;
+    place_c: u64;
+    op_arg_start: u64;
+    op_arg_count: u64;
+    binding_arg_start: u64;
+    binding_arg_count: u64;
+}
+
+public data OpPlaceRef [copy] {
+    place_id: u64;
+    access: u8;
+    is_structural_field: bool8;
+}
+
+public data ParamEligibility [copy] {
+    needs_materialization: bool8;
+    forbids_materialization: bool8;
+}
+
+public data MaterializeResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+data OptionalTypeId [copy] {
+    found: bool8;
+    type_id: u64;
+}
+
+machine find_type_index(
+    structural_types: @[StructuralTypeDesc],
+    type_id: u64,
+    index: u64
+) -> u64
+    requires index <= structural_types.length
+    terminates by structural_types.length - index {
+    transition index < structural_types.length {
+        false -> structural_types.length,
+        true ->
+            match structural_types[index].type_id == type_id {
+                true -> index,
+                false -> find_type_index(structural_types, type_id, index + 1u64)
+            }
+    }
+}
+
+machine find_root_index(
+    caller_roots: @[StructuralWindowRootDesc],
+    place_id: u64,
+    index: u64
+) -> u64
+    requires index <= caller_roots.length
+    terminates by caller_roots.length - index {
+    transition index < caller_roots.length {
+        false -> caller_roots.length,
+        true ->
+            match caller_roots[index].place_id == place_id {
+                true -> index,
+                false -> find_root_index(caller_roots, place_id, index + 1u64)
+            }
+    }
+}
+
+machine find_arg_for_param(
+    args: @[CallSiteArgDesc],
+    param_place: u64,
+    index: u64
+) -> u64
+    requires index <= args.length
+    terminates by args.length - index {
+    transition index < args.length {
+        false -> args.length,
+        true ->
+            match args[index].param_place_id == param_place {
+                true -> index,
+                false -> find_arg_for_param(args, param_place, index + 1u64)
+            }
+    }
+}
+
+machine find_place_size(
+    place_facts: @[PlaceSizeFact],
+    place_id: u64,
+    index: u64
+) -> u32
+    requires index <= place_facts.length
+    terminates by place_facts.length - index {
+    transition index < place_facts.length {
+        false -> 0u32,
+        true ->
+            match place_facts[index].place_id == place_id {
+                true -> place_facts[index].byte_size,
+                false -> find_place_size(place_facts, place_id, index + 1u64)
+            }
+    }
+}
+
+machine path_has_runtime_index(
+    segments: @[StructuralPathSegmentDesc],
+    path_start: u64,
+    path_len: u64,
+    offset: u64
+) -> bool8
+    requires offset <= path_len
+    terminates by path_len - offset {
+    transition offset < path_len {
+        false -> false,
+        true -> {
+            transition path_start <= segments.length && offset < segments.length - path_start {
+                false -> false,
+                true ->
+                    match segments[path_start + offset].kind == SEG_RUNTIME_INDEX {
+                        true -> true,
+                        false -> path_has_runtime_index(segments, path_start, path_len, offset + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine is_u64_present(
+    values: @[u64],
+    count: u64,
+    needle: u64,
+    index: u64
+) -> bool8
+    requires count <= values.length && index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> false,
+        true ->
+            match values[index] == needle {
+                true -> true,
+                false -> is_u64_present(values, count, needle, index + 1u64)
+            }
+    }
+}
+
+// Fail-closed recursive check for borrowed storage inside structural types.
+public machine structural_type_contains_borrowed_storage(
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    type_id: u64,
+    depth: u64
+) -> bool8
+    requires depth <= MAX_PLAIN_COPY_TYPE_DEPTH
+    terminates by (MAX_PLAIN_COPY_TYPE_DEPTH - depth, 0u64, 0u64) {
+    transition depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
+        true -> true,
+        false -> {
+            let type_index: u64 = find_type_index(structural_types, type_id, 0u64);
+            transition type_index < structural_types.length {
+                false -> true,
+                true -> declaration_contains_borrowed_storage(structural_types, fields, structural_types[type_index], depth + 1u64)
+            }
+        }
+    }
+
+    machine declaration_contains_borrowed_storage(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        declaration: StructuralTypeDesc,
+        next_depth: u64
+    ) -> bool8
+        requires next_depth <= MAX_PLAIN_COPY_TYPE_DEPTH
+        terminates by (MAX_PLAIN_COPY_TYPE_DEPTH - next_depth, 2u64, 0u64) {
+        transition declaration.shape == SHAPE_ELEMENT_VIEW || declaration.shape == SHAPE_REFERENCE {
+            true -> true,
+            false ->
+                match declaration.shape == SHAPE_BYTE_SEQUENCE {
+                    true -> !declaration.byte_seq_is_bounded_owned,
+                    false ->
+                        match declaration.shape == SHAPE_FIXED_ARRAY {
+                            true -> structural_type_contains_borrowed_storage(structural_types, fields, declaration.element_type_id, next_depth),
+                            false -> {
+                                let field_start: u64 = declaration.field_start;
+                                let field_count: u64 = declaration.field_count;
+                                transition field_start <= fields.length && field_count <= fields.length - field_start {
+                                    false -> true,
+                                    true -> fields_contain_borrowed_storage(structural_types, fields, field_start, field_count, 0u64, next_depth)
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine fields_contain_borrowed_storage(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        field_start: u64,
+        field_count: u64,
+        offset: u64,
+        next_depth: u64
+    ) -> bool8
+        requires field_start <= fields.length && field_count <= fields.length - field_start && offset <= field_count && next_depth <= MAX_PLAIN_COPY_TYPE_DEPTH
+        terminates by (MAX_PLAIN_COPY_TYPE_DEPTH - next_depth, 1u64, field_count - offset) {
+        transition offset < field_count {
+            false -> false,
+            true -> {
+                let field: StructuralFieldDesc = fields[field_start + offset];
+                let borrowed_here: bool8 = match field.field_type_tag == FIELD_STRUCTURAL {
+                    true -> structural_type_contains_borrowed_storage(structural_types, fields, field.structural_type_id, next_depth),
+                    false -> field.field_type_tag == FIELD_BYTE_SEQUENCE_BORROWED || field.field_type_tag == FIELD_PREDICATE_BYTE_SEQUENCE
+                };
+                match borrowed_here {
+                    true -> true,
+                    false -> fields_contain_borrowed_storage(structural_types, fields, field_start, field_count, offset + 1u64, next_depth)
+                }
+            }
+        }
+    }
+}
+
+machine register_event_sound_to_inline(
+    event_tag: u8
+) -> bool8 {
+    event_tag == REG_EVENT_CPU_PAUSE || event_tag == REG_EVENT_PREFETCH_READ || event_tag == REG_EVENT_MEMORY_FENCE || event_tag == REG_EVENT_CPU_FEATURE_PROBE
+        || event_tag == REG_EVENT_TSC_READ
+}
+
+machine call_structural_sound_to_inline(
+    operation: AbstractOpDesc,
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc]
+) -> bool8 {
+    transition operation.has_suspension_crossing || operation.has_opening || operation.has_claim_transfers {
+        true -> false,
+        false ->
+            match operation.call_result_is_structural {
+                false -> true,
+                true ->
+                    operation.call_target_is_machine && !operation.call_has_external_origins && !structural_type_contains_borrowed_storage(
+                        structural_types,
+                        fields,
+                        operation.call_result_type_id,
+                        0u64
+                    )
+            }
+    }
+}
+
+machine op_kind_always_sound_to_inline(
+    kind: u8
+) -> bool8 {
+    kind == OP_SCALAR_PURE || kind == OP_ESTABLISH_REFERENCE || kind == OP_ESTABLISH_ACCESS_REFERENCE || kind == OP_UPGRADE_MUTABILITY || kind == OP_PACKED_UNARY
+        || kind == OP_PACKED_BINARY || kind == OP_PACKED_TERNARY || kind == OP_ESTABLISH_RECORD_OR_CASE || kind == OP_ESTABLISH_STRUCTURAL_ARRAY
+        || kind == OP_MOVE_OR_DECOMPOSE_STRUCTURAL || kind == OP_SCALAR_FIELD_OR_CASE_READ || kind == OP_STRUCTURAL_LEAF_COPY || kind == OP_ATOMIC_EVENT
+        || kind == OP_OBSERVE_OR_RELEASE_REF || kind == OP_BYTE_SEQ_OR_VIEW_READ || kind == OP_STRUCTURAL_FIELD_STORE || kind == OP_PRIMITIVE_LOCAL_STORE
+        || kind == OP_ESTABLISH_ELEMENT_VIEW || kind == OP_VIEW_OR_BYTE_WRITE || kind == OP_STRUCTURAL_CASE_MEMBERSHIP || kind == OP_RELEASE_REFERENCE
+}
+
+machine terminator_or_default_sound_to_inline(
+    operation: AbstractOpDesc
+) -> bool8 {
+    let kind: u8 = operation.kind;
+    match kind == OP_INVOKE_NO_NORMAL {
+        true -> !operation.has_claim_transfers,
+        false ->
+            match kind == OP_CRASH {
+                true -> !operation.has_frontier_lower_bound,
+                false ->
+                    match kind == OP_RETURN_STRUCTURAL {
+                        true -> !operation.has_returned_claims && !operation.has_invoke_owned_cleanup,
+                        false ->
+                            match kind == OP_RETURN_NORMAL || kind == OP_JUMP_OR_BRANCH || kind == OP_STRUCTURAL_CASE {
+                                true -> !operation.has_invoke_owned_cleanup,
+                                false -> op_kind_always_sound_to_inline(kind)
+                            }
+                    }
+            }
+    }
+}
+
+machine operation_sound_to_inline(
+    operation: AbstractOpDesc,
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc]
+) -> bool8 {
+    let kind: u8 = operation.kind;
+    transition kind == OP_BORROW_AT || kind == OP_BOUNDARY_CALL || kind == OP_EXTERNAL_COMPLETION || kind == OP_PRIVILEGED_OR_ACTIVATION {
+        true -> false,
+        false ->
+            match kind == OP_REGISTER_ACCESS {
+                true -> register_event_sound_to_inline(operation.reg_access_event),
+                false ->
+                    match kind == OP_CALL_SCALAR {
+                        true -> !operation.has_suspension_crossing,
+                        false ->
+                            match kind == OP_CALL_STRUCTURAL {
+                                true -> call_structural_sound_to_inline(operation, structural_types, fields),
+                                false -> terminator_or_default_sound_to_inline(operation)
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `compatibility.rs::callee_is_sound_to_inline` (including `1d6263c1`:
+// refuses `OP_BORROW_AT` because `native_roots` are keyed on un-inlined ops).
+public machine callee_is_sound_to_inline(
+    header: @CalleeSoundnessHeader,
+    operations: @[AbstractOpDesc],
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc]
+) -> bool8 {
+    let header_ok: bool8 = !header.entry_has_params && !header.has_assembly_call_plan && !header.has_entry_claims && header.block_count > 0u64
+        && header.has_normal_return && !header.is_excluded_machine;
+    match header_ok {
+        false -> false,
+        true -> check_ops(operations, structural_types, fields, 0u64)
+    }
+
+    machine check_ops(
+        operations: @[AbstractOpDesc],
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        index: u64
+    ) -> bool8
+        requires index <= operations.length
+        terminates by operations.length - index {
+        transition index < operations.length {
+            false -> true,
+            true ->
+                match operation_sound_to_inline(operations[index], structural_types, fields) {
+                    false -> false,
+                    true -> check_ops(operations, structural_types, fields, index + 1u64)
+                }
+        }
+    }
+}
+
+public data OptionalBytes [copy] {
+    valid: bool8;
+    bytes: u32;
+}
+
+machine checked_add_u32(
+    left: u32,
+    right: u32
+) -> OptionalBytes {
+    match left <= 4294967295u32 - right {
+        true -> OptionalBytes { valid: true, bytes: left + right },
+        false -> OptionalBytes { valid: false, bytes: 0u32 }
+    }
+}
+
+machine checked_mul_u32(
+    left: u32,
+    right: u64
+) -> OptionalBytes {
+    transition right <= 4294967295u64 {
+        false ->
+            match left == 0u32 {
+                true -> OptionalBytes { valid: true, bytes: 0u32 },
+                false -> OptionalBytes { valid: false, bytes: 0u32 }
+            },
+        true -> {
+            let left_u64: u64 = left as u64;
+            let product: u64 = left_u64 * right;
+            transition product <= 4294967295u64 {
+                true -> OptionalBytes { valid: true, bytes: product as u32 },
+                false -> OptionalBytes { valid: false, bytes: 0u32 }
+            }
+        }
+    }
+}
+
+// Mirrors `compatibility.rs::plain_copyable_value_bytes` (`7cef984b`).
+public machine plain_copyable_value_bytes(
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    type_id: u64,
+    depth: u64
+) -> OptionalBytes
+    requires depth <= MAX_PLAIN_COPY_TYPE_DEPTH
+    terminates by (MAX_PLAIN_COPY_TYPE_DEPTH - depth, 0u64, 0u64) {
+    let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
+    transition depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
+        true -> invalid,
+        false -> {
+            let type_index: u64 = find_type_index(structural_types, type_id, 0u64);
+            transition type_index < structural_types.length {
+                false -> invalid,
+                true -> plain_copyable_declaration_bytes(structural_types, fields, structural_types[type_index], depth + 1u64)
+            }
+        }
+    }
+
+    machine plain_copyable_declaration_bytes(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        declaration: StructuralTypeDesc,
+        next_depth: u64
+    ) -> OptionalBytes
+        requires next_depth <= MAX_PLAIN_COPY_TYPE_DEPTH
+        terminates by (MAX_PLAIN_COPY_TYPE_DEPTH - next_depth, 2u64, 0u64) {
+        let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
+        transition declaration.owns_linear_claim || declaration.multiplicity != MULT_UNRESTRICTED || declaration.has_nominal_cleanup {
+            true -> invalid,
+            false ->
+                match declaration.shape == SHAPE_PRIMITIVE_SCALAR {
+                    true ->
+                        match declaration.scalar_byte_size > 0u32 {
+                            true -> OptionalBytes { valid: true, bytes: declaration.scalar_byte_size },
+                            false -> invalid
+                        },
+                    false ->
+                        match declaration.shape == SHAPE_FIXED_ARRAY {
+                            true ->
+                                match declaration.array_len_is_literal {
+                                    false -> invalid,
+                                    true -> {
+                                        let element_res: OptionalBytes = plain_copyable_value_bytes(
+                                            structural_types,
+                                            fields,
+                                            declaration.element_type_id,
+                                            next_depth
+                                        );
+                                        match element_res.valid {
+                                            false -> invalid,
+                                            true -> checked_mul_u32(element_res.bytes, declaration.array_len)
+                                        }
+                                    }
+                                },
+                            false ->
+                                match declaration.shape == SHAPE_RECORD {
+                                    false -> invalid,
+                                    true -> {
+                                        let field_start: u64 = declaration.field_start;
+                                        let field_count: u64 = declaration.field_count;
+                                        transition field_start <= fields.length && field_count <= fields.length - field_start {
+                                            false -> invalid,
+                                            true -> sum_record_fields(structural_types, fields, field_start, field_count, 0u64, 0u32, next_depth)
+                                        }
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine sum_record_fields(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        field_start: u64,
+        field_count: u64,
+        offset: u64,
+        total_bytes: u32,
+        next_depth: u64
+    ) -> OptionalBytes
+        requires field_start <= fields.length && field_count <= fields.length - field_start && offset <= field_count && next_depth <= MAX_PLAIN_COPY_TYPE_DEPTH
+        terminates by (MAX_PLAIN_COPY_TYPE_DEPTH - next_depth, 1u64, field_count - offset) {
+        transition offset < field_count {
+            false -> OptionalBytes { valid: true, bytes: total_bytes },
+            true -> {
+                let field: StructuralFieldDesc = fields[field_start + offset];
+                let field_res: OptionalBytes = match field.field_type_tag == FIELD_STRUCTURAL {
+                    true -> plain_copyable_value_bytes(structural_types, fields, field.structural_type_id, next_depth),
+                    false ->
+                        match field.field_type_tag == FIELD_SCALAR || field.field_type_tag == FIELD_IEEE_FLOAT {
+                            true ->
+                                match field.scalar_byte_size > 0u32 {
+                                    true -> OptionalBytes { valid: true, bytes: field.scalar_byte_size },
+                                    false -> OptionalBytes { valid: false, bytes: 0u32 }
+                                },
+                            false ->
+                                match field.field_type_tag == FIELD_ERASED {
+                                    true -> OptionalBytes { valid: true, bytes: 0u32 },
+                                    false -> OptionalBytes { valid: false, bytes: 0u32 }
+                                }
+                        }
+                };
+                match field_res.valid {
+                    false -> OptionalBytes { valid: false, bytes: 0u32 },
+                    true -> {
+                        let next_total: OptionalBytes = checked_add_u32(total_bytes, field_res.bytes);
+                        match next_total.valid {
+                            false -> OptionalBytes { valid: false, bytes: 0u32 },
+                            true -> sum_record_fields(structural_types, fields, field_start, field_count, offset + 1u64, next_total.bytes, next_depth)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `compatibility.rs::plain_copyable_aggregate_bytes` (`7cef984b`).
+public machine plain_copyable_aggregate_bytes(
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    place_facts: @[PlaceSizeFact],
+    param_place: u64,
+    type_id: u64
+) -> OptionalBytes {
+    let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
+    let type_index: u64 = find_type_index(structural_types, type_id, 0u64);
+    transition type_index < structural_types.length {
+        false -> invalid,
+        true -> {
+            let declaration: StructuralTypeDesc = structural_types[type_index];
+            match declaration.shape == SHAPE_RECORD || declaration.shape == SHAPE_FIXED_ARRAY {
+                false -> invalid,
+                true -> {
+                    let structural_res: OptionalBytes = plain_copyable_value_bytes(structural_types, fields, type_id, 0u64);
+                    match structural_res.valid {
+                        false -> invalid,
+                        true -> {
+                            let fact_bytes: u32 = find_place_size(place_facts, param_place, 0u64);
+                            let reported_bytes: u32 = match fact_bytes > 0u32 {
+                                true -> fact_bytes,
+                                false -> structural_res.bytes
+                            };
+                            match reported_bytes > 0u32 && reported_bytes <= MAX_MATERIALIZED_SHARED_BORROW_BYTES {
+                                true -> OptionalBytes { valid: true, bytes: reported_bytes },
+                                false -> invalid
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `compatibility.rs::is_materializable_shared_borrow_path` (`7cef984b`).
+public machine is_materializable_shared_borrow_path(
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    caller_root: StructuralWindowRootDesc,
+    segments: @[StructuralPathSegmentDesc],
+    path_start: u64,
+    path_len: u64,
+    expected_type: u64
+) -> bool8 {
+    let has_runtime: bool8 = path_has_runtime_index(segments, path_start, path_len, 0u64);
+    let root_ok: bool8 = match caller_root.root_kind == ROOT_PARAMETER || caller_root.root_kind == ROOT_OWNED_BLOCK_PARAMETER {
+        true -> caller_root.access != ACCESS_WRITE_ONLY_BORROW,
+        false ->
+            match caller_root.root_kind == ROOT_OWNED_RESULT {
+                true -> !caller_root.has_claims,
+                false -> false
+            }
+    };
+    transition !has_runtime || !root_ok || path_start > segments.length || path_len > segments.length - path_start {
+        true -> false,
+        false -> walk_path(structural_types, fields, caller_root, segments, path_start, path_len, 0u64, caller_root.structural_type_id, expected_type)
+    }
+
+    machine find_field_structural_type(
+        fields: @[StructuralFieldDesc],
+        field_start: u64,
+        field_count: u64,
+        field_identity: u64,
+        offset: u64
+    ) -> OptionalTypeId
+        requires field_start <= fields.length && field_count <= fields.length - field_start && offset <= field_count
+        terminates by field_count - offset {
+        transition offset < field_count {
+            false -> OptionalTypeId { found: false, type_id: 0u64 },
+            true -> {
+                let candidate: StructuralFieldDesc = fields[field_start + offset];
+                match candidate.field_identity == field_identity {
+                    false -> find_field_structural_type(fields, field_start, field_count, field_identity, offset + 1u64),
+                    true ->
+                        match candidate.field_type_tag == FIELD_STRUCTURAL {
+                            true -> OptionalTypeId { found: true, type_id: candidate.structural_type_id },
+                            false -> OptionalTypeId { found: false, type_id: 0u64 }
+                        }
+                }
+            }
+        }
+    }
+
+    machine advance_path_segment(
+        fields: @[StructuralFieldDesc],
+        caller_root: StructuralWindowRootDesc,
+        declaration: StructuralTypeDesc,
+        segment: StructuralPathSegmentDesc,
+        position: u64
+    ) -> OptionalTypeId {
+        let not_found: OptionalTypeId = OptionalTypeId { found: false, type_id: 0u64 };
+        transition segment.kind == SEG_FIELD {
+            true -> {
+                let field_start: u64 = declaration.field_start;
+                let field_count: u64 = declaration.field_count;
+                transition declaration.shape == SHAPE_RECORD && field_start <= fields.length && field_count <= fields.length - field_start {
+                    false -> not_found,
+                    true -> find_field_structural_type(fields, field_start, field_count, segment.field_identity, 0u64)
+                }
+            },
+            false ->
+                match segment.kind == SEG_FIXED_INDEX || segment.kind == SEG_RUNTIME_INDEX {
+                    true ->
+                        match declaration.shape == SHAPE_FIXED_ARRAY {
+                            true -> OptionalTypeId { found: true, type_id: declaration.element_type_id },
+                            false -> {
+                                let is_root_borrowed: bool8 = position == 0u64 && caller_root.root_kind == ROOT_PARAMETER && (caller_root.access == ACCESS_SHARED_BORROW
+                                    || caller_root.access == ACCESS_MUTABLE_BORROW);
+                                let readable_view: bool8 = declaration.element_access == ACCESS_SHARED_BORROW || declaration.element_access == ACCESS_MUTABLE_BORROW
+                                    || (declaration.element_access == ACCESS_NONE && is_root_borrowed);
+                                match declaration.shape == SHAPE_ELEMENT_VIEW && readable_view {
+                                    true -> OptionalTypeId { found: true, type_id: declaration.element_type_id },
+                                    false -> not_found
+                                }
+                            }
+                        },
+                    false -> {
+                        let readable_ref: bool8 = segment.kind == SEG_REFERENT && declaration.shape == SHAPE_REFERENCE && (declaration.element_access == ACCESS_SHARED_BORROW
+                            || declaration.element_access == ACCESS_MUTABLE_BORROW);
+                        match readable_ref {
+                            true -> OptionalTypeId { found: true, type_id: declaration.element_type_id },
+                            false -> not_found
+                        }
+                    }
+                }
+        }
+    }
+
+    machine walk_path(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        caller_root: StructuralWindowRootDesc,
+        segments: @[StructuralPathSegmentDesc],
+        path_start: u64,
+        path_len: u64,
+        position: u64,
+        current_type: u64,
+        expected_type: u64
+    ) -> bool8
+        requires path_start <= segments.length && path_len <= segments.length - path_start && position <= path_len
+        terminates by path_len - position {
+        transition position < path_len {
+            false -> current_type == expected_type,
+            true -> {
+                let type_index: u64 = find_type_index(structural_types, current_type, 0u64);
+                transition type_index < structural_types.length {
+                    false -> false,
+                    true -> {
+                        let next_type: OptionalTypeId = advance_path_segment(
+                            fields,
+                            caller_root,
+                            structural_types[type_index],
+                            segments[path_start + position],
+                            position
+                        );
+                        match next_type.found {
+                            false -> false,
+                            true ->
+                                walk_path(
+                                    structural_types,
+                                    fields,
+                                    caller_root,
+                                    segments,
+                                    path_start,
+                                    path_len,
+                                    position + 1u64,
+                                    next_type.type_id,
+                                    expected_type
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_place_refs_for_param(
+    place_refs: @[OpPlaceRef],
+    start: u64,
+    count: u64,
+    param_place: u64,
+    require_structural_field: bool8,
+    check_mutable_forbid: bool8,
+    offset: u64,
+    current: ParamEligibility
+) -> ParamEligibility
+    requires start <= place_refs.length && count <= place_refs.length - start && offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> current,
+        true -> {
+            let ref_entry: OpPlaceRef = place_refs[start + offset];
+            let matches_place: bool8 = ref_entry.place_id == param_place && (!require_structural_field || ref_entry.is_structural_field);
+            let next_needs: bool8 = current.needs_materialization || (matches_place && !check_mutable_forbid);
+            let forbids_access: bool8 = ref_entry.access == ACCESS_MUTABLE_BORROW || ref_entry.access == ACCESS_WRITE_ONLY_BORROW;
+            let next_forbids: bool8 = current.forbids_materialization || (matches_place && check_mutable_forbid && forbids_access);
+            let next_needs_binding: bool8 = current.needs_materialization || (matches_place && check_mutable_forbid);
+            let updated: ParamEligibility = ParamEligibility {
+                needs_materialization: match check_mutable_forbid {
+                    true -> next_needs_binding,
+                    false -> next_needs
+                },
+                forbids_materialization: next_forbids
+            };
+            scan_place_refs_for_param(place_refs, start, count, param_place, require_structural_field, check_mutable_forbid, offset + 1u64, updated)
+        }
+    }
+}
+
+machine scan_place_refs_forbid(
+    place_refs: @[OpPlaceRef],
+    start: u64,
+    count: u64,
+    param_place: u64,
+    offset: u64
+) -> bool8
+    requires start <= place_refs.length && count <= place_refs.length - start && offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> false,
+        true ->
+            match place_refs[start + offset].place_id == param_place {
+                true -> true,
+                false -> scan_place_refs_forbid(place_refs, start, count, param_place, offset + 1u64)
+            }
+    }
+}
+
+machine op_forbids_materialization_on_abc(
+    kind: u8
+) -> bool8 {
+    kind == OP_OBSERVE_OR_RELEASE_REF || kind == OP_RELEASE_REFERENCE || kind == OP_ESTABLISH_REFERENCE || kind == OP_ESTABLISH_ACCESS_REFERENCE
+        || kind == OP_UPGRADE_MUTABILITY || kind == OP_STRUCTURAL_FIELD_STORE || kind == OP_PRIMITIVE_LOCAL_STORE || kind == OP_ESTABLISH_ELEMENT_VIEW
+        || kind == OP_BYTE_SEQ_OR_VIEW_READ || kind == OP_VIEW_OR_BYTE_WRITE
+}
+
+machine op_needs_materialization_on_abc(
+    kind: u8
+) -> bool8 {
+    kind == OP_PACKED_UNARY || kind == OP_PACKED_BINARY || kind == OP_PACKED_TERNARY || kind == OP_MOVE_OR_DECOMPOSE_STRUCTURAL || kind == OP_SCALAR_FIELD_OR_CASE_READ
+        || kind == OP_STRUCTURAL_CASE_MEMBERSHIP
+}
+
+machine eligibility_for_call_structural(
+    operation: AbstractOpDesc,
+    place_refs: @[OpPlaceRef],
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    param_place: u64,
+    current: ParamEligibility
+) -> ParamEligibility {
+    let arg_hits: bool8 = match operation.op_arg_start <= place_refs.length && operation.op_arg_count <= place_refs.length - operation.op_arg_start {
+        true -> scan_place_refs_forbid(place_refs, operation.op_arg_start, operation.op_arg_count, param_place, 0u64),
+        false -> true
+    };
+    let plain_result: bool8 = match operation.call_result_is_structural {
+        false -> true,
+        true -> plain_copyable_value_bytes(structural_types, fields, operation.call_result_type_id, 0u64).valid
+    };
+    let forbid_call: bool8 = arg_hits && (operation.has_opening || !operation.call_target_is_machine || !plain_result);
+    ParamEligibility {
+        needs_materialization: current.needs_materialization,
+        forbids_materialization: current.forbids_materialization || forbid_call
+    }
+}
+
+machine eligibility_for_op(
+    operation: AbstractOpDesc,
+    place_refs: @[OpPlaceRef],
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    param_place: u64,
+    current: ParamEligibility
+) -> ParamEligibility {
+    let kind: u8 = operation.kind;
+    let uses_abc: bool8 = operation.place_a == param_place || operation.place_b == param_place || operation.place_c == param_place;
+    transition op_needs_materialization_on_abc(kind) {
+        true -> ParamEligibility {
+                needs_materialization: current.needs_materialization || uses_abc,
+                forbids_materialization: current.forbids_materialization
+            },
+        false ->
+            match kind == OP_ESTABLISH_RECORD_OR_CASE || kind == OP_ESTABLISH_STRUCTURAL_ARRAY {
+                true ->
+                    match operation.op_arg_start <= place_refs.length && operation.op_arg_count <= place_refs.length - operation.op_arg_start {
+                        true ->
+                            scan_place_refs_for_param(
+                                place_refs,
+                                operation.op_arg_start,
+                                operation.op_arg_count,
+                                param_place,
+                                kind == OP_ESTABLISH_RECORD_OR_CASE,
+                                false,
+                                0u64,
+                                current
+                            ),
+                        false -> ParamEligibility {
+                                needs_materialization: current.needs_materialization,
+                                forbids_materialization: true
+                            }
+                    },
+                false -> eligibility_for_other_op(operation, place_refs, structural_types, fields, param_place, current, uses_abc)
+            }
+    }
+}
+
+machine eligibility_for_other_op(
+    operation: AbstractOpDesc,
+    place_refs: @[OpPlaceRef],
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    param_place: u64,
+    current: ParamEligibility,
+    uses_abc: bool8
+) -> ParamEligibility {
+    let kind: u8 = operation.kind;
+    let binding_res: ParamEligibility = match operation.binding_arg_start <= place_refs.length && operation.binding_arg_count <= place_refs.length - operation.binding_arg_start {
+        true -> scan_place_refs_for_param(place_refs, operation.binding_arg_start, operation.binding_arg_count, param_place, false, true, 0u64, current),
+        false -> ParamEligibility {
+                needs_materialization: current.needs_materialization,
+                forbids_materialization: true
+            }
+    };
+    transition kind == OP_STRUCTURAL_LEAF_COPY {
+        true ->
+            match operation.place_a == param_place {
+                false -> current,
+                true ->
+                    match operation.has_package_storage_type {
+                        true -> ParamEligibility {
+                                needs_materialization: current.needs_materialization,
+                                forbids_materialization: true
+                            },
+                        false ->
+                            ParamEligibility {
+                                needs_materialization: current.needs_materialization || operation.path_is_case_copy,
+                                forbids_materialization: current.forbids_materialization
+                            }
+                    }
+            },
+        false ->
+            match kind == OP_JUMP_OR_BRANCH || kind == OP_RETURN_NORMAL {
+                true ->
+                    ParamEligibility {
+                        needs_materialization: binding_res.needs_materialization,
+                        forbids_materialization: binding_res.forbids_materialization || operation.has_invoke_owned_cleanup
+                    },
+                false ->
+                    match kind == OP_STRUCTURAL_CASE {
+                        true ->
+                            ParamEligibility {
+                                needs_materialization: binding_res.needs_materialization || operation.place_a == param_place,
+                                forbids_materialization: binding_res.forbids_materialization || operation.has_invoke_owned_cleanup
+                            },
+                        false -> eligibility_for_tail_op(operation, place_refs, structural_types, fields, param_place, current, uses_abc)
+                    }
+            }
+    }
+}
+
+machine eligibility_for_tail_op(
+    operation: AbstractOpDesc,
+    place_refs: @[OpPlaceRef],
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    param_place: u64,
+    current: ParamEligibility,
+    uses_abc: bool8
+) -> ParamEligibility {
+    let kind: u8 = operation.kind;
+    transition kind == OP_RETURN_STRUCTURAL {
+        true ->
+            ParamEligibility {
+                needs_materialization: current.needs_materialization,
+                forbids_materialization: current.forbids_materialization || operation.place_a == param_place || operation.has_invoke_owned_cleanup
+            },
+        false ->
+            match kind == OP_CALL_STRUCTURAL {
+                true -> eligibility_for_call_structural(operation, place_refs, structural_types, fields, param_place, current),
+                false -> {
+                    let arg_hits: bool8 = match kind == OP_BOUNDARY_CALL || kind == OP_EXTERNAL_COMPLETION || kind == OP_INVOKE_NO_NORMAL {
+                        false -> false,
+                        true ->
+                            match operation.op_arg_start <= place_refs.length && operation.op_arg_count <= place_refs.length - operation.op_arg_start {
+                                true -> scan_place_refs_forbid(place_refs, operation.op_arg_start, operation.op_arg_count, param_place, 0u64),
+                                false -> true
+                            }
+                    };
+                    let forbid_here: bool8 = kind == OP_ATOMIC_EVENT || arg_hits || (op_forbids_materialization_on_abc(kind) && uses_abc) || (kind == OP_REGISTER_ACCESS
+                        && operation.reg_access_event == REG_EVENT_PREFETCH_READ && operation.place_a == param_place);
+                    ParamEligibility {
+                        needs_materialization: current.needs_materialization,
+                        forbids_materialization: current.forbids_materialization || forbid_here
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `compatibility.rs::callee_param_materialization_eligibility` (`7cef984b`).
+public machine callee_param_materialization_eligibility(
+    operations: @[AbstractOpDesc],
+    place_refs: @[OpPlaceRef],
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    param_place: u64
+) -> ParamEligibility {
+    scan_ops(
+        operations,
+        place_refs,
+        structural_types,
+        fields,
+        param_place,
+        0u64,
+        ParamEligibility { needs_materialization: false, forbids_materialization: false }
+    )
+
+    machine scan_ops(
+        operations: @[AbstractOpDesc],
+        place_refs: @[OpPlaceRef],
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        param_place: u64,
+        index: u64,
+        current: ParamEligibility
+    ) -> ParamEligibility
+        requires index <= operations.length
+        terminates by operations.length - index {
+        transition index < operations.length {
+            false -> current,
+            true -> {
+                let next_state: ParamEligibility = eligibility_for_op(operations[index], place_refs, structural_types, fields, param_place, current);
+                scan_ops(operations, place_refs, structural_types, fields, param_place, index + 1u64, next_state)
+            }
+        }
+    }
+}
+
+machine param_pair_is_materializable(
+    param: CalleeParamDesc,
+    arg: CallSiteArgDesc,
+    caller_roots: @[StructuralWindowRootDesc],
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    segments: @[StructuralPathSegmentDesc],
+    place_facts: @[PlaceSizeFact],
+    operations: @[AbstractOpDesc],
+    place_refs: @[OpPlaceRef]
+) -> bool8 {
+    let eligible_header: bool8 = param.access == ACCESS_SHARED_BORROW && param.multiplicity == MULT_UNRESTRICTED && !param.has_qualifications
+        && path_has_runtime_index(segments, arg.path_start, arg.path_len, 0u64);
+    transition !eligible_header {
+        true -> false,
+        false -> {
+            let size_res: OptionalBytes = plain_copyable_aggregate_bytes(structural_types, fields, place_facts, param.place_id, param.structural_type_id);
+            let root_index: u64 = find_root_index(caller_roots, arg.arg_place_id, 0u64);
+            transition !size_res.valid || root_index >= caller_roots.length {
+                true -> false,
+                false -> {
+                    let path_ok: bool8 = is_materializable_shared_borrow_path(
+                        structural_types,
+                        fields,
+                        caller_roots[root_index],
+                        segments,
+                        arg.path_start,
+                        arg.path_len,
+                        param.structural_type_id
+                    );
+                    transition !path_ok {
+                        true -> false,
+                        false -> {
+                            let elig: ParamEligibility = callee_param_materialization_eligibility(
+                                operations,
+                                place_refs,
+                                structural_types,
+                                fields,
+                                param.place_id
+                            );
+                            elig.needs_materialization && !elig.forbids_materialization
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `compatibility.rs::collect_materializable_shared_borrow_params` (`7cef984b`).
+public machine collect_materializable_shared_borrow_params(
+    params: @[CalleeParamDesc],
+    args: @[CallSiteArgDesc],
+    caller_roots: @[StructuralWindowRootDesc],
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    segments: @[StructuralPathSegmentDesc],
+    place_facts: @[PlaceSizeFact],
+    operations: @[AbstractOpDesc],
+    place_refs: @[OpPlaceRef],
+    out_param_places: @mutable [u64]
+) -> MaterializeResult
+    ensures result.count <= out_param_places.length {
+    let pair_count: u64 = match params.length < args.length {
+        true -> params.length,
+        false -> args.length
+    };
+    collect_loop(params, args, caller_roots, structural_types, fields, segments, place_facts, operations, place_refs, out_param_places, pair_count, 0u64, 0u64)
+
+    machine collect_loop(
+        params: @[CalleeParamDesc],
+        args: @[CallSiteArgDesc],
+        caller_roots: @[StructuralWindowRootDesc],
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        segments: @[StructuralPathSegmentDesc],
+        place_facts: @[PlaceSizeFact],
+        operations: @[AbstractOpDesc],
+        place_refs: @[OpPlaceRef],
+        out_param_places: @mutable [u64],
+        pair_count: u64,
+        index: u64,
+        written: u64
+    ) -> MaterializeResult
+        requires pair_count <= params.length && pair_count <= args.length && index <= pair_count && written <= out_param_places.length
+        ensures result.count <= out_param_places.length
+        terminates by pair_count - index {
+        transition index < pair_count {
+            false -> MaterializeResult { ok: true, count: written },
+            true -> {
+                let param: CalleeParamDesc = params[index];
+                let should_materialize: bool8 = param_pair_is_materializable(
+                    param,
+                    args[index],
+                    caller_roots,
+                    structural_types,
+                    fields,
+                    segments,
+                    place_facts,
+                    operations,
+                    place_refs
+                );
+                transition !should_materialize {
+                    true ->
+                        collect_loop(
+                            params,
+                            args,
+                            caller_roots,
+                            structural_types,
+                            fields,
+                            segments,
+                            place_facts,
+                            operations,
+                            place_refs,
+                            out_param_places,
+                            pair_count,
+                            index + 1u64,
+                            written
+                        ),
+                    false -> {
+                        transition written < out_param_places.length {
+                            false -> MaterializeResult { ok: false, count: written },
+                            true -> {
+                                out_param_places[written] = param.place_id;
+                                collect_loop(
+                                    params,
+                                    args,
+                                    caller_roots,
+                                    structural_types,
+                                    fields,
+                                    segments,
+                                    place_facts,
+                                    operations,
+                                    place_refs,
+                                    out_param_places,
+                                    pair_count,
+                                    index + 1u64,
+                                    written + 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `compatibility.rs::call_site_arguments_compatible`, including:
+// - `7cef984b`: materialized <=64B shared-borrow params bypass runtime-index rejections.
+// - `566ab5f7`: `EstablishReference`, `EstablishAccessReference`, and `UpgradeMutability`
+//   require unprojected (`arg.path_len == 0`) caller root matching `param.structural_type_id`.
+public machine call_site_arguments_compatible(
+    params: @[CalleeParamDesc],
+    args: @[CallSiteArgDesc],
+    caller_roots: @[StructuralWindowRootDesc],
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc],
+    segments: @[StructuralPathSegmentDesc],
+    place_facts: @[PlaceSizeFact],
+    operations: @[AbstractOpDesc],
+    place_refs: @[OpPlaceRef],
+    materialized_scratch: @mutable [u64]
+) -> bool8 {
+    let mat_res: MaterializeResult = collect_materializable_shared_borrow_params(
+        params,
+        args,
+        caller_roots,
+        structural_types,
+        fields,
+        segments,
+        place_facts,
+        operations,
+        place_refs,
+        materialized_scratch
+    );
+    transition !mat_res.ok {
+        true -> false,
+        false -> check_ops_compat(params, args, caller_roots, segments, operations, place_refs, @materialized_scratch[..], mat_res.count, 0u64)
+    }
+
+    machine place_arg_has_runtime_index(
+        args: @[CallSiteArgDesc],
+        segments: @[StructuralPathSegmentDesc],
+        materialized: @[u64],
+        mat_count: u64,
+        place_id: u64
+    ) -> bool8
+        requires mat_count <= materialized.length {
+        match place_id == NO_PLACE || is_u64_present(materialized, mat_count, place_id, 0u64) {
+            true -> false,
+            false -> {
+                let arg_index: u64 = find_arg_for_param(args, place_id, 0u64);
+                transition arg_index < args.length {
+                    false -> false,
+                    true -> path_has_runtime_index(segments, args[arg_index].path_start, args[arg_index].path_len, 0u64)
+                }
+            }
+        }
+    }
+
+    machine any_ref_has_runtime_index(
+        args: @[CallSiteArgDesc],
+        segments: @[StructuralPathSegmentDesc],
+        materialized: @[u64],
+        mat_count: u64,
+        place_refs: @[OpPlaceRef],
+        start: u64,
+        count: u64,
+        require_structural_field: bool8,
+        offset: u64
+    ) -> bool8
+        requires mat_count <= materialized.length && start <= place_refs.length && count <= place_refs.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> false,
+            true -> {
+                let entry: OpPlaceRef = place_refs[start + offset];
+                let hit: bool8 = (!require_structural_field || entry.is_structural_field) && place_arg_has_runtime_index(
+                    args,
+                    segments,
+                    materialized,
+                    mat_count,
+                    entry.place_id
+                );
+                match hit {
+                    true -> true,
+                    false ->
+                        any_ref_has_runtime_index(args, segments, materialized, mat_count, place_refs, start, count, require_structural_field, offset + 1u64)
+                }
+            }
+        }
+    }
+
+    machine any_call_arg_has_runtime_index(
+        args: @[CallSiteArgDesc],
+        segments: @[StructuralPathSegmentDesc],
+        index: u64
+    ) -> bool8
+        requires index <= args.length
+        terminates by args.length - index {
+        transition index < args.length {
+            false -> false,
+            true ->
+                match path_has_runtime_index(segments, args[index].path_start, args[index].path_len, 0u64) {
+                    true -> true,
+                    false -> any_call_arg_has_runtime_index(args, segments, index + 1u64)
+                }
+        }
+    }
+
+    machine find_param_index(
+        params: @[CalleeParamDesc],
+        place_id: u64,
+        index: u64
+    ) -> u64
+        requires index <= params.length
+        terminates by params.length - index {
+        transition index < params.length {
+            false -> params.length,
+            true ->
+                match params[index].place_id == place_id {
+                    true -> index,
+                    false -> find_param_index(params, place_id, index + 1u64)
+                }
+        }
+    }
+
+    machine ref_establishment_source_compatible(
+        params: @[CalleeParamDesc],
+        args: @[CallSiteArgDesc],
+        caller_roots: @[StructuralWindowRootDesc],
+        materialized: @[u64],
+        mat_count: u64,
+        source_place: u64
+    ) -> bool8
+        requires mat_count <= materialized.length {
+        match source_place == NO_PLACE || is_u64_present(materialized, mat_count, source_place, 0u64) {
+            true -> true,
+            false -> {
+                let arg_index: u64 = find_arg_for_param(args, source_place, 0u64);
+                let param_index: u64 = find_param_index(params, source_place, 0u64);
+                transition arg_index < args.length && param_index < params.length {
+                    false -> true,
+                    true -> {
+                        let arg: CallSiteArgDesc = args[arg_index];
+                        let param: CalleeParamDesc = params[param_index];
+                        transition arg.path_len != 0u64 {
+                            true -> false,
+                            false -> {
+                                let root_index: u64 = find_root_index(caller_roots, arg.arg_place_id, 0u64);
+                                transition root_index < caller_roots.length {
+                                    false -> false,
+                                    true -> caller_roots[root_index].structural_type_id == param.structural_type_id
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine op_kind_compat_passthrough(
+        kind: u8
+    ) -> bool8 {
+        kind == OP_RETURN_NORMAL || kind == OP_RETURN_STRUCTURAL || kind == OP_SCALAR_PURE || kind == OP_CALL_SCALAR || kind == OP_CALL_STRUCTURAL
+            || kind == OP_INVOKE_NO_NORMAL || kind == OP_CRASH || kind == OP_REGISTER_ACCESS || kind == OP_BORROW_AT || kind == OP_SCALAR_FIELD_OR_CASE_READ
+            || kind == OP_STRUCTURAL_LEAF_COPY || kind == OP_OBSERVE_OR_RELEASE_REF || kind == OP_BYTE_SEQ_OR_VIEW_READ || kind == OP_STRUCTURAL_FIELD_STORE
+            || kind == OP_PRIMITIVE_LOCAL_STORE || kind == OP_ESTABLISH_ELEMENT_VIEW || kind == OP_VIEW_OR_BYTE_WRITE || kind == OP_PRIVILEGED_OR_ACTIVATION
+    }
+
+    machine op_compatible_at_call_site(
+        params: @[CalleeParamDesc],
+        args: @[CallSiteArgDesc],
+        caller_roots: @[StructuralWindowRootDesc],
+        segments: @[StructuralPathSegmentDesc],
+        operation: AbstractOpDesc,
+        place_refs: @[OpPlaceRef],
+        materialized: @[u64],
+        mat_count: u64
+    ) -> bool8
+        requires mat_count <= materialized.length {
+        let kind: u8 = operation.kind;
+        transition kind == OP_ESTABLISH_REFERENCE || kind == OP_ESTABLISH_ACCESS_REFERENCE || kind == OP_UPGRADE_MUTABILITY {
+            true -> ref_establishment_source_compatible(params, args, caller_roots, materialized, mat_count, operation.place_a),
+            false ->
+                match kind == OP_PACKED_UNARY || kind == OP_MOVE_OR_DECOMPOSE_STRUCTURAL || kind == OP_STRUCTURAL_CASE_MEMBERSHIP || kind == OP_RELEASE_REFERENCE {
+                    true -> !place_arg_has_runtime_index(args, segments, materialized, mat_count, operation.place_a),
+                    false ->
+                        match kind == OP_PACKED_BINARY {
+                            true ->
+                                !place_arg_has_runtime_index(args, segments, materialized, mat_count, operation.place_a) && !place_arg_has_runtime_index(
+                                    args,
+                                    segments,
+                                    materialized,
+                                    mat_count,
+                                    operation.place_b
+                                ),
+                            false ->
+                                match kind == OP_PACKED_TERNARY {
+                                    true ->
+                                        !place_arg_has_runtime_index(args, segments, materialized, mat_count, operation.place_a) && !place_arg_has_runtime_index(
+                                            args,
+                                            segments,
+                                            materialized,
+                                            mat_count,
+                                            operation.place_b
+                                        ) && !place_arg_has_runtime_index(args, segments, materialized, mat_count, operation.place_c),
+                                    false -> op_refs_compatible_at_call_site(args, segments, operation, place_refs, materialized, mat_count)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine op_refs_compatible_at_call_site(
+        args: @[CallSiteArgDesc],
+        segments: @[StructuralPathSegmentDesc],
+        operation: AbstractOpDesc,
+        place_refs: @[OpPlaceRef],
+        materialized: @[u64],
+        mat_count: u64
+    ) -> bool8
+        requires mat_count <= materialized.length {
+        let kind: u8 = operation.kind;
+        transition kind == OP_ESTABLISH_RECORD_OR_CASE || kind == OP_ESTABLISH_STRUCTURAL_ARRAY {
+            true -> {
+                transition operation.op_arg_start <= place_refs.length && operation.op_arg_count <= place_refs.length - operation.op_arg_start {
+                    false -> false,
+                    true ->
+                        !any_ref_has_runtime_index(
+                            args,
+                            segments,
+                            materialized,
+                            mat_count,
+                            place_refs,
+                            operation.op_arg_start,
+                            operation.op_arg_count,
+                            kind == OP_ESTABLISH_RECORD_OR_CASE,
+                            0u64
+                        )
+                }
+            },
+            false ->
+                match kind == OP_ATOMIC_EVENT || kind == OP_BOUNDARY_CALL || kind == OP_EXTERNAL_COMPLETION {
+                    true -> !any_call_arg_has_runtime_index(args, segments, 0u64),
+                    false ->
+                        match kind == OP_JUMP_OR_BRANCH || kind == OP_STRUCTURAL_CASE {
+                            true -> {
+                                transition operation.binding_arg_start <= place_refs.length && operation.binding_arg_count <= place_refs.length - operation.binding_arg_start {
+                                    false -> false,
+                                    true ->
+                                        !any_ref_has_runtime_index(
+                                            args,
+                                            segments,
+                                            materialized,
+                                            mat_count,
+                                            place_refs,
+                                            operation.binding_arg_start,
+                                            operation.binding_arg_count,
+                                            false,
+                                            0u64
+                                        )
+                                }
+                            },
+                            false -> op_kind_compat_passthrough(kind)
+                        }
+                }
+        }
+    }
+
+    machine check_ops_compat(
+        params: @[CalleeParamDesc],
+        args: @[CallSiteArgDesc],
+        caller_roots: @[StructuralWindowRootDesc],
+        segments: @[StructuralPathSegmentDesc],
+        operations: @[AbstractOpDesc],
+        place_refs: @[OpPlaceRef],
+        materialized: @[u64],
+        mat_count: u64,
+        index: u64
+    ) -> bool8
+        requires mat_count <= materialized.length && index <= operations.length
+        terminates by operations.length - index {
+        transition index < operations.length {
+            false -> true,
+            true ->
+                match op_compatible_at_call_site(params, args, caller_roots, segments, operations[index], place_refs, materialized, mat_count) {
+                    false -> false,
+                    true -> check_ops_compat(params, args, caller_roots, segments, operations, place_refs, materialized, mat_count, index + 1u64)
+                }
+        }
+    }
+}

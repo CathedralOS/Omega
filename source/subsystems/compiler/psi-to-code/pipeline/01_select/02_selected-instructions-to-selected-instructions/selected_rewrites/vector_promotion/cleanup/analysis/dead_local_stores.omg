@@ -14,6 +14,7 @@ public const TERM_NORMAL_JUMP: u8 = 0u8;
 public const TERM_NORMAL_BRANCH_OR_RET: u8 = 1u8;
 public const TERM_OP_INVOKE_OR_TRAP: u8 = 2u8;
 public const TERM_HAS_OP_CONTINUATION: u8 = 3u8;
+public const TERM_CONDITIONAL_BRANCH: u8 = 4u8;
 
 public data SlotLayout [copy] {
     base_byte: u64;
@@ -31,6 +32,8 @@ public data StoreCleanInstruction [copy] {
     read_byte_width: u64;
     is_protected: bool8;
     is_transfer_host: bool8;
+    is_removable_local_store: bool8;
+    is_pure_flag_setter: bool8;
     has_obligations: bool8;
     has_edges: bool8;
     provenance_ops_mask: u64;
@@ -285,21 +288,88 @@ machine apply_inst_backward_live(
     (live_mask & step.not_kill_mask) | step.gen_mask
 }
 
-machine find_last_transfer_host_rev(
+public const ROUTE_NONE: u8 = 0u8;
+public const ROUTE_TO_TERMINATOR: u8 = 1u8;
+public const ROUTE_TO_HOST: u8 = 2u8;
+
+public data TransferRouteDecision [copy] {
+    destination: u8;
+    host_index: u64;
+}
+
+machine find_last_transfer_host_rev_tier(
     insts: @[StoreCleanInstruction],
-    remaining: u64
+    remaining: u64,
+    require_non_removable_store: bool8,
+    require_non_flag_setter: bool8
 ) -> u64
     requires remaining <= insts.length
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let index: u64 = remaining - 1u64;
-            match insts[index].is_transfer_host {
+            let inst: StoreCleanInstruction = insts[index];
+            let eligible: bool8 = inst.is_transfer_host && (!require_non_removable_store || !inst.is_removable_local_store) && (!require_non_flag_setter
+                || !inst.is_pure_flag_setter);
+            match eligible {
                 true -> index,
-                false -> find_last_transfer_host_rev(insts, index)
+                false -> find_last_transfer_host_rev_tier(insts, index, require_non_removable_store, require_non_flag_setter)
             }
         },
-        _ -> insts.length
+        false -> insts.length
+    }
+}
+
+// Mirrors `dce_and_copy_prop.rs` (`ff2103da`) 3-tier host preference:
+// 1. non-removable, non-flag-setter provenance-transfer host
+// 2. non-removable provenance-transfer host
+// 3. any provenance-transfer host
+public machine find_last_transfer_host_rev(
+    insts: @[StoreCleanInstruction],
+    remaining: u64
+) -> u64
+    requires remaining <= insts.length {
+    let tier1: u64 = find_last_transfer_host_rev_tier(insts, remaining, true, true);
+    match tier1 < insts.length {
+        true -> tier1,
+        false -> {
+            let tier2: u64 = find_last_transfer_host_rev_tier(insts, remaining, true, false);
+            match tier2 < insts.length {
+                true -> tier2,
+                false -> find_last_transfer_host_rev_tier(insts, remaining, false, false)
+            }
+        }
+    }
+}
+
+// Mirrors `dce_and_copy_prop.rs` (`ff2103da`): keeps dead-instruction
+// obligations off conditional-branch terminators whenever a surviving host
+// exists so downstream `if_convert` is not blocked from converting diamonds.
+public machine route_dce_transferred_provenance(
+    insts: @[StoreCleanInstruction],
+    kept_count: u64,
+    terminator_kind: u8,
+    has_obligations: bool8,
+    has_edges: bool8,
+    can_transfer_edges_to_term: bool8
+) -> TransferRouteDecision
+    requires kept_count <= insts.length {
+    let can_transfer_to_term: bool8 = terminator_kind == TERM_NORMAL_JUMP || terminator_kind == TERM_NORMAL_BRANCH_OR_RET || terminator_kind == TERM_CONDITIONAL_BRANCH;
+    let is_conditional_branch: bool8 = terminator_kind == TERM_CONDITIONAL_BRANCH;
+    let host_index: u64 = find_last_transfer_host_rev(insts, kept_count);
+    let has_host: bool8 = host_index < insts.length;
+    let prefer_host: bool8 = is_conditional_branch && has_obligations && has_host;
+    let term_ok: bool8 = match !has_edges {
+        true -> can_transfer_to_term && !prefer_host,
+        false -> can_transfer_edges_to_term
+    };
+    match term_ok {
+        true -> TransferRouteDecision { destination: ROUTE_TO_TERMINATOR, host_index: insts.length },
+        false ->
+            match has_host {
+                true -> TransferRouteDecision { destination: ROUTE_TO_HOST, host_index: host_index },
+                false -> TransferRouteDecision { destination: ROUTE_NONE, host_index: insts.length }
+            }
     }
 }
 
@@ -574,7 +644,8 @@ machine rewrite_blocks(
                     && block.inst_count <= removed_flags.length - block.inst_start {
                 false -> rewrite_blocks(blocks, insts, slots, states, removed_flags, b_idx + 1u64, total_removed),
                 true -> {
-                    let can_transfer_to_term: bool8 = block.terminator_kind == TERM_NORMAL_JUMP || block.terminator_kind == TERM_NORMAL_BRANCH_OR_RET;
+                    let can_transfer_to_term: bool8 = block.terminator_kind == TERM_NORMAL_JUMP || block.terminator_kind == TERM_NORMAL_BRANCH_OR_RET
+                        || block.terminator_kind == TERM_CONDITIONAL_BRANCH;
                     let can_transfer_edges_to_term: bool8 = can_transfer_to_term && block.is_edge_transfer_origin && block.terminator_kind == TERM_NORMAL_JUMP;
                     let has_transfer_host: bool8 = !can_transfer_to_term && block_slice_has_non_store_transfer_host(
                         @insts[..],

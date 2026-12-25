@@ -90,16 +90,17 @@ public const BOUND_ENCODING: u8 = 0u8;
 public const BOUND_ENCODING_NON_ZERO: u8 = 1u8;
 public const BOUND_EXACTLY: u8 = 2u8;
 
-// Structural rewrite kinds in SELECTED_LOWERING_RULE_CATALOG (rows 0..7).
+// Structural rewrite kinds in SELECTED_LOWERING_RULE_CATALOG (rows 0..8).
 public const STRUCT_NONE: u8 = 0u8;
-public const STRUCT_ACYCLIC_CALL_INLINING: u8 = 1u8;
+public const STRUCT_SCALAR_CLEANUP: u8 = 1u8;
 public const STRUCT_PACKED_VECTOR_PROMOTION: u8 = 2u8;
 public const STRUCT_GRAPH_SEARCH_EXACT: u8 = 3u8;
 public const STRUCT_GRAPH_SEARCH_REVISIT: u8 = 4u8;
 public const STRUCT_GRAPH_SEARCH_EXTENDED: u8 = 5u8;
 public const STRUCT_GRAPH_SEARCH_LOOKBACK: u8 = 6u8;
 public const STRUCT_REDUCTION_REASSOCIATION: u8 = 7u8;
-public const STRUCT_PRESSURE_AWARE_SCHEDULING: u8 = 8u8;
+public const STRUCT_LOOP_OPTIMIZATION: u8 = 8u8;
+public const STRUCT_PRESSURE_AWARE_SCHEDULING: u8 = 9u8;
 
 // LiteralFoldPolicy bitmask flags (23 pair-rule optimization rows).
 public const POLICY_EXACT_ADD: u32 = 1u32;
@@ -127,7 +128,7 @@ public const POLICY_WRAPPING_REMAINDER_MINUS_ONE: u32 = 2097152u32;
 public const POLICY_SATURATING_SUBTRACT_UPPER_BOUND: u32 = 4194304u32;
 public const POLICY_ALL: u32 = 8388607u32;
 
-public const CATALOG_LEN: u64 = 31u64;
+public const CATALOG_LEN: u64 = 32u64;
 
 public data PairUnitEffects [copy] {
     consumer_fixed_view: u8;
@@ -505,8 +506,8 @@ machine make_rule(
     }
 }
 
-// Mirrors `SELECTED_LOWERING_RULE_CATALOG` (31 rows in exact execution order:
-// 8 structural rewrites followed by 23 literal-fold policy rows).
+// Mirrors `SELECTED_LOWERING_RULE_CATALOG` (32 rows in exact execution order:
+// 9 structural rewrites followed by 23 literal-fold policy rows).
 public machine catalog_row(
     row_index: u64
 ) -> CatalogRow {
@@ -514,7 +515,7 @@ public machine catalog_row(
         0u64 -> CatalogRow {
                 row_index: 0u8,
                 is_structural: true,
-                structural_kind: STRUCT_ACYCLIC_CALL_INLINING,
+                structural_kind: STRUCT_SCALAR_CLEANUP,
                 policy_bit: 0u32,
                 pair_rule_count: 0u8
             },
@@ -563,138 +564,137 @@ public machine catalog_row(
         7u64 -> CatalogRow {
                 row_index: 7u8,
                 is_structural: true,
-                structural_kind: STRUCT_PRESSURE_AWARE_SCHEDULING,
+                structural_kind: STRUCT_LOOP_OPTIMIZATION,
                 policy_bit: 0u32,
                 pair_rule_count: 0u8
             },
         8u64 -> CatalogRow {
                 row_index: 8u8,
-                is_structural: false,
-                structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_EXACT_ADD,
-                pair_rule_count: 2u8
+                is_structural: true,
+                structural_kind: STRUCT_PRESSURE_AWARE_SCHEDULING,
+                policy_bit: 0u32,
+                pair_rule_count: 0u8
             },
         9u64 -> CatalogRow {
                 row_index: 9u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_EXACT_SUBTRACT,
-                pair_rule_count: 1u8
+                policy_bit: POLICY_EXACT_ADD,
+                pair_rule_count: 2u8
             },
         10u64 -> CatalogRow {
                 row_index: 10u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_COMPARE,
-                pair_rule_count: 4u8
+                policy_bit: POLICY_EXACT_SUBTRACT,
+                pair_rule_count: 1u8
             },
         11u64 -> CatalogRow {
                 row_index: 11u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_EXTENSION,
-                pair_rule_count: 6u8
+                policy_bit: POLICY_COMPARE,
+                pair_rule_count: 4u8
             },
         12u64 -> CatalogRow {
                 row_index: 12u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_LOAD8_INDEXED,
-                pair_rule_count: 1u8
+                policy_bit: POLICY_EXTENSION,
+                pair_rule_count: 6u8
             },
         13u64 -> CatalogRow {
                 row_index: 13u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_COPY,
+                policy_bit: POLICY_LOAD8_INDEXED,
                 pair_rule_count: 1u8
             },
         14u64 -> CatalogRow {
                 row_index: 14u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_BYTE_VIEW_ADDRESS,
-                pair_rule_count: 2u8
+                policy_bit: POLICY_COPY,
+                pair_rule_count: 1u8
             },
         15u64 -> CatalogRow {
                 row_index: 15u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_EXACT_DIVIDE,
-                pair_rule_count: 1u8
+                policy_bit: POLICY_BYTE_VIEW_ADDRESS,
+                pair_rule_count: 2u8
             },
         16u64 -> CatalogRow {
                 row_index: 16u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_WRAPPING_REMAINDER,
+                policy_bit: POLICY_EXACT_DIVIDE,
                 pair_rule_count: 1u8
             },
         17u64 -> CatalogRow {
                 row_index: 17u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_BITWISE_AND_ZERO,
-                pair_rule_count: 2u8
+                policy_bit: POLICY_WRAPPING_REMAINDER,
+                pair_rule_count: 1u8
             },
         18u64 -> CatalogRow {
                 row_index: 18u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_BITWISE_XOR_ZERO,
+                policy_bit: POLICY_BITWISE_AND_ZERO,
                 pair_rule_count: 2u8
             },
         19u64 -> CatalogRow {
                 row_index: 19u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_WRAPPING_ADD_ZERO,
+                policy_bit: POLICY_BITWISE_XOR_ZERO,
                 pair_rule_count: 2u8
             },
         20u64 -> CatalogRow {
                 row_index: 20u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
+                policy_bit: POLICY_WRAPPING_ADD_ZERO,
+                pair_rule_count: 2u8
+            },
+        21u64 -> CatalogRow {
+                row_index: 21u8,
+                is_structural: false,
+                structural_kind: STRUCT_NONE,
                 policy_bit: POLICY_BITWISE_AND_ONES,
                 pair_rule_count: 2u8
             },
-        21u64 ->
+        22u64 ->
             CatalogRow {
-                row_index: 21u8,
+                row_index: 22u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
                 policy_bit: POLICY_WRAPPING_REMAINDER_ZERO,
                 pair_rule_count: 1u8
             },
-        22u64 -> CatalogRow {
-                row_index: 22u8,
+        23u64 -> CatalogRow {
+                row_index: 23u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
                 policy_bit: POLICY_EXACT_DIVIDE_ZERO,
                 pair_rule_count: 1u8
-            },
-        23u64 ->
-            CatalogRow {
-                row_index: 23u8,
-                is_structural: false,
-                structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_SATURATING_ADD_ZERO,
-                pair_rule_count: 16u8
             },
         24u64 ->
             CatalogRow {
                 row_index: 24u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_SATURATING_SUBTRACT_ZERO,
-                pair_rule_count: 8u8
+                policy_bit: POLICY_SATURATING_ADD_ZERO,
+                pair_rule_count: 16u8
             },
         25u64 ->
             CatalogRow {
                 row_index: 25u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_SATURATING_DIVIDE_ONE,
+                policy_bit: POLICY_SATURATING_SUBTRACT_ZERO,
                 pair_rule_count: 8u8
             },
         26u64 ->
@@ -702,7 +702,7 @@ public machine catalog_row(
                 row_index: 26u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_SATURATING_DIVIDE_ZERO,
+                policy_bit: POLICY_SATURATING_DIVIDE_ONE,
                 pair_rule_count: 8u8
             },
         27u64 ->
@@ -710,28 +710,36 @@ public machine catalog_row(
                 row_index: 27u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_SATURATING_SUBTRACT_ZERO_MINUEND,
-                pair_rule_count: 4u8
+                policy_bit: POLICY_SATURATING_DIVIDE_ZERO,
+                pair_rule_count: 8u8
             },
         28u64 ->
             CatalogRow {
                 row_index: 28u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_SATURATING_ADD_UPPER_BOUND,
-                pair_rule_count: 8u8
+                policy_bit: POLICY_SATURATING_SUBTRACT_ZERO_MINUEND,
+                pair_rule_count: 4u8
             },
         29u64 ->
             CatalogRow {
                 row_index: 29u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
-                policy_bit: POLICY_WRAPPING_REMAINDER_MINUS_ONE,
-                pair_rule_count: 1u8
+                policy_bit: POLICY_SATURATING_ADD_UPPER_BOUND,
+                pair_rule_count: 8u8
             },
         30u64 ->
             CatalogRow {
                 row_index: 30u8,
+                is_structural: false,
+                structural_kind: STRUCT_NONE,
+                policy_bit: POLICY_WRAPPING_REMAINDER_MINUS_ONE,
+                pair_rule_count: 1u8
+            },
+        31u64 ->
+            CatalogRow {
+                row_index: 31u8,
                 is_structural: false,
                 structural_kind: STRUCT_NONE,
                 policy_bit: POLICY_SATURATING_SUBTRACT_UPPER_BOUND,
@@ -818,7 +826,7 @@ machine emit_sat_add_zero_loop(
                 out,
                 current,
                 make_rule(
-                    23u8,
+                    24u8,
                     SEM_SATURATING_ADD,
                     byte,
                     SEM_COPY_I64,
@@ -836,7 +844,7 @@ machine emit_sat_add_zero_loop(
                 out,
                 s1,
                 make_rule(
-                    23u8,
+                    24u8,
                     SEM_SATURATING_ADD,
                     byte,
                     SEM_COPY_I64,
@@ -880,7 +888,7 @@ machine emit_sat_sub_zero_loop(
                 out,
                 current,
                 make_rule(
-                    24u8,
+                    25u8,
                     SEM_SATURATING_SUBTRACT,
                     byte,
                     SEM_COPY_I64,
@@ -1074,12 +1082,12 @@ machine emit_row_rules(
     let iso_u: PairUnitEffects = ue_isolated();
     let iso_m: PairMachineEffects = me_isolated();
     transition row_index {
-        8u64 -> {
+        9u64 -> {
             let s1: CollectRulesResult = push_rule(
                 out,
                 current,
                 make_rule(
-                    8u8,
+                    9u8,
                     SEM_EXACT_ADD_I64,
                     CARRIER_NONE,
                     SEM_EXACT_ADD_I64_IMM,
@@ -1097,7 +1105,7 @@ machine emit_row_rules(
                 out,
                 s1,
                 make_rule(
-                    8u8,
+                    9u8,
                     SEM_EXACT_ADD_I64,
                     CARRIER_NONE,
                     SEM_EXACT_ADD_I64_IMM,
@@ -1112,12 +1120,12 @@ machine emit_row_rules(
                 )
             )
         },
-        9u64 ->
+        10u64 ->
             push_rule(
                 out,
                 current,
                 make_rule(
-                    9u8,
+                    10u8,
                     SEM_EXACT_SUB_I64,
                     CARRIER_NONE,
                     SEM_EXACT_SUB_I64_IMM,
@@ -1131,7 +1139,7 @@ machine emit_row_rules(
                     iso_m
                 )
             ),
-        10u64 -> {
+        11u64 -> {
             let swap_m: PairMachineEffects = PairMachineEffects {
                 non_unit: NON_UNIT_ISOLATED,
                 index_operand: 0u16,
@@ -1142,7 +1150,7 @@ machine emit_row_rules(
                 out,
                 current,
                 make_rule(
-                    10u8,
+                    11u8,
                     SEM_COMPARE_I64,
                     CARRIER_NONE,
                     SEM_COMPARE_I64_IMM,
@@ -1160,7 +1168,7 @@ machine emit_row_rules(
                 out,
                 s1,
                 make_rule(
-                    10u8,
+                    11u8,
                     SEM_COMPARE_I64,
                     CARRIER_NONE,
                     SEM_COMPARE_I64_IMM,
@@ -1178,7 +1186,7 @@ machine emit_row_rules(
                 out,
                 s2,
                 make_rule(
-                    10u8,
+                    11u8,
                     SEM_COMPARE_I64,
                     CARRIER_NONE,
                     SEM_COMPARE_I64_ZERO,
@@ -1196,7 +1204,7 @@ machine emit_row_rules(
                 out,
                 s3,
                 make_rule(
-                    10u8,
+                    11u8,
                     SEM_COMPARE_I64,
                     CARRIER_NONE,
                     SEM_COMPARE_I64_ZERO,
@@ -1211,12 +1219,12 @@ machine emit_row_rules(
                 )
             )
         },
-        11u64 -> {
+        12u64 -> {
             let s1: CollectRulesResult = push_rule(
                 out,
                 current,
                 make_rule(
-                    11u8,
+                    12u8,
                     SEM_ZERO_EXTEND_U8,
                     CARRIER_NONE,
                     SEM_MATERIALIZE_I64,
@@ -1234,7 +1242,7 @@ machine emit_row_rules(
                 out,
                 s1,
                 make_rule(
-                    11u8,
+                    12u8,
                     SEM_ZERO_EXTEND_U16,
                     CARRIER_NONE,
                     SEM_MATERIALIZE_I64,
@@ -1252,7 +1260,7 @@ machine emit_row_rules(
                 out,
                 s2,
                 make_rule(
-                    11u8,
+                    12u8,
                     SEM_ZERO_EXTEND_U32,
                     CARRIER_NONE,
                     SEM_MATERIALIZE_I64,
@@ -1270,7 +1278,7 @@ machine emit_row_rules(
                 out,
                 s3,
                 make_rule(
-                    11u8,
+                    12u8,
                     SEM_SIGN_EXTEND_I8,
                     CARRIER_NONE,
                     SEM_MATERIALIZE_I64,
@@ -1288,7 +1296,7 @@ machine emit_row_rules(
                 out,
                 s4,
                 make_rule(
-                    11u8,
+                    12u8,
                     SEM_SIGN_EXTEND_I16,
                     CARRIER_NONE,
                     SEM_MATERIALIZE_I64,
@@ -1306,7 +1314,7 @@ machine emit_row_rules(
                 out,
                 s5,
                 make_rule(
-                    11u8,
+                    12u8,
                     SEM_SIGN_EXTEND_I32,
                     CARRIER_NONE,
                     SEM_MATERIALIZE_I64,
@@ -1321,12 +1329,12 @@ machine emit_row_rules(
                 )
             )
         },
-        12u64 ->
+        13u64 ->
             push_rule(
                 out,
                 current,
                 make_rule(
-                    12u8,
+                    13u8,
                     SEM_LOAD8_INDEXED,
                     CARRIER_NONE,
                     SEM_LOAD8,
@@ -1345,12 +1353,12 @@ machine emit_row_rules(
                     }
                 )
             ),
-        13u64 ->
+        14u64 ->
             push_rule(
                 out,
                 current,
                 make_rule(
-                    13u8,
+                    14u8,
                     SEM_COPY_I64,
                     CARRIER_NONE,
                     SEM_MATERIALIZE_I64,
@@ -1364,12 +1372,12 @@ machine emit_row_rules(
                     iso_m
                 )
             ),
-        14u64 -> {
+        15u64 -> {
             let s1: CollectRulesResult = push_rule(
                 out,
                 current,
                 make_rule(
-                    14u8,
+                    15u8,
                     SEM_BYTE_VIEW_ADDRESS,
                     CARRIER_NONE,
                     SEM_ADDRESS_OFFSET,
@@ -1387,7 +1395,7 @@ machine emit_row_rules(
                 out,
                 s1,
                 make_rule(
-                    14u8,
+                    15u8,
                     SEM_BYTE_VIEW_ADDRESS,
                     CARRIER_NONE,
                     SEM_ADDRESS_OFFSET,
@@ -1402,12 +1410,12 @@ machine emit_row_rules(
                 )
             )
         },
-        15u64 ->
+        16u64 ->
             push_rule(
                 out,
                 current,
                 make_rule(
-                    15u8,
+                    16u8,
                     SEM_EXACT_DIVIDE_U64,
                     CARRIER_NONE,
                     SEM_COPY_I64,
@@ -1426,12 +1434,12 @@ machine emit_row_rules(
                     }
                 )
             ),
-        16u64 ->
+        17u64 ->
             push_rule(
                 out,
                 current,
                 make_rule(
-                    16u8,
+                    17u8,
                     SEM_WRAPPING_REMAINDER_I64,
                     CARRIER_NONE,
                     SEM_MATERIALIZE_I64,
@@ -1450,56 +1458,18 @@ machine emit_row_rules(
                     }
                 )
             ),
-        17u64 -> {
-            let s1: CollectRulesResult = push_rule(
-                out,
-                current,
-                make_rule(
-                    17u8,
-                    SEM_BITWISE_AND_I64,
-                    CARRIER_NONE,
-                    SEM_MATERIALIZE_I64,
-                    POS_RIGHT,
-                    OP_RES_CONSTANT_OF_LITERAL,
-                    TAIL_SCRATCH_DEFS,
-                    BOUND_EXACTLY,
-                    0u64,
-                    RESULT_SCALAR_REGISTER,
-                    iso_u,
-                    iso_m
-                )
-            );
-            push_rule(
-                out,
-                s1,
-                make_rule(
-                    17u8,
-                    SEM_BITWISE_AND_I64,
-                    CARRIER_NONE,
-                    SEM_MATERIALIZE_I64,
-                    POS_LEFT,
-                    OP_RES_CONSTANT_OF_LITERAL,
-                    TAIL_SCRATCH_DEFS,
-                    BOUND_EXACTLY,
-                    0u64,
-                    RESULT_SCALAR_REGISTER,
-                    iso_u,
-                    iso_m
-                )
-            )
-        },
         18u64 -> {
             let s1: CollectRulesResult = push_rule(
                 out,
                 current,
                 make_rule(
                     18u8,
-                    SEM_BITWISE_XOR_I64,
+                    SEM_BITWISE_AND_I64,
                     CARRIER_NONE,
-                    SEM_COPY_I64,
+                    SEM_MATERIALIZE_I64,
                     POS_RIGHT,
-                    OP_RES_SURVIVING,
-                    TAIL_BARE,
+                    OP_RES_CONSTANT_OF_LITERAL,
+                    TAIL_SCRATCH_DEFS,
                     BOUND_EXACTLY,
                     0u64,
                     RESULT_SCALAR_REGISTER,
@@ -1512,12 +1482,12 @@ machine emit_row_rules(
                 s1,
                 make_rule(
                     18u8,
-                    SEM_BITWISE_XOR_I64,
+                    SEM_BITWISE_AND_I64,
                     CARRIER_NONE,
-                    SEM_COPY_I64,
+                    SEM_MATERIALIZE_I64,
                     POS_LEFT,
-                    OP_RES_SURVIVING,
-                    TAIL_BARE,
+                    OP_RES_CONSTANT_OF_LITERAL,
+                    TAIL_SCRATCH_DEFS,
                     BOUND_EXACTLY,
                     0u64,
                     RESULT_SCALAR_REGISTER,
@@ -1532,7 +1502,7 @@ machine emit_row_rules(
                 current,
                 make_rule(
                     19u8,
-                    SEM_WRAPPING_ADD_I64,
+                    SEM_BITWISE_XOR_I64,
                     CARRIER_NONE,
                     SEM_COPY_I64,
                     POS_RIGHT,
@@ -1550,7 +1520,7 @@ machine emit_row_rules(
                 s1,
                 make_rule(
                     19u8,
-                    SEM_WRAPPING_ADD_I64,
+                    SEM_BITWISE_XOR_I64,
                     CARRIER_NONE,
                     SEM_COPY_I64,
                     POS_LEFT,
@@ -1570,6 +1540,44 @@ machine emit_row_rules(
                 current,
                 make_rule(
                     20u8,
+                    SEM_WRAPPING_ADD_I64,
+                    CARRIER_NONE,
+                    SEM_COPY_I64,
+                    POS_RIGHT,
+                    OP_RES_SURVIVING,
+                    TAIL_BARE,
+                    BOUND_EXACTLY,
+                    0u64,
+                    RESULT_SCALAR_REGISTER,
+                    iso_u,
+                    iso_m
+                )
+            );
+            push_rule(
+                out,
+                s1,
+                make_rule(
+                    20u8,
+                    SEM_WRAPPING_ADD_I64,
+                    CARRIER_NONE,
+                    SEM_COPY_I64,
+                    POS_LEFT,
+                    OP_RES_SURVIVING,
+                    TAIL_BARE,
+                    BOUND_EXACTLY,
+                    0u64,
+                    RESULT_SCALAR_REGISTER,
+                    iso_u,
+                    iso_m
+                )
+            )
+        },
+        21u64 -> {
+            let s1: CollectRulesResult = push_rule(
+                out,
+                current,
+                make_rule(
+                    21u8,
                     SEM_BITWISE_AND_I64,
                     CARRIER_NONE,
                     SEM_COPY_I64,
@@ -1587,7 +1595,7 @@ machine emit_row_rules(
                 out,
                 s1,
                 make_rule(
-                    20u8,
+                    21u8,
                     SEM_BITWISE_AND_I64,
                     CARRIER_NONE,
                     SEM_COPY_I64,
@@ -1602,12 +1610,12 @@ machine emit_row_rules(
                 )
             )
         },
-        21u64 ->
+        22u64 ->
             push_rule(
                 out,
                 current,
                 make_rule(
-                    21u8,
+                    22u8,
                     SEM_WRAPPING_REMAINDER_I64,
                     CARRIER_NONE,
                     SEM_MATERIALIZE_I64,
@@ -1626,12 +1634,12 @@ machine emit_row_rules(
                     }
                 )
             ),
-        22u64 ->
+        23u64 ->
             push_rule(
                 out,
                 current,
                 make_rule(
-                    22u8,
+                    23u8,
                     SEM_EXACT_DIVIDE_U64,
                     CARRIER_NONE,
                     SEM_MATERIALIZE_I64,
@@ -1650,18 +1658,18 @@ machine emit_row_rules(
                     }
                 )
             ),
-        23u64 -> emit_sat_add_zero_loop(out, current, 0u64),
-        24u64 -> emit_sat_sub_zero_loop(out, current, 0u64),
-        25u64 -> emit_sat_div_loop(out, current, 25u8, false, 0u64),
-        26u64 -> emit_sat_div_loop(out, current, 26u8, true, 0u64),
-        27u64 -> emit_unsigned_sat_const_loop(out, current, 27u8, 0u8, 0u64),
-        28u64 -> emit_unsigned_sat_const_loop(out, current, 28u8, 1u8, 0u64),
-        29u64 ->
+        24u64 -> emit_sat_add_zero_loop(out, current, 0u64),
+        25u64 -> emit_sat_sub_zero_loop(out, current, 0u64),
+        26u64 -> emit_sat_div_loop(out, current, 26u8, false, 0u64),
+        27u64 -> emit_sat_div_loop(out, current, 27u8, true, 0u64),
+        28u64 -> emit_unsigned_sat_const_loop(out, current, 28u8, 0u8, 0u64),
+        29u64 -> emit_unsigned_sat_const_loop(out, current, 29u8, 1u8, 0u64),
+        30u64 ->
             push_rule(
                 out,
                 current,
                 make_rule(
-                    29u8,
+                    30u8,
                     SEM_WRAPPING_REMAINDER_I64,
                     CARRIER_NONE,
                     SEM_MATERIALIZE_I64,
@@ -1680,7 +1688,7 @@ machine emit_row_rules(
                     }
                 )
             ),
-        30u64 -> emit_unsigned_sat_const_loop(out, current, 30u8, 2u8, 0u64),
+        31u64 -> emit_unsigned_sat_const_loop(out, current, 31u8, 2u8, 0u64),
         _ -> current
     }
 }
