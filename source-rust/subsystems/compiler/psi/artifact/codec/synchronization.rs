@@ -1566,6 +1566,7 @@ fn policy_operation(kind: &OperationKind) -> bool {
                 | StoreStructuralField { .. }
                 | StructuralLeafCopy { .. }
                 | StructuralScalarFieldStore { .. }
+                | WriteOnlyPrimitiveStore { .. }
         )
 }
 
@@ -2589,6 +2590,14 @@ mod tests {
             module.machines[3].blocks[0].operations = vec![operation.clone()];
             assert!(package_policies(&module).is_err());
         }
+        operation.kind = OperationKind::WriteOnlyPrimitiveStore {
+            destination: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            path: Vec::new(),
+            value: semantic_vocabulary::ValueId::new(1).unwrap(),
+            range_obligation: None,
+        };
+        module.machines[3].blocks[0].operations = vec![operation.clone()];
+        assert_eq!(package_policies(&module).unwrap(), vec![root]);
         operation.kind = OperationKind::RegisterAccess {
             service: None,
             event: terminal_psi::RegisterAccessEvent::CpuPause,

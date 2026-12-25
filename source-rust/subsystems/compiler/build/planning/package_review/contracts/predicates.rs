@@ -11,24 +11,31 @@ impl<'a> Scope<'a> {
         let ast = &syntax.ast;
         match fact {
             ProofFact::Membership(membership) => {
-                let (files, public_owner, owner_parameters, type_parameters) = match self {
-                    Scope::Callable(_, _, files, public_owner, owner_params, type_params, _, _) => {
-                        (*files, *public_owner, *owner_params, *type_params)
-                    }
-                    Scope::Domain(domain, files) => (
-                        *files,
+                let (files, public_owner, owner_parameters, type_parameters) = match self.kind {
+                    ScopeKind::Callable(
+                        _,
+                        _,
+                        files,
+                        public_owner,
+                        owner_params,
+                        type_params,
+                        _,
+                        _,
+                    ) => (files, public_owner, owner_params, type_params),
+                    ScopeKind::Domain(domain, files) => (
+                        files,
                         domain.is_public.then_some(domain.name.as_str(ast)),
                         &[][..],
                         ast.items.type_parameters(domain.type_parameters),
                     ),
-                    Scope::Data(identity, data, _, files) => (
-                        *files,
+                    ScopeKind::Data(identity, data, _, files) => (
+                        files,
                         data.is_public.then_some(identity.path.as_str()),
                         &[][..],
                         ast.items.type_parameters(data.type_parameters),
                     ),
-                    Scope::MathematicalDefinition(_, owner, files) => {
-                        (*files, Some(*owner), &[][..], &[][..])
+                    ScopeKind::MathematicalDefinition(_, owner, files) => {
+                        (files, Some(owner), &[][..], &[][..])
                     }
                 };
                 let is_bare_self = matches!(
@@ -39,7 +46,9 @@ impl<'a> Scope<'a> {
                             [ident] if ident.as_str(ast) == "self"
                         )
                 );
-                let (value, subject_type) = if matches!(self, Scope::Data(..)) && is_bare_self {
+                let (value, subject_type) = if matches!(self.kind, ScopeKind::Data(..))
+                    && is_bare_self
+                {
                     (Expression::DomainSubject, None)
                 } else if matches!(
                     ast.expressions.expression(membership.value),
@@ -297,8 +306,8 @@ impl<'a> Scope<'a> {
                 })
             }
             ProofFact::Expression(handle) => {
-                if let (Scope::Data(_, _, _, files), ExpressionNode::Call(call)) =
-                    (self, ast.expressions.expression(*handle))
+                if let (ScopeKind::Data(_, _, _, files), ExpressionNode::Call(call)) =
+                    (self.kind, ast.expressions.expression(*handle))
                 {
                     if let Some(expr) = self.proof_or_callback_predicate_call(
                         declarations,
@@ -330,8 +339,10 @@ impl<'a> Scope<'a> {
             return Err(unavailable("the complete predicate tree"));
         }
         let syntax = &declarations.syntax;
-        if let (Scope::Data(identity, data, owner, _), ExpressionNode::Membership(test_handle)) =
-            (self, syntax.ast.expressions.expression(handle))
+        if let (
+            ScopeKind::Data(identity, data, owner, _),
+            ExpressionNode::Membership(test_handle),
+        ) = (self.kind, syntax.ast.expressions.expression(handle))
         {
             let incomplete = || unavailable("the resolved case of the invariant subject");
             let ast = &syntax.ast;
@@ -353,7 +364,7 @@ impl<'a> Scope<'a> {
                 .expression_symbol(&syntax.dense_index, handle)
                 .and_then(|symbol| syntax.resolved.variant_owner(symbol))
                 .ok_or_else(incomplete)?;
-            if syntax.resolved.item_symbol(&syntax.dense_index, *owner) != Some(parent) {
+            if syntax.resolved.item_symbol(&syntax.dense_index, owner) != Some(parent) {
                 return Err(incomplete());
             }
             let variant = ast
@@ -366,7 +377,7 @@ impl<'a> Scope<'a> {
                 })
                 .nth(ordinal as usize)
                 .ok_or_else(incomplete)?;
-            let mut case = (*identity).clone();
+            let mut case = identity.clone();
             case.path.push_str("::");
             case.path.push_str(variant.name.as_str(ast));
             return Ok(Expression::CaseMembership {
@@ -375,9 +386,9 @@ impl<'a> Scope<'a> {
             });
         }
         if let (
-            Scope::Callable(_, _, files, public_owner, _, _, _, _),
+            ScopeKind::Callable(_, _, files, public_owner, _, _, _, _),
             ExpressionNode::Membership(test_handle),
-        ) = (self, syntax.ast.expressions.expression(handle))
+        ) = (self.kind, syntax.ast.expressions.expression(handle))
         {
             let incomplete = || unavailable("the resolved case of a contract membership test");
             let ast = &syntax.ast;
@@ -403,7 +414,7 @@ impl<'a> Scope<'a> {
                 .file_at(data.name.source_span())
                 .filter(|f| files.source_is_selected(f.source_id))
                 .ok_or_else(incomplete)?;
-            if let Some(owner_name) = *public_owner
+            if let Some(owner_name) = public_owner
                 && !data.is_public
                 && !data_file.origin.is_toolchain()
             {
@@ -457,7 +468,7 @@ impl<'a> Scope<'a> {
         }
         let ExpressionNode::Binary(binary) = syntax.ast.expressions.expression(handle) else {
             if let (
-                Scope::Callable(
+                ScopeKind::Callable(
                     state,
                     kind,
                     files,
@@ -468,7 +479,7 @@ impl<'a> Scope<'a> {
                     owner_trait_arguments,
                 ),
                 ExpressionNode::Match(match_expr),
-            ) = (self, syntax.ast.expressions.expression(handle))
+            ) = (self.kind, syntax.ast.expressions.expression(handle))
             {
                 use review_evidence::record::{
                     PackageReviewMatchArm, PackageReviewMatchField, PackageReviewMatchFieldAction,
@@ -533,7 +544,7 @@ impl<'a> Scope<'a> {
                                     .file_at(data.name.source_span())
                                     .filter(|f| files.source_is_selected(f.source_id))
                                     .ok_or_else(incomplete)?;
-                                if let Some(owner_name) = *public_owner
+                                if let Some(owner_name) = public_owner
                                     && !data.is_public
                                     && !data_file.origin.is_toolchain()
                                 {
@@ -610,16 +621,19 @@ impl<'a> Scope<'a> {
                             MatchPattern::Value(_) => return Err(incomplete()),
                         }
                     }
-                    let child_scope = Scope::Callable(
-                        state,
-                        *kind,
-                        files,
-                        *public_owner,
-                        owner_parameters,
-                        type_parameters,
-                        &local_bindings,
-                        owner_trait_arguments,
-                    );
+                    let child_scope = Scope {
+                        kind: ScopeKind::Callable(
+                            state,
+                            kind,
+                            files,
+                            public_owner,
+                            owner_parameters,
+                            type_parameters,
+                            &local_bindings,
+                            owner_trait_arguments,
+                        ),
+                        case_guards: self.case_guards,
+                    };
                     let value = child_scope.predicate(declarations, arm.value, depth + 1)?;
                     arms.push(PackageReviewMatchArm {
                         patterns,
@@ -630,8 +644,8 @@ impl<'a> Scope<'a> {
                 return Ok(Expression::Match { subjects, arms });
             }
             if let ExpressionNode::Call(call) = syntax.ast.expressions.expression(handle) {
-                match self {
-                    Scope::Callable(_, _, files, public_owner, _, _, _, _) => {
+                match self.kind {
+                    ScopeKind::Callable(_, _, files, public_owner, _, _, _, _) => {
                         if let Some(expr) = self.proof_or_callback_predicate_call(
                             declarations,
                             files,
@@ -658,9 +672,9 @@ impl<'a> Scope<'a> {
                             call,
                         );
                     }
-                    Scope::Domain(_, files)
-                    | Scope::MathematicalDefinition(_, _, files)
-                    | Scope::Data(_, _, _, files) => {
+                    ScopeKind::Domain(_, files)
+                    | ScopeKind::MathematicalDefinition(_, _, files)
+                    | ScopeKind::Data(_, _, _, files) => {
                         if let Some(expr) = self.proof_or_callback_predicate_call(
                             declarations,
                             files,
@@ -702,11 +716,13 @@ impl<'a> Scope<'a> {
                     Err(unavailable("a boolean predicate"))
                 };
             }
-            return Err(unavailable(match self {
-                Scope::Data(..) => "a complete public contract-call signature",
-                Scope::Domain(..) => "a complete public domain predicate",
-                Scope::Callable(..) => "the checked named target of a contract call",
-                Scope::MathematicalDefinition(..) => "a complete public mathematical definition",
+            return Err(unavailable(match self.kind {
+                ScopeKind::Data(..) => "a complete public contract-call signature",
+                ScopeKind::Domain(..) => "a complete public domain predicate",
+                ScopeKind::Callable(..) => "the checked named target of a contract call",
+                ScopeKind::MathematicalDefinition(..) => {
+                    "a complete public mathematical definition"
+                }
             }));
         };
         if binary.negation
@@ -718,14 +734,23 @@ impl<'a> Scope<'a> {
             return Err(unavailable("the declared comparison operation"));
         }
         let operator = match binary.operator {
-            BinaryOperator::And | BinaryOperator::Or => {
+            BinaryOperator::And => {
+                let left = self.predicate(declarations, binary.left, depth + 1)?;
+                let mut right_guards = self.case_guards.to_vec();
+                collect_case_guards(&left, &mut right_guards);
+                let right_scope = self.with_case_guards(&right_guards);
+                let right = right_scope.predicate(declarations, binary.right, depth + 1)?;
                 return Ok(Expression::Binary {
                     meaning: PackageReviewContractOperatorMeaning::Builtin,
-                    operator: if binary.operator == BinaryOperator::And {
-                        Comparison::And
-                    } else {
-                        Comparison::Or
-                    },
+                    operator: Comparison::And,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                });
+            }
+            BinaryOperator::Or => {
+                return Ok(Expression::Binary {
+                    meaning: PackageReviewContractOperatorMeaning::Builtin,
+                    operator: Comparison::Or,
                     left: Box::new(self.predicate(declarations, binary.left, depth + 1)?),
                     right: Box::new(self.predicate(declarations, binary.right, depth + 1)?),
                 });
@@ -815,11 +840,13 @@ impl<'a> Scope<'a> {
         let syntax = &declarations.syntax;
         let ast = &syntax.ast;
         let incomplete = || {
-            unavailable(match self {
-                Scope::Data(..) => "a complete public contract-call signature",
-                Scope::Domain(..) => "a complete public domain predicate",
-                Scope::Callable(..) => "the checked named target of a contract call",
-                Scope::MathematicalDefinition(..) => "a complete public mathematical definition",
+            unavailable(match self.kind {
+                ScopeKind::Data(..) => "a complete public contract-call signature",
+                ScopeKind::Domain(..) => "a complete public domain predicate",
+                ScopeKind::Callable(..) => "the checked named target of a contract call",
+                ScopeKind::MathematicalDefinition(..) => {
+                    "a complete public mathematical definition"
+                }
             })
         };
         let Some(symbol) = syntax
@@ -1085,7 +1112,7 @@ impl<'a> Scope<'a> {
         let incomplete = || unavailable("the checked named target of a contract call");
 
         // 1. Callback result relation: `Read::ensures(args...)` where `Read` is a const machine binder.
-        if let Scope::Callable(_, _, _, _, owner_parameters, type_parameters, _, _) = self
+        if let ScopeKind::Callable(_, _, _, _, owner_parameters, type_parameters, _, _) = self.kind
             && syntax
                 .resolved
                 .call_route_for_expression(&syntax.dense_index, handle)
