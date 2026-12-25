@@ -279,6 +279,16 @@ impl TerminalExecution<'_> {
             if let Some(observed) =
                 self.scalar_field_at_carrier(carrier, view, field_path, scalar_type)?
             {
+                if let Some(region) = &projection.byte_region {
+                    let relative = observed
+                        .leaf
+                        .path
+                        .strip_prefix(observed.carrier.path.as_slice())
+                        .ok_or(malformed())?;
+                    let (storage, _) =
+                        self.captured_byte_region_access(&observed.carrier, region, relative)?;
+                    return Ok(LocationEndpoint::Primitive(storage.endpoint));
+                }
                 return Ok(LocationEndpoint::Primitive(
                     self.reference_byte_region_access(&observed.carrier, &observed.leaf)?
                         .map(|(storage, _)| storage.endpoint)

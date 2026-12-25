@@ -415,6 +415,12 @@ pub(super) fn lower_open_callback_template_forms(
             if crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration).is_err() {
                 continue;
             }
+            if !publish_layout_observation_scalar_applications(
+                &context.layout_observations,
+                &mut elaboration.module,
+            ) {
+                continue;
+            }
             // Register any services referenced by the open template or its binder
             // requirements (e.g. `reaches Clock`) so Stage 06's envelope validator
             // finds every `ServiceId` in `module.interfaces.services`.

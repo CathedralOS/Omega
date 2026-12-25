@@ -134,7 +134,8 @@ impl TerminalExecution<'_> {
         field: semantic_vocabulary::StructuralFieldId,
         scalar_type: ScalarType,
     ) -> Result<TerminalScalarValue, TerminalInterpretError> {
-        let (structural_value, view) = self.observation_view_root(source)?;
+        let projection = self.observation_storage_root(source)?;
+        let (structural_value, view) = (projection.value, projection.view_tip);
         let declared_root = match view {
             Some(AggregateViewTip::Aggregate { view, .. }) => view.structural_type,
             Some(AggregateViewTip::Scalar { .. } | AggregateViewTip::ScalarRegion { .. }) => {
@@ -183,6 +184,23 @@ impl TerminalExecution<'_> {
             );
         }
         let cell = self.observed_field_cell_in(&structural_value, None, path, field)?;
+        if let Some(region) = &projection.byte_region {
+            let mut leaf_path = Vec::with_capacity(cell.parent.path.len() + 1);
+            leaf_path.extend_from_slice(&cell.parent.path);
+            leaf_path.push(StructuralPathSegment::Field(declaration.identity));
+            let relative = leaf_path
+                .strip_prefix(structural_value.path.as_slice())
+                .ok_or(malformed())?;
+            let (storage, logical_scalar) =
+                self.captured_byte_region_access(&structural_value, region, relative)?;
+            return self.read_primitive_storage(
+                source,
+                storage,
+                logical_scalar,
+                scalar_type,
+                false,
+            );
+        }
         if self.has_reference_byte_region_for(structural_value.opaque_identity) {
             let mut leaf_path = Vec::with_capacity(cell.parent.path.len() + 1);
             leaf_path.extend_from_slice(&cell.parent.path);

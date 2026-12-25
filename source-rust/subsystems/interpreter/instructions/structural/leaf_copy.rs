@@ -66,10 +66,11 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         if let OperationKind::StructuralLeafCopy { source, path } = &operation.kind
-            && let [StructuralPathSegment::FixedIndex(index)] = path.as_slice()
+            && let [StructuralPathSegment::FixedIndex(index), suffix @ ..] = path.as_slice()
+            && result.is_unrestricted_plain()
             && self.is_representation_element_view(*source)
         {
-            return self.copy_representation_element(*source, *index, result);
+            return self.copy_representation_element(*source, *index, suffix, result);
         }
         let scalar_array_result = types
             .scalar_array_leaf_shape(result.structural_type)
@@ -175,17 +176,17 @@ impl TerminalExecution<'_> {
                     {
                         return Err(malformed());
                     }
-                    let leaf = self.resolve_live_projection(
+                    let projection = self.resolve_live_storage_projection(
                         *source,
                         path,
                         StructuralAccess::SharedBorrow,
                     )?;
-                    if self.reference_contract(leaf.structural_type)?.1
+                    if self.reference_contract(projection.value.structural_type)?.1
                         != StructuralAccess::SharedBorrow
                     {
                         return Err(malformed());
                     }
-                    (leaf, None)
+                    (projection.value, projection.byte_region)
                 } else {
                     self.resolve_live_leaf_copy(*source, path, result.structural_type)?
                 };
@@ -378,14 +379,14 @@ impl TerminalExecution<'_> {
             })
             .unwrap_or(0u8);
         if result_kind == 0
-            && let Some(region) = byte_region
+            && let Some(region) = &byte_region
             && terminal_semantics::representation_element_layout(
                 self.program.catalogs.types.structural_types.iter(),
                 result.structural_type,
             )
             .is_some()
         {
-            return self.copy_byte_region_value(source, &leaf, &region, result);
+            return self.copy_byte_region_value(source, &leaf, region, result);
         }
         if result_kind == 1 && !self.reference_referents.contains_key(&source_place) {
             return Err(malformed());
@@ -489,7 +490,23 @@ impl TerminalExecution<'_> {
         // Byte-sequence and element-view copies already staged their
         // descriptor binding above; neither carries subtree storage rows.
         if result_kind != 2 && result_kind != 3 {
-            self.transplant_subtree(&source_place, &StructuralRuntimePlace::from(&copied), false)?;
+            if let Some(region) = &byte_region {
+                let bytes = self.read_reference_byte_region_bytes(region)?;
+                let storage = crate::memory::providers::value_image::decoding::restore_structure(
+                    self,
+                    None,
+                    result.structural_type,
+                    &bytes,
+                    StructuralRuntimePlace::from(&copied),
+                )?;
+                storage.publish(self)?;
+            } else {
+                self.transplant_subtree(
+                    &source_place,
+                    &StructuralRuntimePlace::from(&copied),
+                    false,
+                )?;
+            }
         }
         if let Some(mut byte_row) = byte_row {
             self.byte_sequence_values.append(&mut byte_row)?;
@@ -556,6 +573,7 @@ impl TerminalExecution<'_> {
         &mut self,
         source: semantic_vocabulary::PlaceId,
         index: u64,
+        suffix: &[StructuralPathSegment],
         result: &terminal_psi::StructuralOperationResult,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         let argument = StructuralArgument {
@@ -567,30 +585,49 @@ impl TerminalExecution<'_> {
         let descriptor = self.resolve_live_projection(source, &[], argument.access)?;
         let view = self.element_view_argument(&argument, &descriptor)?;
         let index = usize::try_from(index).map_err(|_| malformed())?;
+        let types = self.structural_types();
+        let StructuralTypeShape::ElementView { element, .. } = self
+            .structural_declaration(descriptor.structural_type)?
+            .shape
+        else {
+            return Err(malformed());
+        };
+        let selected_type = terminal_semantics::runtime_structural_path_tip(types, element, suffix)
+            .map(|declaration| declaration.id);
         if !result.is_unrestricted_plain()
             || self.scalar_array_values.contains_key(&result.place)
-            || !matches!(self.structural_declaration(descriptor.structural_type)?.shape,
-                StructuralTypeShape::ElementView { element, .. } if element == result.structural_type)
+            || selected_type != Some(result.structural_type)
         {
             return Err(malformed());
         }
-        let types = self.structural_types();
         let leaves = self.representation_element_leaves(view, index)?;
         if let Some((_, count)) = types.scalar_array_leaf_shape(result.structural_type) {
+            let mut filtered = Vec::new();
+            for leaf in leaves {
+                let (path, scalar) = leaf?;
+                if path.strip_prefix(suffix).is_some() {
+                    filtered.push(Ok(scalar));
+                }
+            }
             let packed = crate::storage::scalar_array::PackedScalarArrayValue::collect(
                 result.structural_type,
                 Vec::new(),
                 count,
-                leaves.map(|leaf| leaf.map(|(_, value)| value)),
+                filtered,
                 self.account.as_ref(),
             )?;
             self.scalar_array_values
                 .publish_packed(result.place, packed)?;
             return Ok(OperationFlow::Advance);
         }
-        let decoded = leaves
-            .map(|leaf| leaf.map(|(path, scalar)| (path.to_vec(), scalar)))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut decoded = Vec::new();
+        for leaf in leaves {
+            let (path, scalar) = leaf?;
+            let Some(relative) = path.strip_prefix(suffix) else {
+                continue;
+            };
+            decoded.push((relative.to_vec(), scalar));
+        }
         self.publish_decoded_representation_leaves(
             result,
             decoded

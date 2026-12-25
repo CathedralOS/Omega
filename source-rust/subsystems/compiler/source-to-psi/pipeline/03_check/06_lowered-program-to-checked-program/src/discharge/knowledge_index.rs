@@ -133,11 +133,17 @@ pub(super) fn definition(
             }
             (true, defined)
         }
-        Justification::CalleeGuarantee { .. } => match proposition {
+        Justification::CalleeGuarantee { invocation, .. } => match proposition {
             Some(Proposition::Equal(ScalarTerm::Value { id, .. }, definition))
                 if matches!(
-                    tables.values.get(*id).map(|value| value.origin),
-                    Some(terminal_check_tables::values::ValueOrigin::Operation(_))
+                    (
+                        tables.invocations.get(invocation).map(|entry| entry.site),
+                        tables.values.get(*id).map(|value| value.origin),
+                    ),
+                    (
+                        Some(semantic_vocabulary::InvocationSite::Operation(call_operation)),
+                        Some(terminal_check_tables::values::ValueOrigin::Operation(origin)),
+                    ) if origin == call_operation
                 ) && !matches!(definition, ScalarTerm::Value { .. })
                     && !definition.any_value_id(|value| value == *id) =>
             {

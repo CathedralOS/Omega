@@ -347,6 +347,12 @@ pub(super) fn lower_open_carrier_family_forms(
             if crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration).is_err() {
                 continue;
             }
+            if !publish_layout_observation_scalar_applications(
+                &context.layout_observations,
+                &mut elaboration.module,
+            ) {
+                continue;
+            }
             attach_single_form_declaration_and_envelope(
                 &mut elaboration,
                 entry_id,

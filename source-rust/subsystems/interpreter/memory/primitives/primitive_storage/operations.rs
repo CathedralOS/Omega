@@ -209,6 +209,18 @@ impl TerminalExecution<'_> {
         else {
             return Ok(None);
         };
+        if let Some(region) = &projection.byte_region {
+            let relative = observed
+                .leaf
+                .path
+                .strip_prefix(observed.carrier.path.as_slice())
+                .ok_or(malformed())?;
+            let (storage, logical_scalar) =
+                self.captured_byte_region_access(&observed.carrier, region, relative)?;
+            return self
+                .read_primitive_storage(source, storage, logical_scalar, scalar_type, false)
+                .map(Some);
+        }
         if let Some((storage, logical_scalar)) =
             self.reference_byte_region_access(&observed.carrier, &observed.leaf)?
         {

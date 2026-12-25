@@ -758,7 +758,7 @@ impl BatchSlotReuseScratch {
         self.inst_has_call = None;
     }
 
-    pub(super) fn prepare_snapshot_caches(
+    pub(super) fn prepare_snapshot_tables(
         &mut self,
         function_arc: Option<&std::sync::Arc<SelectedFunction>>,
     ) {
@@ -1542,8 +1542,8 @@ pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
             victim_dead_after_spill,
             mem_bits,
             call_bits,
-            origin_index_cache: elision_origin_index,
-            settlement_blocks_cache: elision_settlement_blocks,
+            origin_index_table: elision_origin_index,
+            settlement_blocks_table: elision_settlement_blocks,
         };
         let (next_origin, next_settlement) =
             plan_same_slot_elisions(elision_context, classified, &mut assignment);

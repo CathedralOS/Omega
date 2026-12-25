@@ -21,25 +21,37 @@ pub(crate) fn restore_structure(
     image: &[u8],
     home: StructuralRuntimePlace,
 ) -> Result<ConstructorStorage, TerminalInterpretError> {
+    let mut storage = ConstructorStorage::new(execution.account.as_ref());
+    restore_structure_into(execution, target, ty, image, home, &mut storage)?;
+    Ok(storage)
+}
+
+pub(crate) fn restore_structure_into(
+    execution: &TerminalExecution<'_>,
+    target: Option<&terminal_psi::TargetLayoutInput>,
+    ty: StructuralTypeId,
+    image: &[u8],
+    home: StructuralRuntimePlace,
+    storage: &mut ConstructorStorage,
+) -> Result<(), TerminalInterpretError> {
     let geometry = match target {
         Some(_) => ImageGeometry::new(execution, target)?,
         None => ImageGeometry::for_execution(execution),
     };
     let mut decoder = ValueImageDecoder {
         execution,
-        storage: ConstructorStorage::new(execution.account.as_ref()),
+        storage,
         home,
         active: Vec::new(),
         geometry,
         byte_order: super::byte_order(execution, target),
     };
-    decoder.structure(ty, image)?;
-    Ok(decoder.storage)
+    decoder.structure(ty, image)
 }
 
-struct ValueImageDecoder<'execution, 'program> {
+struct ValueImageDecoder<'execution, 'program, 'storage> {
     execution: &'execution TerminalExecution<'program>,
-    storage: ConstructorStorage,
+    storage: &'storage mut ConstructorStorage,
     home: StructuralRuntimePlace, // Mutated in place as recursion descends and pops segments.
     active: Vec<StructuralTypeId>, // Ancestor stack for cycle and depth-128 detection.
     geometry: ImageGeometry<'execution, 'program>,
@@ -69,7 +81,7 @@ pub(in crate::memory::providers) fn decode_scalar(
     crate::storage::primitive_storage::encoding::decode(scalar, bits)
 }
 
-impl ValueImageDecoder<'_, '_> {
+impl ValueImageDecoder<'_, '_, '_> {
     fn field(
         &mut self,
         field: &StructuralFieldDeclaration,
