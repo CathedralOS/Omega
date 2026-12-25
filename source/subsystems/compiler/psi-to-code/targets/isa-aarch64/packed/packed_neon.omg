@@ -256,6 +256,34 @@ public machine encode_packed_vector_indexed_mem(
     }
 }
 
+// Mirrors `PackedLoad64ZeroExtendIndexed` (`0xfc60_6800`) and `PackedStore64Indexed` (`0xfc20_6800`).
+public machine encode_packed_vector_indexed_mem_64(
+    is_load: bool8,
+    scale: u8,
+    byte_offset: u32,
+    base: u8,
+    index: u8,
+    vector: u8,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length {
+    let valid_args: bool8 = byte_offset == 0u32 && (scale == 1u8 || scale == 8u8) && base <= 30u8 && index <= 30u8 && vector < 32u8;
+    transition valid_args {
+        false -> fail_at(0u64),
+        true -> {
+            let scale_bit: u32 = match scale == 8u8 {
+                true -> 0x00001000u32,
+                false -> 0u32
+            };
+            let operation: u32 = match is_load {
+                true -> 0xfc606800u32,
+                false -> 0xfc206800u32
+            };
+            push_w(out, 0u64, word_neon_rrr(operation | scale_bit, vector, base, index))
+        }
+    }
+}
+
 public machine encode_packed_128_pair(
     is_load: bool8,
     base: u8,
@@ -275,6 +303,24 @@ public machine encode_packed_128_pair(
             push_w(out, 0u64, operation | (imm7 << 15u32) | ((vec2 as u32) << 10u32) | ((base as u32) << 5u32) | (vec1 as u32))
         },
         false -> fail_at(0u64)
+    }
+}
+
+// Mirrors `PackedStore128Pair { streaming: true, .. }` (`STNP` `0xac00_0000`).
+public machine encode_packed_128_pair_streaming(
+    base: u8,
+    vec1: u8,
+    vec2: u8,
+    byte_offset: u32,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length {
+    transition base <= 30u8 && vec1 < 32u8 && vec2 < 32u8 && (byte_offset % 16u32) == 0u32 && byte_offset <= 1008u32 {
+        false -> fail_at(0u64),
+        true -> {
+            let imm7: u32 = byte_offset / 16u32;
+            push_w(out, 0u64, 0xac000000u32 | (imm7 << 15u32) | ((vec2 as u32) << 10u32) | ((base as u32) << 5u32) | (vec1 as u32))
+        }
     }
 }
 

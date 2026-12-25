@@ -1061,3 +1061,113 @@ public machine encode_packed_mem_shift_bytes(
         _ -> fail_at(0u64)
     }
 }
+
+// ---------------------------------------------------------------------------
+// Memory-form widening multiply / multiply-add (`PackedMulHigh*`, `PackedMulAdd*`)
+// ---------------------------------------------------------------------------
+
+machine encode_packed_widening_mul_mem(
+    low_op: u32,
+    high_op: u32,
+    combine_op: u32,
+    left_pointer: u8,
+    right_pointer: u8,
+    destination_pointer: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    match left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let s0: |io|::AppendBytesResult = push_word_4(
+                output,
+                0u64,
+                ldr_q(0u32, left_pointer),
+                ldr_q(1u32, right_pointer),
+                |pn|::word_neon_rrr(low_op, 2u8, 0u8, 1u8),
+                |pn|::word_neon_rrr(high_op, 3u8, 0u8, 1u8)
+            );
+            match s0.ok && s0.next_len <= output.length {
+                false -> fail_at(0u64),
+                true -> push_word_2(output, s0.next_len, |pn|::word_neon_rrr(combine_op, 0u8, 2u8, 3u8), str_q(0u32, destination_pointer))
+            }
+        }
+    }
+}
+
+public machine encode_packed_mul_high_i16x8_mem(
+    left_pointer: u8,
+    right_pointer: u8,
+    destination_pointer: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    encode_packed_widening_mul_mem(0x0e60c000u32, 0x4e60c000u32, 0x4e405800u32, left_pointer, right_pointer, destination_pointer, output)
+}
+
+public machine encode_packed_mul_high_u16x8_mem(
+    left_pointer: u8,
+    right_pointer: u8,
+    destination_pointer: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    encode_packed_widening_mul_mem(0x2e60c000u32, 0x6e60c000u32, 0x4e405800u32, left_pointer, right_pointer, destination_pointer, output)
+}
+
+public machine encode_packed_mul_add_words_to_i32x4_mem(
+    left_pointer: u8,
+    right_pointer: u8,
+    destination_pointer: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    encode_packed_widening_mul_mem(0x0e60c000u32, 0x4e60c000u32, 0x4ea0bc00u32, left_pointer, right_pointer, destination_pointer, output)
+}
+
+public machine encode_packed_mul_add_bytes_u8_i8_sat_to_i16x8_mem(
+    left_pointer: u8,
+    right_pointer: u8,
+    destination_pointer: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    match left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let s0: |io|::AppendBytesResult = push_word_4(
+                output,
+                0u64,
+                ldr_q(0u32, left_pointer),
+                ldr_q(1u32, right_pointer),
+                |pn|::word_neon_rr(0x2f08a400u32, 2u8, 0u8), // uxtl  v2.8h, v0.8b
+                |pn|::word_neon_rr(0x0f08a400u32, 3u8, 1u8) // sxtl  v3.8h, v1.8b
+            );
+            match s0.ok && s0.next_len <= output.length {
+                false -> fail_at(0u64),
+                true -> {
+                    let s1: |io|::AppendBytesResult = push_word_4(
+                        output,
+                        s0.next_len,
+                        |pn|::word_neon_rrr(0x4e609c00u32, 2u8, 2u8, 3u8), // mul   v2.8h, v2.8h, v3.8h
+                        |pn|::word_neon_rr(0x6f08a400u32, 3u8, 0u8), // uxtl2 v3.8h, v0.16b
+                        |pn|::word_neon_rr(0x4f08a400u32, 0u8, 1u8), // sxtl2 v0.8h, v1.16b
+                        |pn|::word_neon_rrr(0x4e609c00u32, 3u8, 3u8, 0u8) // mul   v3.8h, v3.8h, v0.8h
+                    );
+                    match s1.ok && s1.next_len <= output.length {
+                        false -> fail_at(0u64),
+                        true ->
+                            push_word_4(
+                                output,
+                                s1.next_len,
+                                |pn|::word_neon_rrr(0x4e401800u32, 0u8, 2u8, 3u8), // uzp1  v0.8h, v2.8h, v3.8h
+                                |pn|::word_neon_rrr(0x4e405800u32, 1u8, 2u8, 3u8), // uzp2  v1.8h, v2.8h, v3.8h
+                                |pn|::word_neon_rrr(0x4e600c00u32, 0u8, 0u8, 1u8), // sqadd v0.8h, v0.8h, v1.8h
+                                str_q(0u32, destination_pointer)
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
