@@ -827,7 +827,6 @@
 76 source/subsystems/compiler/psi/semantics/proofs/bounded/proof/value_equalities/value_equalities.omg
 64 source/subsystems/compiler/psi/semantics/proofs/claims/complete-claims/complete_claims.omg
 64 source/subsystems/compiler/psi/semantics/proofs/claims/theorems/theorems.omg
-108 source/subsystems/compiler/psi/semantics/proofs/mathematical/proof_evidence/abstraction.omg
 100 source/subsystems/compiler/psi/semantics/proofs/mathematical/proof_evidence/signature_and_proof_evidence.omg
 76 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/arena/reduction/terms_and_whnf.omg
 64 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inductive.omg
@@ -848,7 +847,6 @@
 104 source/subsystems/compiler/psi/semantics/references/storage-geometry/reference_storage_geometry.omg
 76 source/subsystems/compiler/psi/semantics/references/suspension-loans/suspension_loans.omg
 80 source/subsystems/compiler/psi/semantics/references/value-identity/value_identity.omg
-108 source/subsystems/compiler/psi/semantics/scalars/leaf-operations/leaf_operations.omg
 72 source/subsystems/compiler/psi/semantics/scalars/observations/arrays/scalar_array.omg
 64 source/subsystems/compiler/psi/semantics/scalars/observations/evaluation-roots/scalar_evaluation_roots.omg
 60 source/subsystems/compiler/psi/semantics/scalars/observations/origins/atomic_update.omg
