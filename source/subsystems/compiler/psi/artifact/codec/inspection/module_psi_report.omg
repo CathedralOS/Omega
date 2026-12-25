@@ -183,6 +183,8 @@ machine inspect_non_scalar_selected_medium(
     metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ReportTierOutcome {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable identities: [|prefix|::IdentitySlot; 32768];
     mutable structural_types: [|structural|::StructuralRow; 256];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 1024];
@@ -1108,6 +1110,8 @@ machine verify_publication_medium(
     bytes: @[u8],
     scratch: @mutable ReopenWorkspace
 ) -> VerifyPubTierOutcome {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable identities: [|prefix|::IdentitySlot; 32768];
     mutable structural_types: [|structural|::StructuralRow; 256];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 1024];
@@ -1343,6 +1347,8 @@ machine reopen_publication_medium(
     selections: u64,
     scratch: @mutable ReopenWorkspace
 ) -> ReopenTierOutcome {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable identities: [|prefix|::IdentitySlot; 32768];
     mutable structural_types: [|structural|::StructuralRow; 256];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 1024];

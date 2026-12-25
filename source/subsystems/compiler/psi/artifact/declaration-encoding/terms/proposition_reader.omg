@@ -57,7 +57,7 @@ public machine read_list_framed_with_scratch(
         transition remaining == 0 {
             true -> |err|::CODEC_OK,
             false -> {
-                let status: u8 = read_framed_with_scratch(reader, bytes, scratch).status;
+                let status: u8 = read_framed_status_with_scratch(reader, bytes, scratch);
                 transition status != |err|::CODEC_OK {
                     true -> status,
                     false -> framed_items(reader, bytes, scratch, remaining - 1)
@@ -124,6 +124,48 @@ machine read_list_canonical(
                     sorted && previous < start && compare_bytes(@bytes[previous..start], @bytes[start..end], 0) != BEFORE ->
                         |err|::CODEC_ERR_NON_CANONICAL_ORDER,
                     _ -> items(reader, bytes, scratch, roots, sorted, start, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+// Fast-path framed proposition check returning `u8` status directly
+// without allocating `Operands` or returning an 80-byte `Statement`.
+public machine read_framed_status_with_scratch(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    scratch: @mutable PropositionScratch
+) -> u8 {
+    let status: u8 = |table|::term_table_begin_min1_into(@mutable scratch.prop_stack, reader, bytes);
+    transition {
+        status != |err|::CODEC_OK -> status,
+        scratch.prop_stack.row_count == 0u32 -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+        _ -> read_framed_rows(reader, bytes, scratch, scratch.prop_stack.row_count)
+    }
+
+    machine read_framed_rows(
+        reader: @mutable |w|::WireReader,
+        bytes: @[u8],
+        scratch: @mutable PropositionScratch,
+        remaining: u32
+    ) -> u8
+        terminates by remaining {
+        let status: u8 = |prop|::decode_proposition_row_framed(
+            reader,
+            bytes,
+            @mutable scratch.prop_stack,
+            @mutable scratch.math_stack,
+            @mutable scratch.scalar_stack
+        );
+        transition status != |err|::CODEC_OK {
+            true -> status,
+            false -> {
+                let pushed: u8 = |table|::term_table_push_row(@mutable scratch.prop_stack);
+                transition {
+                    pushed != |err|::CODEC_OK -> pushed,
+                    remaining > 1u32 -> read_framed_rows(reader, bytes, scratch, remaining - 1u32),
+                    _ -> |table|::term_table_finish_single_root(@scratch.prop_stack)
                 }
             }
         }

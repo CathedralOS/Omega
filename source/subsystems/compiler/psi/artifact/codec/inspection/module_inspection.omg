@@ -171,6 +171,8 @@ machine close_for_execution_medium(
     machines: @mutable [|catalog|::MachineEntryRow]
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 1024];
     mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; 1024];
     mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; 1024];
@@ -226,6 +228,8 @@ machine close_for_execution_large(
     machines: @mutable [|catalog|::MachineEntryRow]
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
     mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
     mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
@@ -573,6 +577,8 @@ machine close_read_medium(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 1024];
     mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; 128];
     mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; 1024];
@@ -628,6 +634,8 @@ machine close_read_large(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
     mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
     mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
@@ -1156,6 +1164,8 @@ machine close_summary_indexed_medium(
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 1024];
     mutable structural_types: [|structural|::StructuralRow; 256];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 1024];
@@ -1211,6 +1221,8 @@ machine close_summary_indexed_large(
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
     mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
@@ -1752,7 +1764,7 @@ machine close_module_contracts_medium(
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
     mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = count;
+    cold_frame_guard[0] = artifact.length;
     mutable declaration_contracts: [|callable_contract|::MachineContractSummary; 1024];
     close_module_with_contracts(
         artifact,
@@ -1811,7 +1823,7 @@ machine close_module_contracts_large(
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
     mutable cold_frame_guard: [u64; 513];
-    cold_frame_guard[0] = count;
+    cold_frame_guard[0] = artifact.length;
     mutable declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
     close_module_with_contracts(
         artifact,
@@ -2305,6 +2317,8 @@ public machine validate_attached_publication(
         calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
         machine_rows: @[|catalog|::MachineEntryRow]
     ) -> bool8 {
+        mutable cold_frame_guard: [u64; 513];
+        cold_frame_guard[0] = counts.machine_count;
         mutable entry: [u32; 256];
         mutable calling: [u32; |catalog|::MAX_CALLING_POLICY_REQUESTS];
         mutable known: [u64; |catalog|::MAX_MACHINES];

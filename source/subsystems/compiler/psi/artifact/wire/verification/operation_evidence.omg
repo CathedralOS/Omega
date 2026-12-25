@@ -198,7 +198,7 @@ machine read_payload_framed(
     proof_scratch: @mutable |contracts|::ProofFramedScratch
 ) -> u8 {
     let start: u64 = reader.offset;
-    let goal: u8 = |tables|::read_framed_with_scratch(reader, bytes, @mutable proof_scratch.prop).status;
+    let goal: u8 = |tables|::read_framed_status_with_scratch(reader, bytes, @mutable proof_scratch.prop);
     let end: u64 = reader.offset;
     let assumptions: |wire|::ReadU64Result = match goal == |codec|::CODEC_OK {
         true -> |tables|::read_list_framed_with_scratch(reader, bytes, @mutable proof_scratch.prop),

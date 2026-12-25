@@ -2,6 +2,7 @@
 
 use error.omg as err;
 use wire.omg as w;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 // --- Capacity scalar postorder node tags (`content_projections.rs`) ---
 
@@ -48,6 +49,93 @@ public data TakeTwoHandlesResult [copy] {
 
 // Initializes a caller-owned `TermTableStack` in place without zeroing
 // the unread tail of `handles[len..]` or returning the 1 KiB struct by value.
+// Fast-path table header decode for 1-byte minimum row tables (zero division).
+public machine term_table_begin_min1_into(
+    st: @mutable TermTableStack,
+    rd: @mutable |w|::WireReader,
+    input: @[u8]
+) -> u8 {
+    st.row_count = 0u32;
+    st.current_row = 0u32;
+    st.len = 0u64;
+    let byte_offset: u64 = rd.offset;
+    transition byte_offset <= input.length && 4u64 <= input.length - byte_offset {
+        false -> |err|::CODEC_ERR_UNEXPECTED_END,
+        true -> {
+            let raw_count: u32 = |byte_obs|::load_u32_le(input, byte_offset);
+            let next_offset: u64 = byte_offset + 4u64;
+            rd.offset = next_offset;
+            transition (raw_count as u64) > input.length - next_offset {
+                true -> |err|::CODEC_ERR_UNEXPECTED_END,
+                false -> {
+                    st.row_count = raw_count;
+                    |err|::CODEC_OK
+                }
+            }
+        }
+    }
+}
+
+public machine term_table_take_one_status(
+    st: @mutable TermTableStack,
+    rd: @mutable |w|::WireReader,
+    input: @[u8]
+) -> u8 {
+    let cur_len: u64 = st.len;
+    let byte_offset: u64 = rd.offset;
+    transition byte_offset <= input.length && 4u64 <= input.length - byte_offset {
+        false -> |err|::CODEC_ERR_UNEXPECTED_END,
+        true -> {
+            let handle_value: u32 = |byte_obs|::load_u32_le(input, byte_offset);
+            rd.offset = byte_offset + 4u64;
+            transition {
+                handle_value >= st.current_row -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
+                cur_len == 0u64 || cur_len > TERM_STACK_CAP -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                st.handles[cur_len - 1u64] != handle_value -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                _ -> {
+                    st.len = cur_len - 1u64;
+                    |err|::CODEC_OK
+                }
+            }
+        }
+    }
+}
+
+public machine term_table_take_two_status(
+    st: @mutable TermTableStack,
+    rd: @mutable |w|::WireReader,
+    input: @[u8]
+) -> u8 {
+    let cur_len: u64 = st.len;
+    let left_offset: u64 = rd.offset;
+    transition left_offset <= input.length && 4u64 <= input.length - left_offset {
+        false -> |err|::CODEC_ERR_UNEXPECTED_END,
+        true -> {
+            let left_value: u32 = |byte_obs|::load_u32_le(input, left_offset);
+            let right_offset: u64 = left_offset + 4u64;
+            rd.offset = right_offset;
+            transition {
+                left_value >= st.current_row -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
+                cur_len < 2u64 || cur_len > TERM_STACK_CAP -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                st.handles[cur_len - 2u64] != left_value -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                input.length < 4u64 || right_offset > input.length - 4u64 -> |err|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    let right_value: u32 = |byte_obs|::load_u32_le(input, right_offset);
+                    rd.offset = right_offset + 4u64;
+                    transition {
+                        right_value >= st.current_row -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
+                        st.handles[cur_len - 1u64] != right_value -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                        _ -> {
+                            st.len = cur_len - 2u64;
+                            |err|::CODEC_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine term_table_begin_into(
     st: @mutable TermTableStack,
     rd: @mutable |w|::WireReader,
