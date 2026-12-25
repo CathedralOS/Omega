@@ -161,6 +161,32 @@ machine strip_cr(
     }
 }
 
+machine valid_member_line(
+    line: @[u8]
+) -> bool8
+    reaches none {
+    transition line.length > 7u64 && |byte_buffer|::bytes_starts_with(line, "member ") {
+        false -> false,
+        true ->
+            match |byte_buffer|::bytes_find_from(line, " ", 7u64) {
+                |byte_buffer|::FindOutcome::Missing -> false,
+                |byte_buffer|::FindOutcome::Found { offset } ->
+                    match offset > 7u64 && offset < line.length && offset + 1u64 < line.length && (offset == 8u64 || line[7] != 48u8) {
+                        false -> false,
+                        true ->
+                            match |byte_buffer|::parse_u64(@line[7u64..offset]) {
+                                |byte_buffer|::ParseU64Outcome::Invalid -> false,
+                                |byte_buffer|::ParseU64Outcome::Ok { value as _ } ->
+                                    match |byte_buffer|::bytes_find_from(line, " ", offset + 1u64) {
+                                        |byte_buffer|::FindOutcome::Missing -> true,
+                                        |byte_buffer|::FindOutcome::Found { offset as _ } -> false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 machine check_member_rows(
     bytes: @[u8],
     position: u64
@@ -200,7 +226,7 @@ machine check_member_rows(
         terminates by bytes.length - position
         reaches none {
         let line: @[u8] = strip_cr(@bytes[position..line_end]);
-        transition |byte_buffer|::bytes_starts_with(line, "member ") {
+        transition valid_member_line(line) {
             false -> false,
             true -> check_member_rows(bytes, next_position)
         }
@@ -209,6 +235,14 @@ machine check_member_rows(
 
 public machine parse_omega_compiler_manifest(
     manifest_bytes: @[u8]
+) -> CompilerPin
+    reaches none {
+    parse_closure_manifest(manifest_bytes, true)
+}
+
+public machine parse_closure_manifest(
+    manifest_bytes: @[u8],
+    omega_only: bool8
 ) -> CompilerPin
     reaches none {
     mutable empty_digest: [u8; 64];
@@ -220,7 +254,10 @@ public machine parse_omega_compiler_manifest(
                 true -> {
                     let line0: @[u8] = strip_cr(@manifest_bytes[0..first_nl]);
                     let pos1: u64 = first_nl + 1u64;
-                    match |byte_buffer|::bytes_equal(line0, "EpsilonSourceClosureV1") {
+                    match |byte_buffer|::bytes_equal(line0, "EpsilonSourceClosureV2") || (!omega_only && (|byte_buffer|::bytes_equal(
+                            line0,
+                            "GammaSourceClosureV2"
+                        ) || |byte_buffer|::bytes_equal(line0, "DeltaSourceClosureV2"))) {
                         false -> CompilerPin { ok: false, expected_length: 0u64, digest_hex: empty_digest },
                         true ->
                             match |byte_buffer|::bytes_find_from(manifest_bytes, "\n", pos1) {
@@ -285,7 +322,7 @@ public machine require_compiler_identity(
                             transition read_outcome {
                                 |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
                                     |byte_buffer|::buffer_close(move kept_buffer);
-                                    write_stderr_slice("D manifest: read failed\n");
+                                    write_stderr_slice("Omega compiler manifest: read failed\n");
                                     false
                                 },
                                 |source_lib|::ReadFileOutcome::Ok { buffer as manifest_buffer } -> {
@@ -299,10 +336,10 @@ public machine require_compiler_identity(
                                             let pin: CompilerPin = parse_omega_compiler_manifest(@manifest_raw[0..manifest_buffer.length]);
                                             let ok: bool8 = match pin.ok {
                                                 false -> {
-                                                    write_stderr_slice("D manifest: malformed packed identity\n");
+                                                    write_stderr_slice("Omega compiler manifest: malformed packed identity\n");
                                                     false
                                                 },
-                                                true -> require_identity("D", compiler_bytes, pin.expected_length, @pin.digest_hex[..])
+                                                true -> require_identity("Omega compiler", compiler_bytes, pin.expected_length, @pin.digest_hex[..])
                                             };
                                             |byte_buffer|::buffer_close(move manifest_buffer);
                                             ok

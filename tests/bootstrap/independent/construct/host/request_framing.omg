@@ -1,3 +1,4 @@
+use {gate_lib}/identity.omg;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {compiler_cases}/sha256_stream.omg;
 use {compiler_cases}/sources.omg as source_lib;
@@ -259,6 +260,8 @@ public machine pack_source_closure(
                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
                                 },
                                 true -> {
+                                    let prefix_length: u64 = output.length;
+                                    let pin: |identity|::CompilerPin = |identity|::parse_closure_manifest(@manifest_backing[0..man_len], false);
                                     let read_outcome: |buffer_lib|::BufferGrowOutcome = blocks? parse_closure_lines(
                                         manifest_dir,
                                         @manifest_backing[0..man_len],
@@ -268,7 +271,24 @@ public machine pack_source_closure(
                                     );
                                     |buffer_lib|::buffer_close(move manifest_buffer);
                                     |buffer_lib|::buffer_close(move path_buffer);
-                                    move read_outcome
+                                    transition read_outcome {
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as packed } -> {
+                                            let raw: @[u8] = |pages|::as_slice::<u8>(@packed.run);
+                                            mutable actual_hex: [u8; 64];
+                                            transition pin.ok && prefix_length <= packed.length && packed.length <= raw.length && packed.length - prefix_length == pin.expected_length {
+                                                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move packed },
+                                                true -> {
+                                                    |sha256_stream|::sha256_hex_slice(@raw[prefix_length..packed.length], @mutable actual_hex);
+                                                    transition |buffer_lib|::bytes_equal(@actual_hex[..], @pin.digest_hex[..]) {
+                                                        true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move packed },
+                                                        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move packed }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -339,83 +359,60 @@ public machine pack_source_closure(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        // Format: member <id> <decimal_len> <sha256_hex> <rel_path>
+        // Each row binds a length and a path. The packed pin covers the stream.
         let tok0_end: u64 = find_space(line, 0u64, line.length);
         let tok1_start: u64 = skip_spaces(line, tok0_end, line.length);
         let tok1_end: u64 = find_space(line, tok1_start, line.length);
         let tok2_start: u64 = skip_spaces(line, tok1_end, line.length);
         let tok2_end: u64 = find_space(line, tok2_start, line.length);
-        let tok3_start: u64 = skip_spaces(line, tok2_end, line.length);
-        let tok3_end: u64 = find_space(line, tok3_start, line.length);
-        let tok4_start: u64 = skip_spaces(line, tok3_end, line.length);
-        let tok4_end: u64 = find_space(line, tok4_start, line.length);
         let valid_tokens: bool8 = tok0_end > 0u64 && |buffer_lib|::bytes_equal(@line[0..tok0_end], "member") && tok1_start < tok1_end && tok2_start < tok2_end
-            && tok3_start < tok3_end && tok4_start < tok4_end;
+            && tok2_end == line.length;
         transition valid_tokens {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
             true ->
-                match |buffer_lib|::parse_u64(@line[tok2_start..tok2_end]) {
+                match |buffer_lib|::parse_u64(@line[tok1_start..tok1_end]) {
                     |buffer_lib|::ParseU64Outcome::Invalid -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
                     |buffer_lib|::ParseU64Outcome::Ok { value as expected_len } -> {
-                        let expected_sha: @[u8] = @line[tok3_start..tok3_end];
-                        let member_rel: @[u8] = @line[tok4_start..tok4_end];
-                        transition |sha256_stream|::is_lower_hex_64(expected_sha) {
-                            false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
-                            true -> {
-                                let member_path_buffer: |buffer_lib|::ByteBuffer = open_empty(256u64);
-                                match join_path_segment(manifest_dir, member_rel, move member_path_buffer) {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                        |buffer_lib|::buffer_close(move kept);
+                        let member_rel: @[u8] = @line[tok2_start..tok2_end];
+                        let member_path_buffer: |buffer_lib|::ByteBuffer = open_empty(256u64);
+                        match join_path_segment(manifest_dir, member_rel, move member_path_buffer) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_member_buffer } -> {
+                                let framed_backing: @[u8] = |pages|::as_slice::<u8>(@full_member_buffer.run);
+                                let fm_len: u64 = full_member_buffer.length;
+                                transition fm_len <= framed_backing.length {
+                                    false -> {
+                                        |buffer_lib|::buffer_close(move full_member_buffer);
                                         |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
                                     },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_member_buffer } -> {
-                                        let framed_backing: @[u8] = |pages|::as_slice::<u8>(@full_member_buffer.run);
-                                        let fm_len: u64 = full_member_buffer.length;
-                                        transition fm_len <= framed_backing.length {
-                                            false -> {
-                                                |buffer_lib|::buffer_close(move full_member_buffer);
+                                    true -> {
+                                        let bytes_init: |buffer_lib|::ByteBuffer = open_empty(expected_len +| 64u64);
+                                        let member_res: |source_lib|::ReadFileOutcome = blocks? |process_lib|::read_host_file_exact(
+                                            @framed_backing[0..fm_len],
+                                            move bytes_init
+                                        );
+                                        |buffer_lib|::buffer_close(move full_member_buffer);
+                                        match move member_res {
+                                            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                                |buffer_lib|::buffer_close(move kept);
                                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
                                             },
-                                            true -> {
-                                                let bytes_init: |buffer_lib|::ByteBuffer = open_empty(expected_len +| 64u64);
-                                                let member_res: |source_lib|::ReadFileOutcome = blocks? |process_lib|::read_host_file_exact(
-                                                    @framed_backing[0..fm_len],
-                                                    move bytes_init
-                                                );
-                                                |buffer_lib|::buffer_close(move full_member_buffer);
-                                                match move member_res {
-                                                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
-                                                        |buffer_lib|::buffer_close(move kept);
+                                            |source_lib|::ReadFileOutcome::Ok { buffer as data_buffer } -> {
+                                                let data_backing: @[u8] = |pages|::as_slice::<u8>(@data_buffer.run);
+                                                let data_len: u64 = data_buffer.length;
+                                                transition data_len == expected_len && data_len <= data_backing.length {
+                                                    false -> {
+                                                        |buffer_lib|::buffer_close(move data_buffer);
                                                         |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
                                                     },
-                                                    |source_lib|::ReadFileOutcome::Ok { buffer as data_buffer } -> {
-                                                        let data_backing: @[u8] = |pages|::as_slice::<u8>(@data_buffer.run);
-                                                        let data_len: u64 = data_buffer.length;
-                                                        transition data_len == expected_len && data_len <= data_backing.length {
-                                                            false -> {
-                                                                |buffer_lib|::buffer_close(move data_buffer);
-                                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
-                                                            },
-                                                            true -> {
-                                                                let data_slice: @[u8] = @data_backing[0..data_len];
-                                                                mutable actual_hex: [u8; 64];
-                                                                |sha256_stream|::sha256_hex_slice(data_slice, @mutable actual_hex);
-                                                                transition |buffer_lib|::bytes_equal(@actual_hex[..], expected_sha) {
-                                                                    false -> {
-                                                                        |buffer_lib|::buffer_close(move data_buffer);
-                                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
-                                                                    },
-                                                                    true -> {
-                                                                        let out_res: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(
-                                                                            move output,
-                                                                            data_slice
-                                                                        );
-                                                                        |buffer_lib|::buffer_close(move data_buffer);
-                                                                        move out_res
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
+                                                    true -> {
+                                                        let data_slice: @[u8] = @data_backing[0..data_len];
+                                                        let out_res: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move output, data_slice);
+                                                        |buffer_lib|::buffer_close(move data_buffer);
+                                                        move out_res
                                                     }
                                                 }
                                             }

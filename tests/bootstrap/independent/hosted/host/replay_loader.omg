@@ -618,9 +618,9 @@ public machine pack_sources_manifest(
         trimmed_line: @[u8]
     ) -> bool8
         reaches none {
-        |buffer_lib|::bytes_equal(trimmed_line, "EpsilonSourceClosureV1") || |buffer_lib|::bytes_equal(trimmed_line, "DeltaSourceClosureV1") || |buffer_lib|::bytes_equal(
+        |buffer_lib|::bytes_equal(trimmed_line, "EpsilonSourceClosureV2") || |buffer_lib|::bytes_equal(trimmed_line, "DeltaSourceClosureV2") || |buffer_lib|::bytes_equal(
             trimmed_line,
-            "GammaSourceClosureV1"
+            "GammaSourceClosureV2"
         )
     }
 

@@ -29,8 +29,8 @@ host-generated definitions, with no new checker primitive.
 
 Packing the closure yields 3,408 lines / 130,363 bytes (SHA-256
 `632871b5c22c22a0ba397ad4dc6054af797a364f789570e6b25be08840b41ddf`). The manifest
-is 5,536 bytes (SHA-256
-`f93d98315b2197d81babcc8b3345a1df0e4eb219bf7e5c3288132ec2d3fe2e5d`).
+is 1,457 bytes (SHA-256
+`43a31b73b0a722546ef87059a75929fb91c4d29b555756004d1131dbe8c51e69`).
 `tests/bootstrap/proofs/sources_env.sh` checks both hashes on every assembly;
 the [archived identity tests](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/proofs-identity.sh)
 record refusal cases. A hash verifies source bytes, not theory authenticity.
@@ -219,9 +219,7 @@ checked-in literal emitters, matching the independent package byte-for-byte.
 
 A complete theory is not a complete certificate: the owner must still fix the
 raw source and tape, reconstruct the proposition, and verify an explicit proof
-within the chosen resource budget. See
-[TASKS_BOOTSTRAP.md](../../../../TASKS_BOOTSTRAP.md) for the feasibility
-blocker. Generic formation checks every declaration and clause (including unused
+within the chosen resource budget. Generic formation checks every declaration and clause (including unused
 ones), and finite derivations test lexical, nibble, word, counter, and ordering
 equations against independent literals; these support source audit without
 proving the full Beta root.

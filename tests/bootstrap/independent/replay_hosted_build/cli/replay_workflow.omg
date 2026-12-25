@@ -3786,10 +3786,10 @@ machine pack_manifest_under_root(
                     false -> blocks? append_lines(source_root, manifest_dir, manifest_bytes, next_cursor, move accumulated),
                     true -> {
                         let trimmed: @[u8] = @line_slice[start_pos..end_pos];
-                        let skip_header: bool8 = trimmed[0] == 35u8 || |buffer_lib|::bytes_equal(trimmed, "EpsilonSourceClosureV1") || |buffer_lib|::bytes_equal(
+                        let skip_header: bool8 = trimmed[0] == 35u8 || |buffer_lib|::bytes_equal(trimmed, "EpsilonSourceClosureV2") || |buffer_lib|::bytes_equal(
                             trimmed,
-                            "DeltaSourceClosureV1"
-                        ) || |buffer_lib|::bytes_equal(trimmed, "GammaSourceClosureV1");
+                            "DeltaSourceClosureV2"
+                        ) || |buffer_lib|::bytes_equal(trimmed, "GammaSourceClosureV2");
                         match skip_header {
                             true -> blocks? append_lines(source_root, manifest_dir, manifest_bytes, next_cursor, move accumulated),
                             false -> {

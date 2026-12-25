@@ -12,10 +12,9 @@ no packages, heap, proof language, dependent types, or ambient host services.
 ## 1. Source and judgments
 
 The compiler receives an Epsilon source closure as one finite byte sequence.
-Package resolution and file collection happen beforehand: the caller records
-each file's stable ID, byte length, and SHA-256 hash, then concatenates the
-files in stable ID order. File paths are for diagnostics only, not Epsilon names
-or namespaces.
+The caller resolves the files, checks their declared lengths, and concatenates
+them in manifest order. It verifies the resulting byte count and SHA-256 before
+invoking the compiler. Paths have no effect on Epsilon names or namespaces.
 
 Epsilon defines two semantic functions:
 

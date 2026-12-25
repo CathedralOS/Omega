@@ -452,11 +452,7 @@ machine load_support_inventory(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as manifest_ready } -> {
                         let man_raw: @[u8] = |pages|::as_slice::<u8>(@manifest_ready.run);
                         let man_length: u64 = |bytes_mod|::min_u64(manifest_ready.length, man_raw.length);
-                        let first_line_end: u64 = |composition_mod|::line_end_offset(@man_raw[0..man_length], 0u64);
-                        let start_offset: u64 = match first_line_end < man_length {
-                            true -> first_line_end + 1u64,
-                            false -> man_length
-                        };
+                        let start_offset: u64 = |bytes_mod|::min_u64(man_length, |composition_mod|::first_member_offset(@man_raw[0..man_length]));
                         mutable inventory: SupportInventory = blocks? loop_manifest_rows(
                             repo_root,
                             @man_raw[0..man_length],
@@ -469,6 +465,11 @@ machine load_support_inventory(
                             move support_buf,
                             move adapter_buf,
                             move construction_buf
+                        );
+                        let support: @[u8] = |pages|::as_slice::<u8>(@inventory.support.run);
+                        inventory.ok = inventory.ok && inventory.support.length <= support.length && |composition_mod|::verify_packed_manifest(
+                            @man_raw[0..man_length],
+                            @support[0..inventory.support.length]
                         );
                         |bytes_mod|::buffer_close(move manifest_ready);
                         move inventory
@@ -516,8 +517,7 @@ machine load_support_inventory(
                 };
                 let line_clean: @[u8] = |composition_mod|::strip_trailing_cr(@manifest_text[cursor..line_end]);
                 let row: |composition_mod|::ManifestRow = |composition_mod|::parse_manifest_row(line_clean);
-                match row.valid && row.name_start <= line_clean.length && row.name_len <= line_clean.length - row.name_start && row.digest_start <= line_clean.length
-                        && row.digest_len <= line_clean.length - row.digest_start {
+                match row.valid && row.name_start <= line_clean.length && row.name_len <= line_clean.length - row.name_start {
                     false ->
                         blocks? loop_manifest_rows(
                             repo_root,
@@ -534,14 +534,12 @@ machine load_support_inventory(
                         ),
                     true -> {
                         let name_slice: @[u8] = @line_clean[row.name_start..row.name_start + row.name_len];
-                        let digest_slice: @[u8] = @line_clean[row.digest_start..row.digest_start + row.digest_len];
                         blocks? append_support_member(
                             repo_root,
                             manifest_text,
                             next_cursor,
                             member_index,
                             row.size,
-                            digest_slice,
                             name_slice,
                             first_member_length,
                             second_member_length,
@@ -562,7 +560,6 @@ machine load_support_inventory(
         next_cursor: u64,
         member_index: u64,
         expected_size: u64,
-        expected_digest: @[u8],
         member_name: @[u8],
         first_member_length: u64,
         second_member_length: u64,
@@ -628,7 +625,6 @@ machine load_support_inventory(
                                             next_cursor,
                                             member_index,
                                             expected_size,
-                                            expected_digest,
                                             first_member_length,
                                             second_member_length,
                                             first_three_length,
@@ -652,7 +648,6 @@ machine load_support_inventory(
         next_cursor: u64,
         member_index: u64,
         expected_size: u64,
-        expected_digest: @[u8],
         first_member_length: u64,
         second_member_length: u64,
         first_three_length: u64,
@@ -693,7 +688,7 @@ machine load_support_inventory(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as member_buf } -> {
                         let m_raw: @[u8] = |pages|::as_slice::<u8>(@member_buf.run);
                         let m_length: u64 = |bytes_mod|::min_u64(member_buf.length, m_raw.length);
-                        let valid_member: bool8 = |composition_mod|::verify_member_bytes(@m_raw[0..m_length], expected_size, expected_digest);
+                        let valid_member: bool8 = m_length == expected_size;
                         match valid_member {
                             false -> {
                                 |bytes_mod|::buffer_close(move member_buf);

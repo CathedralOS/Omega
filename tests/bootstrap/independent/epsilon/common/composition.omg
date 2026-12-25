@@ -1,5 +1,5 @@
 // Materialize Delta sources declared by the Epsilon compiler and verify
-// source-closure manifests (`composition.py` + `compiled.py:pack` parity).
+// source-closure manifests for both filesystem and packed evaluator inputs.
 
 use bytes.omg as byte_buffer;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
@@ -59,8 +59,6 @@ public machine parse_rejected_observation(
 public data ManifestRow [copy] {
     valid: bool8;
     size: u64;
-    digest_start: u64;
-    digest_len: u64;
     name_start: u64;
     name_len: u64;
 }
@@ -142,56 +140,113 @@ public machine strip_trailing_cr(
     }
 }
 
-machine is_ignorable_manifest_line(
-    line: @[u8]
-) -> bool8
-    reaches none {
-    let trimmed_start: u64 = skip_ws(line, 0u64);
-    trimmed_start >= line.length || line[trimmed_start] == 35u8
-}
-
 public machine parse_manifest_row(
     line: @[u8]
 ) -> ManifestRow
     reaches none {
-    let invalid: ManifestRow = ManifestRow {
-        valid: false,
-        size: 0u64,
-        digest_start: 0u64,
-        digest_len: 0u64,
-        name_start: 0u64,
-        name_len: 0u64
-    };
-    let s0: u64 = skip_ws(line, 0u64);
-    let e0: u64 = skip_non_ws(line, s0);
-    let s1: u64 = skip_ws(line, e0);
-    let e1: u64 = skip_non_ws(line, s1);
-    let s2: u64 = skip_ws(line, e1);
-    let e2: u64 = skip_non_ws(line, s2);
-    let s3: u64 = skip_ws(line, e2);
-    let e3: u64 = skip_non_ws(line, s3);
-    let s4: u64 = skip_ws(line, e3);
-    let e4: u64 = skip_non_ws(line, s4);
-    let tail: u64 = skip_ws(line, e4);
-    transition s0 < e0 && s1 < e1 && s2 < e2 && s3 < e3 && s4 < e4 && tail == line.length {
+    let invalid: ManifestRow = ManifestRow { valid: false, size: 0u64, name_start: 0u64, name_len: 0u64 };
+    let end: u64 = skip_non_ws(line, |byte_buffer|::min_u64(7u64, line.length));
+    transition line.length > 7u64 && |byte_buffer|::bytes_starts_with(line, "member ") && end > 7u64 && end < line.length && line[end] == 32u8
+            && end + 1u64 < line.length && skip_non_ws(line, end + 1u64) == line.length && (line[7] != 48u8 || end == 8u64) {
         false -> invalid,
         true ->
-            match |byte_buffer|::parse_u64_decimal(@line[s2..e2]) {
+            match |byte_buffer|::parse_u64_decimal(@line[7u64..end]) {
                 |byte_buffer|::ParseU64Outcome::Invalid -> invalid,
                 |byte_buffer|::ParseU64Outcome::Ok { value as expected_size } ->
                     ManifestRow {
                         valid: true,
                         size: expected_size,
-                        digest_start: s3,
-                        digest_len: e3 - s3,
-                        name_start: s4,
-                        name_len: e4 - s4
+                        name_start: end + 1u64,
+                        name_len: line.length - end - 1u64
                     }
             }
     }
 }
 
-public machine verify_member_bytes(
+public machine first_member_offset(
+    manifest: @[u8]
+) -> u64
+    reaches none {
+    let version_end: u64 = line_end_offset(manifest, 0u64);
+    let pin_start: u64 = |byte_buffer|::min_u64(manifest.length, version_end +| 1u64);
+    |byte_buffer|::min_u64(manifest.length, line_end_offset(manifest, pin_start) +| 1u64)
+}
+
+machine verify_pin(
+    manifest: @[u8],
+    packed: @[u8]
+) -> bool8
+    reaches none {
+    let version_end: u64 = line_end_offset(manifest, 0u64);
+    transition version_end < manifest.length {
+        false -> false,
+        true -> {
+            let version: @[u8] = strip_trailing_cr(@manifest[0..version_end]);
+            let pin_start: u64 = version_end + 1u64;
+            let pin_end: u64 = line_end_offset(manifest, pin_start);
+            match pin_start <= pin_end && pin_end <= manifest.length && (|byte_buffer|::bytes_equal(version, "GammaSourceClosureV2") || |byte_buffer|::bytes_equal(
+                    version,
+                    "DeltaSourceClosureV2"
+                ) || |byte_buffer|::bytes_equal(version, "EpsilonSourceClosureV2")) {
+                false -> false,
+                true -> {
+                    let pin: @[u8] = strip_trailing_cr(@manifest[pin_start..pin_end]);
+                    let split: u64 = skip_non_ws(pin, |byte_buffer|::min_u64(9u64, pin.length));
+                    match split > 9u64 && split < pin.length && |byte_buffer|::bytes_starts_with(pin, "# packed ") && pin[split] == 32u8 && (pin[9] != 48u8
+                            || split == 10u64) {
+                        false -> false,
+                        true ->
+                            match |byte_buffer|::parse_u64_decimal(@pin[9u64..split]) {
+                                |byte_buffer|::ParseU64Outcome::Invalid -> false,
+                                |byte_buffer|::ParseU64Outcome::Ok { value as size } -> verify_packed_bytes(packed, size, @pin[split + 1u64..pin.length])
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_packed_manifest(
+    manifest: @[u8],
+    packed: @[u8]
+) -> bool8
+    reaches none {
+    let first_row: u64 = first_member_offset(manifest);
+    transition first_row < manifest.length && verify_pin(manifest, packed) {
+        true -> step_verify(manifest, first_row, packed, 0u64),
+        false -> false
+    }
+
+    machine step_verify(
+        manifest: @[u8],
+        cursor: u64,
+        packed: @[u8],
+        offset: u64
+    ) -> bool8
+        requires cursor <= manifest.length && offset <= packed.length
+        terminates by manifest.length - cursor
+        reaches none {
+        transition cursor >= manifest.length {
+            true -> offset == packed.length,
+            false -> {
+                let end_pos: u64 = line_end_offset(manifest, cursor);
+                let next_cursor: u64 = match end_pos < manifest.length {
+                    true -> end_pos + 1u64,
+                    false -> manifest.length
+                };
+                let line: @[u8] = strip_trailing_cr(@manifest[cursor..end_pos]);
+                let row: ManifestRow = parse_manifest_row(line);
+                match row.valid && row.size <= packed.length - offset {
+                    false -> false,
+                    true -> step_verify(manifest, next_cursor, packed, offset + row.size)
+                }
+            }
+        }
+    }
+}
+
+machine verify_packed_bytes(
     bytes: @[u8],
     expected_size: u64,
     expected_digest_hex: @[u8]
@@ -208,7 +263,7 @@ public machine verify_member_bytes(
 }
 
 // Pack a `.sources` manifest (optionally prepending `prefix_rel`) into `output`,
-// checking every member's exact byte size and SHA-256 digest.
+// checking the packed identity over just the member bytes.
 public machine pack_manifest(
     repo_root: @[u8],
     manifest_rel: @[u8],
@@ -345,14 +400,27 @@ public machine pack_manifest(
         let m_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_m.run);
         let m_len: u64 = |byte_buffer|::min_u64(loaded_m.length, m_raw.length);
         let m_slice: @[u8] = @m_raw[0..m_len];
-        let header_end: u64 = line_end_offset(m_slice, 0u64);
-        let first_row: u64 = match header_end < m_slice.length {
-            true -> header_end + 1u64,
-            false -> m_slice.length
-        };
+        let first_row: u64 = |byte_buffer|::min_u64(first_member_offset(m_slice), m_slice.length);
+        let prefix_length: u64 = output.length;
         let res: |byte_buffer|::BufferGrowOutcome = blocks? step_rows(repo_root, manifest_dir, m_slice, first_row, move output, move path_buf, move scratch);
-        |byte_buffer|::buffer_close(move loaded_m);
-        res
+        transition res {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |byte_buffer|::buffer_close(move loaded_m);
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept }
+            },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as full } -> {
+                let raw: @[u8] = |pages|::as_slice::<u8>(@full.run);
+                let valid: bool8 = prefix_length <= full.length && full.length <= raw.length && verify_packed_manifest(
+                    m_slice,
+                    @raw[prefix_length..full.length]
+                );
+                |byte_buffer|::buffer_close(move loaded_m);
+                match valid {
+                    true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move full },
+                    false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move full }
+                }
+            }
+        }
     }
 
     machine step_rows(
@@ -383,65 +451,58 @@ public machine pack_manifest(
                     false -> m_slice.length
                 };
                 let line: @[u8] = strip_trailing_cr(@m_slice[cursor..end_pos]);
-                match is_ignorable_manifest_line(line) {
-                    true -> blocks? step_rows(repo_root, manifest_dir, m_slice, next_cursor, move output, move path_buf, move scratch),
+                let row: ManifestRow = parse_manifest_row(line);
+                match row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start {
                     false -> {
-                        let row: ManifestRow = parse_manifest_row(line);
-                        match row.valid && row.digest_start <= line.length && row.digest_len <= line.length - row.digest_start && row.name_start <= line.length
-                                && row.name_len <= line.length - row.name_start {
-                            false -> {
-                                |byte_buffer|::buffer_close(move path_buf);
+                        |byte_buffer|::buffer_close(move path_buf);
+                        |byte_buffer|::buffer_close(move scratch);
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    true -> {
+                        let name: @[u8] = @line[row.name_start..row.name_start + row.name_len];
+                        match join_three_paths(repo_root, manifest_dir, name, move path_buf) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_p } -> {
+                                |byte_buffer|::buffer_close(move kept_p);
                                 |byte_buffer|::buffer_close(move scratch);
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                             },
-                            true -> {
-                                let name: @[u8] = @line[row.name_start..row.name_start + row.name_len];
-                                let digest_hex: @[u8] = @line[row.digest_start..row.digest_start + row.digest_len];
-                                match join_three_paths(repo_root, manifest_dir, name, move path_buf) {
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_p } -> {
-                                        |byte_buffer|::buffer_close(move kept_p);
-                                        |byte_buffer|::buffer_close(move scratch);
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as member_path } -> {
+                                let mp_raw: @[u8] = |pages|::as_slice::<u8>(@member_path.run);
+                                let mp_len: u64 = |byte_buffer|::min_u64(member_path.length, mp_raw.length);
+                                match blocks? |byte_buffer|::read_file_exact(@mp_raw[0..mp_len], move scratch) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_s } -> {
+                                        |byte_buffer|::buffer_close(move kept_s);
+                                        |byte_buffer|::buffer_close(move member_path);
                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                     },
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as member_path } -> {
-                                        let mp_raw: @[u8] = |pages|::as_slice::<u8>(@member_path.run);
-                                        let mp_len: u64 = |byte_buffer|::min_u64(member_path.length, mp_raw.length);
-                                        match blocks? |byte_buffer|::read_file_exact(@mp_raw[0..mp_len], move scratch) {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_s } -> {
-                                                |byte_buffer|::buffer_close(move kept_s);
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_member } -> {
+                                        let mem_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_member.run);
+                                        let mem_len: u64 = |byte_buffer|::min_u64(loaded_member.length, mem_raw.length);
+                                        let mem_slice: @[u8] = @mem_raw[0..mem_len];
+                                        match mem_slice.length == row.size {
+                                            false -> {
+                                                |byte_buffer|::buffer_close(move loaded_member);
                                                 |byte_buffer|::buffer_close(move member_path);
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                             },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_member } -> {
-                                                let mem_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_member.run);
-                                                let mem_len: u64 = |byte_buffer|::min_u64(loaded_member.length, mem_raw.length);
-                                                let mem_slice: @[u8] = @mem_raw[0..mem_len];
-                                                match verify_member_bytes(mem_slice, row.size, digest_hex) {
-                                                    false -> {
+                                            true ->
+                                                match |byte_buffer|::buffer_push_slice(move output, mem_slice) {
+                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> {
                                                         |byte_buffer|::buffer_close(move loaded_member);
                                                         |byte_buffer|::buffer_close(move member_path);
-                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_out }
                                                     },
-                                                    true ->
-                                                        match |byte_buffer|::buffer_push_slice(move output, mem_slice) {
-                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> {
-                                                                |byte_buffer|::buffer_close(move loaded_member);
-                                                                |byte_buffer|::buffer_close(move member_path);
-                                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_out }
-                                                            },
-                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
-                                                                blocks? step_rows(
-                                                                    repo_root,
-                                                                    manifest_dir,
-                                                                    m_slice,
-                                                                    next_cursor,
-                                                                    move next_out,
-                                                                    move member_path,
-                                                                    move loaded_member
-                                                                )
-                                                        }
+                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
+                                                        blocks? step_rows(
+                                                            repo_root,
+                                                            manifest_dir,
+                                                            m_slice,
+                                                            next_cursor,
+                                                            move next_out,
+                                                            move member_path,
+                                                            move loaded_member
+                                                        )
                                                 }
-                                            }
                                         }
                                     }
                                 }
@@ -568,6 +629,52 @@ public machine compose(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
+    transition has_packed {
+        true -> blocks? compose_packed(repo_root, parts_rel, packed_evaluator, has_generated, generated, has_driver, driver, move output),
+        false ->
+            match |byte_buffer|::buffer_open(4096u64) {
+                |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+                |byte_buffer|::BufferOpenOutcome::Ok { buffer as empty } ->
+                    match blocks? load_evaluator_closure(repo_root, move empty) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |byte_buffer|::buffer_close(move kept);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded } -> {
+                            let raw: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
+                            let result: |byte_buffer|::BufferGrowOutcome = blocks? compose_packed(
+                                repo_root,
+                                parts_rel,
+                                @raw[0..|byte_buffer|::min_u64(loaded.length, raw.length)],
+                                has_generated,
+                                generated,
+                                has_driver,
+                                driver,
+                                move output
+                            );
+                            |byte_buffer|::buffer_close(move loaded);
+                            move result
+                        }
+                    }
+            }
+    }
+}
+
+machine compose_packed(
+    repo_root: @[u8],
+    parts_rel: @[u8],
+    packed_evaluator: @[u8],
+    has_generated: bool8,
+    generated: @[u8],
+    has_driver: bool8,
+    driver: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
     mutable active_out: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active_out);
     transition |byte_buffer|::buffer_open(4096u64) {
@@ -597,7 +704,6 @@ public machine compose(
                                     blocks? run_compose(
                                         repo_root,
                                         parts_rel,
-                                        has_packed,
                                         packed_evaluator,
                                         has_generated,
                                         generated,
@@ -617,7 +723,6 @@ public machine compose(
     machine run_compose(
         repo_root: @[u8],
         parts_rel: @[u8],
-        has_packed: bool8,
         packed_evaluator: @[u8],
         has_generated: bool8,
         generated: @[u8],
@@ -634,7 +739,7 @@ public machine compose(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let verified: ManifestVerifyOutcome = blocks? read_and_verify_manifest(repo_root, has_packed, packed_evaluator, move manifest_buf, move path_buf);
+        let verified: ManifestVerifyOutcome = blocks? read_and_verify_manifest(repo_root, packed_evaluator, move manifest_buf, move path_buf);
         let ManifestVerifyOutcome {
             ok as manifest_ok,
             manifest_buf as ready_man,
@@ -678,7 +783,6 @@ public machine compose(
                                     @parts_raw[0..parts_len],
                                     0u64,
                                     @man_raw[0..man_len],
-                                    has_packed,
                                     packed_evaluator,
                                     has_generated,
                                     generated,
@@ -700,7 +804,6 @@ public machine compose(
 
     machine read_and_verify_manifest(
         repo_root: @[u8],
-        has_packed: bool8,
         packed_evaluator: @[u8],
         manifest_buf: |byte_buffer|::ByteBuffer,
         path_buf: |byte_buffer|::ByteBuffer
@@ -730,70 +833,13 @@ public machine compose(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_m } ->
                         ManifestVerifyOutcome { ok: false, manifest_buf: move kept_m, path_buf: move ready_p },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_m } -> {
-                        let valid_ok: bool8 = match has_packed {
-                            false -> true,
-                            true -> {
-                                let m_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_m.run);
-                                let m_len: u64 = |byte_buffer|::min_u64(loaded_m.length, m_raw.length);
-                                verify_packed_manifest(@m_raw[0..m_len], packed_evaluator)
-                            }
-                        };
+                        let m_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_m.run);
+                        let m_len: u64 = |byte_buffer|::min_u64(loaded_m.length, m_raw.length);
+                        let valid_ok: bool8 = verify_packed_manifest(@m_raw[0..m_len], packed_evaluator);
                         ManifestVerifyOutcome {
                             ok: valid_ok,
                             manifest_buf: move loaded_m,
                             path_buf: move ready_p
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine verify_packed_manifest(
-        manifest: @[u8],
-        packed: @[u8]
-    ) -> bool8
-        reaches none {
-        let header_end: u64 = line_end_offset(manifest, 0u64);
-        let first_row: u64 = match header_end < manifest.length {
-            true -> header_end + 1u64,
-            false -> manifest.length
-        };
-        step_verify(manifest, first_row, packed, 0u64)
-
-        machine step_verify(
-            manifest: @[u8],
-            cursor: u64,
-            packed: @[u8],
-            offset: u64
-        ) -> bool8
-            requires cursor <= manifest.length && offset <= packed.length
-            terminates by manifest.length - cursor
-            reaches none {
-            transition cursor >= manifest.length {
-                true -> offset == packed.length,
-                false -> {
-                    let end_pos: u64 = line_end_offset(manifest, cursor);
-                    let next_cursor: u64 = match end_pos < manifest.length {
-                        true -> end_pos + 1u64,
-                        false -> manifest.length
-                    };
-                    let line: @[u8] = strip_trailing_cr(@manifest[cursor..end_pos]);
-                    match is_ignorable_manifest_line(line) {
-                        true -> step_verify(manifest, next_cursor, packed, offset),
-                        false -> {
-                            let row: ManifestRow = parse_manifest_row(line);
-                            match row.valid && row.size <= packed.length - offset && row.digest_start <= line.length && row.digest_len <= line.length - row.digest_start {
-                                false -> false,
-                                true -> {
-                                    let slice: @[u8] = @packed[offset..offset + row.size];
-                                    let digest_hex: @[u8] = @line[row.digest_start..row.digest_start + row.digest_len];
-                                    match verify_member_bytes(slice, row.size, digest_hex) {
-                                        false -> false,
-                                        true -> step_verify(manifest, next_cursor, packed, offset + row.size)
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -806,7 +852,6 @@ public machine compose(
         parts: @[u8],
         cursor: u64,
         manifest: @[u8],
-        has_packed: bool8,
         packed_evaluator: @[u8],
         has_generated: bool8,
         generated: @[u8],
@@ -850,7 +895,6 @@ public machine compose(
                                     parts,
                                     next_cursor,
                                     manifest,
-                                    has_packed,
                                     packed_evaluator,
                                     has_generated,
                                     generated,
@@ -883,7 +927,6 @@ public machine compose(
                                                     parts,
                                                     next_cursor,
                                                     manifest,
-                                                    has_packed,
                                                     packed_evaluator,
                                                     has_generated,
                                                     generated,
@@ -910,7 +953,6 @@ public machine compose(
                                                     parts,
                                                     next_cursor,
                                                     manifest,
-                                                    has_packed,
                                                     packed_evaluator,
                                                     has_generated,
                                                     generated,
@@ -931,7 +973,6 @@ public machine compose(
                                                     next_cursor,
                                                     manifest,
                                                     member_name,
-                                                    has_packed,
                                                     packed_evaluator,
                                                     has_generated,
                                                     generated,
@@ -973,7 +1014,6 @@ public machine compose(
                                                                             parts,
                                                                             next_cursor,
                                                                             manifest,
-                                                                            has_packed,
                                                                             packed_evaluator,
                                                                             has_generated,
                                                                             generated,
@@ -1002,7 +1042,6 @@ public machine compose(
         next_parts_cursor: u64,
         manifest: @[u8],
         member_name: @[u8],
-        has_packed: bool8,
         packed_evaluator: @[u8],
         has_generated: bool8,
         generated: @[u8],
@@ -1018,11 +1057,7 @@ public machine compose(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let header_end: u64 = line_end_offset(manifest, 0u64);
-        let first_row: u64 = match header_end < manifest.length {
-            true -> header_end + 1u64,
-            false -> manifest.length
-        };
+        let first_row: u64 = |byte_buffer|::min_u64(first_member_offset(manifest), manifest.length);
         blocks? find_in_manifest(
             repo_root,
             parts,
@@ -1031,7 +1066,6 @@ public machine compose(
             first_row,
             0u64,
             member_name,
-            has_packed,
             packed_evaluator,
             has_generated,
             generated,
@@ -1051,7 +1085,6 @@ public machine compose(
         man_cursor: u64,
         packed_offset: u64,
         member_name: @[u8],
-        has_packed: bool8,
         packed_evaluator: @[u8],
         has_generated: bool8,
         generated: @[u8],
@@ -1080,153 +1113,65 @@ public machine compose(
                     false -> manifest.length
                 };
                 let line: @[u8] = strip_trailing_cr(@manifest[man_cursor..end_pos]);
-                match is_ignorable_manifest_line(line) {
-                    true ->
-                        blocks? find_in_manifest(
-                            repo_root,
-                            parts,
-                            next_parts_cursor,
-                            manifest,
-                            next_man,
-                            packed_offset,
-                            member_name,
-                            has_packed,
-                            packed_evaluator,
-                            has_generated,
-                            generated,
-                            has_driver,
-                            driver,
-                            move output,
-                            move path_buf,
-                            move scratch
-                        ),
+                let row: ManifestRow = parse_manifest_row(line);
+                match row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start {
                     false -> {
-                        let row: ManifestRow = parse_manifest_row(line);
-                        match row.valid && row.name_start <= line.length && row.name_len <= line.length - row.name_start && row.digest_start <= line.length
-                                && row.digest_len <= line.length - row.digest_start {
-                            false -> {
-                                |byte_buffer|::buffer_close(move path_buf);
-                                |byte_buffer|::buffer_close(move scratch);
-                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                            },
-                            true -> {
-                                let row_name: @[u8] = @line[row.name_start..row.name_start + row.name_len];
-                                let digest_hex: @[u8] = @line[row.digest_start..row.digest_start + row.digest_len];
-                                match |byte_buffer|::bytes_equal(row_name, member_name) {
-                                    false ->
-                                        blocks? find_in_manifest(
-                                            repo_root,
-                                            parts,
-                                            next_parts_cursor,
-                                            manifest,
-                                            next_man,
-                                            packed_offset +| row.size,
-                                            member_name,
-                                            has_packed,
-                                            packed_evaluator,
-                                            has_generated,
-                                            generated,
-                                            has_driver,
-                                            driver,
-                                            move output,
-                                            move path_buf,
-                                            move scratch
-                                        ),
+                        |byte_buffer|::buffer_close(move path_buf);
+                        |byte_buffer|::buffer_close(move scratch);
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    true -> {
+                        let row_name: @[u8] = @line[row.name_start..row.name_start + row.name_len];
+                        match |byte_buffer|::bytes_equal(row_name, member_name) {
+                            false ->
+                                blocks? find_in_manifest(
+                                    repo_root,
+                                    parts,
+                                    next_parts_cursor,
+                                    manifest,
+                                    next_man,
+                                    packed_offset +| row.size,
+                                    member_name,
+                                    packed_evaluator,
+                                    has_generated,
+                                    generated,
+                                    has_driver,
+                                    driver,
+                                    move output,
+                                    move path_buf,
+                                    move scratch
+                                ),
+                            true ->
+                                match packed_offset <= packed_evaluator.length && row.size <= packed_evaluator.length - packed_offset {
+                                    false -> {
+                                        |byte_buffer|::buffer_close(move path_buf);
+                                        |byte_buffer|::buffer_close(move scratch);
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                    },
                                     true ->
-                                        match has_packed {
-                                            true ->
-                                                match packed_offset <= packed_evaluator.length && row.size <= packed_evaluator.length - packed_offset {
-                                                    false -> {
-                                                        |byte_buffer|::buffer_close(move path_buf);
-                                                        |byte_buffer|::buffer_close(move scratch);
-                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                                                    },
-                                                    true ->
-                                                        match |byte_buffer|::buffer_push_slice(
-                                                                move output,
-                                                                @packed_evaluator[packed_offset..packed_offset + row.size]
-                                                            ) {
-                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> {
-                                                                |byte_buffer|::buffer_close(move path_buf);
-                                                                |byte_buffer|::buffer_close(move scratch);
-                                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_out }
-                                                            },
-                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
-                                                                blocks? step_parts(
-                                                                    repo_root,
-                                                                    parts,
-                                                                    next_parts_cursor,
-                                                                    manifest,
-                                                                    has_packed,
-                                                                    packed_evaluator,
-                                                                    has_generated,
-                                                                    generated,
-                                                                    has_driver,
-                                                                    driver,
-                                                                    move next_out,
-                                                                    move path_buf,
-                                                                    move scratch
-                                                                )
-                                                        }
-                                                },
-                                            false ->
-                                                match join_three_paths(repo_root, "bootstrap/epsilon/language", member_name, move path_buf) {
-                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_p } -> {
-                                                        |byte_buffer|::buffer_close(move kept_p);
-                                                        |byte_buffer|::buffer_close(move scratch);
-                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                                                    },
-                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as mem_path } -> {
-                                                        let mp_raw: @[u8] = |pages|::as_slice::<u8>(@mem_path.run);
-                                                        let mp_len: u64 = |byte_buffer|::min_u64(mem_path.length, mp_raw.length);
-                                                        match blocks? |byte_buffer|::read_file_exact(@mp_raw[0..mp_len], move scratch) {
-                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_s } -> {
-                                                                |byte_buffer|::buffer_close(move kept_s);
-                                                                |byte_buffer|::buffer_close(move mem_path);
-                                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                                                            },
-                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_mem } -> {
-                                                                let lm_raw: @[u8] = |pages|::as_slice::<u8>(@loaded_mem.run);
-                                                                let lm_len: u64 = |byte_buffer|::min_u64(loaded_mem.length, lm_raw.length);
-                                                                let lm_slice: @[u8] = @lm_raw[0..lm_len];
-                                                                match verify_member_bytes(lm_slice, row.size, digest_hex) {
-                                                                    false -> {
-                                                                        |byte_buffer|::buffer_close(move loaded_mem);
-                                                                        |byte_buffer|::buffer_close(move mem_path);
-                                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                                                                    },
-                                                                    true ->
-                                                                        match |byte_buffer|::buffer_push_slice(move output, lm_slice) {
-                                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> {
-                                                                                |byte_buffer|::buffer_close(move loaded_mem);
-                                                                                |byte_buffer|::buffer_close(move mem_path);
-                                                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_out }
-                                                                            },
-                                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
-                                                                                blocks? step_parts(
-                                                                                    repo_root,
-                                                                                    parts,
-                                                                                    next_parts_cursor,
-                                                                                    manifest,
-                                                                                    has_packed,
-                                                                                    packed_evaluator,
-                                                                                    has_generated,
-                                                                                    generated,
-                                                                                    has_driver,
-                                                                                    driver,
-                                                                                    move next_out,
-                                                                                    move mem_path,
-                                                                                    move loaded_mem
-                                                                                )
-                                                                        }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
+                                        match |byte_buffer|::buffer_push_slice(move output, @packed_evaluator[packed_offset..packed_offset + row.size]) {
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> {
+                                                |byte_buffer|::buffer_close(move path_buf);
+                                                |byte_buffer|::buffer_close(move scratch);
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_out }
+                                            },
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
+                                                blocks? step_parts(
+                                                    repo_root,
+                                                    parts,
+                                                    next_parts_cursor,
+                                                    manifest,
+                                                    packed_evaluator,
+                                                    has_generated,
+                                                    generated,
+                                                    has_driver,
+                                                    driver,
+                                                    move next_out,
+                                                    move path_buf,
+                                                    move scratch
+                                                )
                                         }
                                 }
-                            }
                         }
                     }
                 }

@@ -273,7 +273,7 @@ Support-section coordinates are absolute sealed-input offsets.
 `incomplete_support_section` (code 1) anchors at observed EOF;
 `member_mismatch` (code 2) anchors at the corrupt member's offset. Both return
 a single `Reject` frame with no partial output. Materialization scripts check
-the same member hashes before assembling sealed input.
+each length and the packed support digest before assembling sealed input.
 
 After static checking passes, missing `main` reports coordinate 0 and a wrong
 `main : Bytes -> Bytes` signature anchors at the `main` declaration name.

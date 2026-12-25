@@ -1707,53 +1707,36 @@ machine run_all_seed_construction_checks(
         }
     }
 
-    machine build_manifest_row(
-        role_hash_char: u8,
+    machine build_boundary_rows(
         payload: @[u8],
-        member_spelling: @[u8],
         output: |buffer_lib|::ByteBuffer
     ) -> |buffer_lib|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        mutable repeat_id: [u8; 64];
-        fill_id(@mutable repeat_id[..], role_hash_char, 0u64);
         mutable digest_hex: [u8; 64];
         _ = |stamp_lib|::compute_sha256_hex(payload, @mutable digest_hex);
-        transition |buffer_lib|::buffer_push_two(move output, "member ", @repeat_id[..]) {
+        transition |buffer_lib|::buffer_push_slice(move output, "# packed ") {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_identifier } -> {
-                transition |buffer_lib|::buffer_push_slice(move with_identifier, " ") {
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_length_prefix } -> {
+                transition |buffer_lib|::buffer_push_u64_decimal(move with_length_prefix, payload.length) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_length_prefix } -> {
-                        transition |buffer_lib|::buffer_push_u64_decimal(move with_length_prefix, payload.length) {
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_length } -> {
+                        transition |buffer_lib|::buffer_push_two(move with_length, " ", @digest_hex[..]) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_length } -> {
-                                transition |buffer_lib|::buffer_push_two(move with_length, " ", @digest_hex[..]) {
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_digest } ->
+                                match |buffer_lib|::buffer_push_slice(move with_digest, "\nmember ") {
                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_digest } ->
-                                        |buffer_lib|::buffer_push_two(move with_digest, " ", member_spelling)
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as row } ->
+                                        match |buffer_lib|::buffer_push_u64_decimal(move row, payload.length) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as sized } ->
+                                                |buffer_lib|::buffer_push_slice(move sized, " boundary.gamma")
+                                        }
                                 }
-                            }
                         }
                     }
-                }
-            }
-        }
-
-        machine fill_id(
-            target: @mutable [u8],
-            fill_byte: u8,
-            byte_index: u64
-        )
-            requires byte_index <= target.length
-            terminates by target.length - byte_index
-            reaches none {
-            transition byte_index == target.length {
-                true -> {},
-                false -> {
-                    target [byte_index] = fill_byte;
-                    fill_id(target, fill_byte, byte_index + 1u64)
                 }
             }
         }
@@ -1886,40 +1869,16 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let header: @[u8] = "GammaSourceClosureV1";
-        let crlf: @[u8] = "\r\n";
-        transition build_manifest_row(49u8, " Z", "z.gamma", open_buffer_or_trap(256u64)) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
-                false
-            },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as first_row } -> {
-                transition build_manifest_row(50u8, " A", "a.gamma", open_buffer_or_trap(256u64)) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |buffer_lib|::buffer_close(move kept);
-                        |buffer_lib|::buffer_close(move first_row);
-                        false
-                    },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as second_row } -> {
-                        let first_storage: @[u8] = |pages|::as_slice::<u8>(@first_row.run);
-                        let second_storage: @[u8] = |pages|::as_slice::<u8>(@second_row.run);
-                        let ok: bool8 = first_row.length <= first_storage.length && second_row.length <= second_storage.length && blocks? run_manifest_case_suite(
-                            bootstrap_path,
-                            work_directory,
-                            edited_directory,
-                            members_directory,
-                            header,
-                            crlf,
-                            @first_storage[0..first_row.length],
-                            @second_storage[0..second_row.length]
-                        );
-                        |buffer_lib|::buffer_close(move second_row);
-                        |buffer_lib|::buffer_close(move first_row);
-                        ok
-                    }
-                }
-            }
-        }
+        blocks? run_manifest_case_suite(
+            bootstrap_path,
+            work_directory,
+            edited_directory,
+            members_directory,
+            "GammaSourceClosureV2\r\n# packed 4 bceb3580f34079477dd830974183cda3a8d92692e8b3c47c66aee237f3a8db18",
+            "\r\n",
+            "member 2 z.gamma",
+            "member 2 a.gamma"
+        )
     }
 
     machine run_manifest_text_case(
@@ -2034,7 +1993,7 @@ machine run_all_seed_construction_checks(
                         work_directory,
                         edited_directory,
                         members_directory,
-                        header,
+                        "GammaSourceClosureV2",
                         @boundary_lengths[..],
                         0u64
                     ) {
@@ -2046,7 +2005,7 @@ machine run_all_seed_construction_checks(
                             edited_directory,
                             "stale-digest",
                             join_lines_3(header, first_row, second_row, "\n"),
-                            "member SHA-256 mismatch",
+                            "packed SHA-256 mismatch",
                             false,
                             ""
                         ) && !blocks? join_and_exists_in_subdir(work_directory, "stale-digest", "beta-seed") && blocks? join_and_write_bytes(
@@ -2222,7 +2181,7 @@ machine run_all_seed_construction_checks(
             transition !blocks? join_and_write_bytes(members_directory, "boundary.gamma", payload) {
                 true -> false,
                 false -> {
-                    transition build_manifest_row(49u8, payload, "boundary.gamma", open_buffer_or_trap(256u64)) {
+                    transition build_boundary_rows(payload, open_buffer_or_trap(256u64)) {
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                             |buffer_lib|::buffer_close(move kept);
                             false
@@ -2304,6 +2263,8 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
+        let single: @[u8] = "GammaSourceClosureV2\n# packed 2 800ebffced227625faa5793cdc2ba10fd857fadee94d8e27ba148a31ec1e3852";
+        let duplicate: @[u8] = "GammaSourceClosureV2\n# packed 4 2dea8449d86b0ebacdfa3f963ba13f06cfcd8af5b214793cd8a171f41ff34aa6";
         let base_refusals: bool8 = blocks? check_refused_text(
             bootstrap_path,
             work_directory,
@@ -2321,24 +2282,25 @@ machine run_all_seed_construction_checks(
             work_directory,
             edited_directory,
             3u64,
-            replaced_line(header, first_row, " 2 ", " 1 ")
-        ) && blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, 4u64, replaced_line(header, first_row, " 2 ", " 3 "))
-            && blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, 5u64, replaced_line(header, first_row, " 2 ", " 02 "))
+            replaced_line(single, first_row, " 2 ", " 1 ")
+        ) && blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, 4u64, replaced_line(single, first_row, " 2 ", " 3 "))
+            && blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, 5u64, replaced_line(single, first_row, " 2 ", " 02 "))
             && blocks? check_refused_text(
             bootstrap_path,
             work_directory,
             edited_directory,
             6u64,
-            replaced_line(header, first_row, " 2 ", " 18446744073709551616 ")
+            replaced_line(single, first_row, " 2 ", " 18446744073709551616 ")
         ) && blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, 7u64, replaced_line(header, first_row, "member ", "member  "))
-            && blocks? check_refused_digest(bootstrap_path, work_directory, edited_directory, 8u64, header, first_row) && blocks? check_refused_text(
+            && blocks? check_refused_text(
             bootstrap_path,
             work_directory,
             edited_directory,
-            9u64,
-            join_lines_3(header, second_row, first_row, "\n")
-        ) && blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, 10u64, join_lines_3(header, first_row, first_row, "\n"))
-            && blocks? check_refused_duplicate_path(bootstrap_path, work_directory, edited_directory, 11u64, header, first_row, second_row);
+            8u64,
+            join_lines_2("GammaSourceClosureV2\n# packed 2 bad", "\n", first_row)
+        ) && blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, 9u64, join_lines_3(header, second_row, first_row, "\n"))
+            && blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, 10u64, join_lines_3(duplicate, first_row, first_row, "\n"))
+            && blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, 11u64, join_lines_2("GammaSourceClosureV2", "\n", first_row));
         transition !base_refusals {
             true -> false,
             false -> {
@@ -2355,7 +2317,7 @@ machine run_all_seed_construction_checks(
                     "linked/a.gamma",
                     "binary.gamma"
                 ];
-                blocks? check_refused_path_loop(bootstrap_path, work_directory, edited_directory, header, first_row, @bad_paths[..], 0u64)
+                blocks? check_refused_path_loop(bootstrap_path, work_directory, edited_directory, single, first_row, @bad_paths[..], 0u64)
             }
         }
     }
@@ -2384,58 +2346,6 @@ machine run_all_seed_construction_checks(
                         move result
                     }
                 }
-            }
-        }
-    }
-
-    machine check_refused_digest(
-        bootstrap_path: @[u8],
-        work_directory: @[u8],
-        edited_directory: @[u8],
-        case_number: u64,
-        header: @[u8],
-        first_row: @[u8]
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        mutable digest_hex: [u8; 64];
-        _ = |stamp_lib|::compute_sha256_hex(" Z", @mutable digest_hex);
-        blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, case_number, replaced_line(header, first_row, @digest_hex[..], "bad"))
-    }
-
-    machine check_refused_duplicate_path(
-        bootstrap_path: @[u8],
-        work_directory: @[u8],
-        edited_directory: @[u8],
-        case_number: u64,
-        header: @[u8],
-        first_row: @[u8],
-        second_row: @[u8]
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition replace_single_exact(second_row, "a.gamma", "z.gamma", open_buffer_or_trap(second_row.length +% 8u64)) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
-                false
-            },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as replaced_second } -> {
-                let replacement_storage: @[u8] = |pages|::as_slice::<u8>(@replaced_second.run);
-                let ok: bool8 = replaced_second.length <= replacement_storage.length && blocks? check_refused_text(
-                    bootstrap_path,
-                    work_directory,
-                    edited_directory,
-                    case_number,
-                    join_lines_3(header, first_row, @replacement_storage[0..replaced_second.length], "\n")
-                );
-                |buffer_lib|::buffer_close(move replaced_second);
-                ok
             }
         }
     }
@@ -2588,19 +2498,14 @@ machine run_all_seed_construction_checks(
         let first_line: @[u8] = @manifest_bytes[0..first_end];
         let trimmed_first_end: u64 = trimmed_cr_end(first_line);
         let header_line: @[u8] = @first_line[0..trimmed_first_end];
-        transition |buffer_lib|::bytes_equal(header_line, "GammaSourceClosureV1") && first_end < manifest_bytes.length {
+        let pin_end: u64 = match first_end < manifest_bytes.length {
+            true -> find_newline(manifest_bytes, first_end + 1u64),
+            false -> first_end
+        };
+        transition |buffer_lib|::bytes_equal(header_line, "GammaSourceClosureV2") && pin_end < manifest_bytes.length {
             false -> |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out },
             true ->
-                blocks? walk_rows(
-                    repository_root,
-                    destination_root,
-                    manifest_dir,
-                    copy_to_destination,
-                    manifest_bytes,
-                    first_end + 1u64,
-                    0u64,
-                    move expected_out
-                )
+                blocks? walk_rows(repository_root, destination_root, manifest_dir, copy_to_destination, manifest_bytes, pin_end + 1u64, 0u64, move expected_out)
         }
 
         machine find_parent_dir_end(
@@ -2740,20 +2645,11 @@ machine run_all_seed_construction_checks(
                 true -> find_space(row, space_one + 1u64),
                 false -> row.length
             };
-            let space_three: u64 = match space_two < row.length {
-                true -> find_space(row, space_two + 1u64),
-                false -> row.length
-            };
-            let space_four: u64 = match space_three < row.length {
-                true -> find_space(row, space_three + 1u64),
-                false -> row.length
-            };
-            transition space_one < row.length && space_two < row.length && space_three < row.length && space_four < row.length {
+            transition space_one < row.length && space_two < row.length {
                 false -> |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out },
                 true -> {
-                    let size_slice: @[u8] = @row[space_two + 1u64..space_three];
-                    let digest_slice: @[u8] = @row[space_three + 1u64..space_four];
-                    let spelling: @[u8] = @row[space_four + 1u64..row.length];
+                    let size_slice: @[u8] = @row[space_one + 1u64..space_two];
+                    let spelling: @[u8] = @row[space_two + 1u64..row.length];
                     transition |buffer_lib|::parse_u64(size_slice) {
                         |buffer_lib|::ParseU64Outcome::Invalid -> |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out },
                         |buffer_lib|::ParseU64Outcome::Ok { value as expected_size } -> {
@@ -2776,7 +2672,6 @@ machine run_all_seed_construction_checks(
                                                 copy_to_destination,
                                                 @relative_storage[0..rel_path_buffer.length],
                                                 expected_size,
-                                                digest_slice,
                                                 move expected_out
                                             );
                                             |buffer_lib|::buffer_close(move rel_path_buffer);
@@ -2797,7 +2692,6 @@ machine run_all_seed_construction_checks(
             copy_to_destination: bool8,
             relative_member: @[u8],
             expected_size: u64,
-            expected_digest: @[u8],
             expected_out: |buffer_lib|::ByteBuffer
         ) -> |source_lib|::ReadFileOutcome
             blocks?
@@ -2811,7 +2705,7 @@ machine run_all_seed_construction_checks(
                     |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out }
                 },
                 |source_lib|::ReadFileOutcome::Ok { buffer as member_bytes } -> {
-                    let valid_member: bool8 = verify_member_metadata(@member_bytes, expected_size, expected_digest);
+                    let valid_member: bool8 = member_bytes.length == expected_size;
                     transition !valid_member {
                         true -> {
                             |buffer_lib|::buffer_close(move member_bytes);
@@ -2834,21 +2728,6 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
-
-        machine verify_member_metadata(
-            member_bytes: @|buffer_lib|::ByteBuffer,
-            expected_size: u64,
-            expected_digest: @[u8]
-        ) -> bool8
-            reaches none {
-            let member_storage: @[u8] = |pages|::as_slice::<u8>(@member_bytes.run);
-            mutable computed_hex: [u8; 64];
-            member_bytes.length == expected_size && member_bytes.length <= member_storage.length && compute_checked_sha(
-                @member_storage[0..member_bytes.length],
-                @mutable computed_hex,
-                expected_digest
-            )
         }
 
         machine copy_and_append_member(
@@ -2878,16 +2757,6 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
-
-        machine compute_checked_sha(
-            payload: @[u8],
-            digest_out: @mutable [u8; 64],
-            expected_digest: @[u8]
-        ) -> bool8
-            reaches none {
-            _ = |stamp_lib|::compute_sha256_hex(payload, digest_out);
-            expected_digest.length == 64u64 && |buffer_lib|::bytes_equal(@digest_out[..], expected_digest)
         }
     }
 

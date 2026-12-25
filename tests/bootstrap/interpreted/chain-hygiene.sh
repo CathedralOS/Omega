@@ -60,6 +60,44 @@ expect_result() {
   fi
 }
 
+# Exercise the packer directly so an outer inventory pin cannot hide a bad
+# member check. Failed materializations must preserve the previous output.
+closure=$FIXTURE_PARENT/closure
+cp -R "$TEST_DIR/epsilon-source-closure" "$closure"
+manifest=$closure/fixture.sources
+packed=$FIXTURE_PARENT/packed
+cat "$closure/first.epsilon" "$closure/second.epsilon" > "$FIXTURE_PARENT/expected"
+"$OMEGA_XTASK_BIN" source-closure "$manifest" "$packed"
+cmp "$packed" "$FIXTURE_PARENT/expected"
+
+reject_closure() {
+  if "$OMEGA_XTASK_BIN" source-closure "$manifest" "$packed" > "$FIXTURE_PARENT/result" 2>&1; then
+    echo "source closure: accepted invalid fixture, expected $1" >&2
+    exit 1
+  fi
+  grep -Fq "$1" "$FIXTURE_PARENT/result" || { cat "$FIXTURE_PARENT/result" >&2; exit 1; }
+  cmp "$packed" "$FIXTURE_PARENT/expected"
+  cp "$TEST_DIR/epsilon-source-closure/fixture.sources" "$manifest"
+}
+
+printf 'X' | dd of="$closure/first.epsilon" bs=1 conv=notrunc 2>/dev/null
+reject_closure 'packed identity changed'
+cp "$TEST_DIR/epsilon-source-closure/first.epsilon" "$closure/"
+head -n 2 "$manifest" > "$FIXTURE_PARENT/header"
+{ cat "$FIXTURE_PARENT/header"; printf 'member 60 second.epsilon\nmember 33 first.epsilon\n'; } > "$manifest"
+reject_closure 'packed identity changed'
+printf 'member 33 first.epsilon\n' >> "$manifest"
+reject_closure 'duplicate member path'
+printf 'member 1 ../escape.epsilon\n' >> "$manifest"
+reject_closure 'noncanonical member path'
+touch "$closure/unlisted.epsilon"
+reject_closure 'source inventory differs'
+rm "$closure/unlisted.epsilon"
+printf 'member 1 x.epsilon\n' > "$manifest"
+reject_closure 'manifest header'
+sed '2d' "$TEST_DIR/epsilon-source-closure/fixture.sources" > "$manifest"
+reject_closure 'missing or malformed packed identity'
+
 # Construction must verify in a checkout without proof experiments, the
 # Linux test launcher, or published route reports.
 for optional in tests/bootstrap/proofs tests/bootstrap/linux_x86_64 wiki/development/bootstrap
@@ -102,7 +140,7 @@ rm "$FIXTURE_ROOT/bootstrap/retired/unexpected.source"
 # New implementations belong to the language they execute. Their private
 # manifests enter an omission audit when a route declares those inputs.
 mkdir -p "$FIXTURE_ROOT/bootstrap/delta/peer"
-printf 'member 1 0 ignored omega-rust/peer.seed\n' > "$FIXTURE_ROOT/bootstrap/delta/peer/compiler.sources"
+printf 'member 1 omega-rust/peer.seed\n' > "$FIXTURE_ROOT/bootstrap/delta/peer/compiler.sources"
 expect_result accepted 'archive with independent bootstrap peer'
 
 for script in check.py run.sh
@@ -164,6 +202,13 @@ reject_changed_input() {
   git -C "$FIXTURE_ROOT" checkout -- "$relative"
 }
 
+reject_missing_input() {
+  relative=${1#"$OMEGA_REPO_ROOT/"}
+  rm "$FIXTURE_ROOT/$relative"
+  expect_result rejected "missing $relative" "${2:-${relative##*/}}"
+  git -C "$FIXTURE_ROOT" checkout -- "$relative"
+}
+
 reject_changed_input "$OMEGA_PATH_ALPHA/$ALPHA_SEED"
 reject_changed_input "$OMEGA_PATH_BETA_COMPILER_TAPE"
 reject_changed_input "$OMEGA_PATH_GAMMA_EVALUATOR_SOURCE"
@@ -171,12 +216,12 @@ extra_tape=$FIXTURE_ROOT/bootstrap/gamma/interpreter/derived.tape
 printf 'unexpected' > "$extra_tape"
 expect_result rejected 'derived tape in the source tree' 'bootstrap tapes differ'
 rm -f "$extra_tape"
-reject_changed_input "$OMEGA_PATH_DELTA_COMPILER_DEVELOPMENT_ENTRY"
-reject_changed_input "$OMEGA_PATH_DELTA_LOWERING_PLAN_DRIVER"
+reject_missing_input "$OMEGA_PATH_DELTA_COMPILER_DEVELOPMENT_ENTRY"
+reject_missing_input "$OMEGA_PATH_DELTA_LOWERING_PLAN_DRIVER"
 reject_changed_input "$OMEGA_PATH_EPSILON_EVALUATOR_ENTRY"
-reject_changed_input "$OMEGA_PATH_EPSILON_RUNTIME_INVARIANTS_CONTROLS_SOURCES" 'runtime-invariants manifest'
-reject_changed_input "$OMEGA_PATH_OMEGA_PARSER_ENTRY"
-reject_changed_input "$OMEGA_PATH_OMEGA_EXECUTABLE_ENTRIES/matrix/controls_b.epsilon"
+reject_changed_input "$OMEGA_PATH_EPSILON_RUNTIME_INVARIANTS_CONTROLS_SOURCES" 'runtime_invariants.delta.sources'
+reject_missing_input "$OMEGA_PATH_OMEGA_PARSER_ENTRY"
+reject_missing_input "$OMEGA_PATH_OMEGA_EXECUTABLE_ENTRIES/matrix/controls_b.epsilon"
 
 # The old positive pin belongs to the implicit-discard refusal case.
 subject=tests/bootstrap/conformance/omega/program.omg
@@ -206,7 +251,7 @@ do
     "producer-build-step: step references Rust producer: $producer/forged.epsilon"
   rm "$FIXTURE_ROOT/tools/bootstrap/omega/forged_env.sh"
 
-  printf 'member 0000000000000000000000000000000000000000000000000000000000000009 1 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 %s/forged.epsilon\n' "$producer" \
+  printf 'member 1 %s/forged.epsilon\n' "$producer" \
     >> "$FIXTURE_ROOT/bootstrap/omega/compiler/omega_compiler.epsilon.sources"
   expect_result rejected "manifest member inside $producer/" \
     "producer-artifact: member is inside $producer/: $producer/forged.epsilon"

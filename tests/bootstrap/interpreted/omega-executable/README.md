@@ -244,7 +244,7 @@ never part of its source manifest.
 | `controls_i.epsilon` | 3,776 | `9949699e2cbe09335c8b71887f7ca97e86233f4474e542c5963fcd600381fc66` |
 | `controls_j.epsilon` | 5,603 | `aab5a0d89d66eb2cebabffc5d9b6d29dfabbe5a6151402a37329f02347a8dade` |
 
-`tools/bootstrap/omega/compiler_env.sh` and the Omega `gate_lib` identity checks verify each entry's hash before packing. Each run appends the chosen entry to the pinned compiler bundle and prints the combined size and digest without maintaining a second hash table.
+The shell checks that all selectable files exist. The Omega executable gate checks the selected entry's identity before packing. Each run appends the chosen entry to the pinned compiler bundle and prints the combined size and digest without maintaining a second hash table.
 
 ## Execution boundary
 
@@ -407,5 +407,5 @@ Alpha indexes up to 8,192 files and 8,192 Product edges. These provisions
 cover framing only. The enclosing evaluator has its own input and heap
 limits. The compiler still requires
 dependency registrations and a staged Build to select `entry_start`. Product admission, shared product tests
-and blank-host reconstruction remain open in
-[TASKS_BOOTSTRAP.md](../../../../TASKS_BOOTSTRAP.md).
+and blank-host reconstruction remain open. See the
+[bootstrap contract](../../../../bootstrap/CONTRACT.md).

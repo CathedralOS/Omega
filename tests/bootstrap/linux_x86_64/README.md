@@ -31,9 +31,9 @@ result as `program.gamma`, and compiles it to `program`.
 tests/bootstrap/linux_x86_64/bootstrap --delta . /tmp/omega-delta
 ```
 
-The driver validates the manifest header and row format, strictly increasing
-IDs, unique relative Gamma paths, regular files, source bytes, and each
-member's declared length and SHA-256 as it copies the source. A mismatch stops
+The driver checks the version, unique relative Gamma paths, regular files,
+source bytes and each declared length. It hashes the ordered members as it
+copies them and verifies the packed length and SHA-256. A mismatch stops
 construction before the driver publishes `program.gamma` or runs Beta. It rejects
 symlinks in member paths. To check the directory inventory as well, pack the
 same input with `xtask` and compare it to the driver's copy:

@@ -49,8 +49,8 @@ require_gamma_evaluator_identity && require_delta_compiler_identity
 | Subject | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `delta_compiler.gamma` request entry | 792 | `caaccc0f930aed311572dbcfa8ed66eae46ac279d42c85bbf6d2e249e46abcfd` |
-| `implementation/implementation.gamma.sources` manifest | 11,470 | `c591a43cfa066a6c7683fbdf6e5cfae731d8dd1824a116b864bb3d362e654033` |
-| `support/support.gamma.sources` manifest | 651 | `62f7e5c8d759d96b8b0f19dec1204a4701d52b62cf92fc7cda30e7f86700d8ce` |
+| `implementation/implementation.gamma.sources` manifest | 2,841 | `1f128ad76795d53e725d6016d7b08e9484f76f38d27c600edd1c9ecc78f8f291` |
+| `support/support.gamma.sources` manifest | 210 | `24b359a9cd924f0aaee340cc776f1525787f4f2395c4ee893cd7d21c0288bf0d` |
 | `delta_compiler.composed` record | 298 | `5540aa06b7ac0a22ff52d9d9512540d6ad26a28ca95dbc32947acf7d8ffde289` |
 | Packed canonical closure | 153,076 | `44e0b1624e481806d63ce11566e52e884bee9ff78341d701aaf958c915e6eb51` |
 | Packed support section | 4,303 | `72301f6d74beea9d6a3a0a86fe96eb90aae7571126474a7b3018eca0bfff5cc8` |
@@ -169,8 +169,8 @@ DCOUT resource 12 in payload space 2 before writing a byte. Final-child closes
 use a scalar counter, so unary projection chains allocate no continuation
 frames.
 
-`implementation/implementation.gamma.sources` lists all 65 shared files with
-exact sizes and hashes; the materializer checks that manifest and prepends the
+`implementation/implementation.gamma.sources` lists the shared files in order with
+exact sizes and one packed identity. The materializer verifies it and prepends the
 chosen entrypoint so the application marker comes first.
 `support/support.gamma.sources` binds the runtime/adapter files packed into the
 sealed-input support section. Scripts use `OMEGA_PATH_DELTA_COMPILER_SOURCES`,

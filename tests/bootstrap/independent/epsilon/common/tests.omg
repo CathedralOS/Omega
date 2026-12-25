@@ -127,13 +127,23 @@ public machine test_decode_module_and_manifest_row()
     };
     require_true(refused_ok);
 
-    let row_line: @[u8] = "member 9e50 1464 6d79363edc19293a414b30face7699bf54d5ffb65023b059c5f2b7705ce73b08 bytes.gamma";
+    let row_line: @[u8] = "member 1464 bytes.gamma";
     let row: |composition_mod|::ManifestRow = |composition_mod|::parse_manifest_row(row_line);
-    require_true(row.valid && row.size == 1464u64 && row.digest_len == 64u64 && row.name_len == 11u64 && row.name_start <= row_line.length && row.name_len <= row_line.length - row.name_start);
+    require_true(row.valid && row.size == 1464u64 && row.name_len == 11u64 && row.name_start <= row_line.length && row.name_len <= row_line.length - row.name_start);
     match row.name_start <= row_line.length && row.name_len <= row_line.length - row.name_start {
         true -> require_true(|bytes_mod|::bytes_equal(@row_line[row.name_start..row.name_start + row.name_len], "bytes.gamma")),
         false -> {}
     };
+
+    let replay: @[u8] = "DeltaSourceClosureV2\n# packed 3 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\nmember 1 a.delta\nmember 2 b.delta\n";
+    require_true(|composition_mod|::verify_packed_manifest(replay, "abc"));
+    require_true(!|composition_mod|::verify_packed_manifest(replay, "bac"));
+    require_true(!|composition_mod|::verify_packed_manifest(replay, "ab"));
+    let short_rows: @[u8] = "GammaSourceClosureV2\n# packed 3 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\nmember 2 a.gamma\n";
+    require_true(!|composition_mod|::verify_packed_manifest(short_rows, "abc"));
+    require_true(!|composition_mod|::parse_manifest_row("member 01 bad.gamma").valid);
+    require_true(!|composition_mod|::parse_manifest_row("member 2 hash bad.gamma").valid);
+    require_true(!|composition_mod|::parse_manifest_row("other 2 bad.gamma").valid);
 
     require_true(|bytes_mod|::is_option_arg("--bad-flag"));
     require_true(|bytes_mod|::is_option_arg("-h"));
