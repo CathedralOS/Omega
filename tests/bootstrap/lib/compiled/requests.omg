@@ -1238,6 +1238,18 @@ public machine pack_source_closure(
     }
 }
 
+// Bind the output of Beta to the evaluator used by the composed Delta record.
+public machine gamma_tape_matches(
+    tape: @[u8]
+) -> bool8
+    reaches none {
+    mutable digest: [u8; 64];
+    transition tape.length == GAMMA_EVALUATOR_TAPE_SIZE && |stamp_lib|::compute_sha256_hex(tape, @mutable digest) {
+        false -> false,
+        true -> |buffer_lib|::bytes_equal(@digest[..], "b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a")
+    }
+}
+
 public machine reconstruct_evaluators(
     repo_root: @[u8],
     work_directory: @[u8],
@@ -1286,26 +1298,15 @@ public machine reconstruct_evaluators(
                                 false
                             },
                             |buffer_lib|::BufferOpenOutcome::Ok { buffer as gamma_source } -> {
-                                transition |buffer_lib|::buffer_open(16384u64) {
-                                    |buffer_lib|::BufferOpenOutcome::Failed -> {
-                                        |buffer_lib|::buffer_close(move gamma_source);
-                                        |buffer_lib|::buffer_close(move beta_tape);
-                                        |buffer_lib|::buffer_close(move beta_source);
-                                        |stamp_lib|::seed_cache_close(move cache);
-                                        false
-                                    },
-                                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as gamma_tape } ->
-                                        blocks? check_and_build_stages(
-                                            repo_root,
-                                            work_directory,
-                                            timeout_seconds,
-                                            move cache,
-                                            move beta_source,
-                                            move beta_tape,
-                                            move gamma_source,
-                                            move gamma_tape
-                                        )
-                                }
+                                blocks? check_and_build_stages(
+                                    repo_root,
+                                    work_directory,
+                                    timeout_seconds,
+                                    move cache,
+                                    move beta_source,
+                                    move beta_tape,
+                                    move gamma_source
+                                )
                             }
                         }
                     }
@@ -1321,8 +1322,7 @@ public machine reconstruct_evaluators(
         cache: |stamp_lib|::SeedCache,
         beta_source: |buffer_lib|::ByteBuffer,
         beta_tape: |buffer_lib|::ByteBuffer,
-        gamma_source: |buffer_lib|::ByteBuffer,
-        gamma_tape: |buffer_lib|::ByteBuffer
+        gamma_source: |buffer_lib|::ByteBuffer
     ) -> bool8
         blocks?
         terminates?
@@ -1341,7 +1341,6 @@ public machine reconstruct_evaluators(
                 |buffer_lib|::buffer_close(move kept_bs);
                 |buffer_lib|::buffer_close(move beta_tape);
                 |buffer_lib|::buffer_close(move gamma_source);
-                |buffer_lib|::buffer_close(move gamma_tape);
                 |stamp_lib|::seed_cache_close(move cache);
                 false
             },
@@ -1358,7 +1357,6 @@ public machine reconstruct_evaluators(
                         |buffer_lib|::buffer_close(move kept_bt);
                         |buffer_lib|::buffer_close(move verified_bs);
                         |buffer_lib|::buffer_close(move gamma_source);
-                        |buffer_lib|::buffer_close(move gamma_tape);
                         |stamp_lib|::seed_cache_close(move cache);
                         false
                     },
@@ -1375,39 +1373,19 @@ public machine reconstruct_evaluators(
                                 |buffer_lib|::buffer_close(move kept_gs);
                                 |buffer_lib|::buffer_close(move verified_bt);
                                 |buffer_lib|::buffer_close(move verified_bs);
-                                |buffer_lib|::buffer_close(move gamma_tape);
                                 |stamp_lib|::seed_cache_close(move cache);
                                 false
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as verified_gs } -> {
-                                let gamma_tape_outcome: |source_lib|::ReadFileOutcome = blocks? verify_repo_identity(
+                                blocks? execute_reconstruction_chain(
                                     repo_root,
-                                    "bootstrap/gamma/interpreter/gamma_evaluator_bytecode.tape",
-                                    GAMMA_EVALUATOR_TAPE_SIZE,
-                                    "b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a",
-                                    move gamma_tape
-                                );
-                                transition gamma_tape_outcome {
-                                    |source_lib|::ReadFileOutcome::Failed { buffer as kept_gt } -> {
-                                        |buffer_lib|::buffer_close(move kept_gt);
-                                        |buffer_lib|::buffer_close(move verified_gs);
-                                        |buffer_lib|::buffer_close(move verified_bt);
-                                        |buffer_lib|::buffer_close(move verified_bs);
-                                        |stamp_lib|::seed_cache_close(move cache);
-                                        false
-                                    },
-                                    |source_lib|::ReadFileOutcome::Ok { buffer as verified_gt } ->
-                                        blocks? execute_reconstruction_chain(
-                                            repo_root,
-                                            work_directory,
-                                            timeout_seconds,
-                                            move cache,
-                                            move verified_bs,
-                                            move verified_bt,
-                                            move verified_gs,
-                                            move verified_gt
-                                        )
-                                }
+                                    work_directory,
+                                    timeout_seconds,
+                                    move cache,
+                                    move verified_bs,
+                                    move verified_bt,
+                                    move verified_gs
+                                )
                             }
                         }
                     }
@@ -1478,25 +1456,14 @@ public machine reconstruct_evaluators(
         cache: |stamp_lib|::SeedCache,
         beta_source: |buffer_lib|::ByteBuffer,
         beta_tape: |buffer_lib|::ByteBuffer,
-        gamma_source: |buffer_lib|::ByteBuffer,
-        gamma_tape: |buffer_lib|::ByteBuffer
+        gamma_source: |buffer_lib|::ByteBuffer
     ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let ok_chain: bool8 = blocks? prepare_beta_seed_path(
-            repo_root,
-            work_directory,
-            timeout_seconds,
-            move cache,
-            @beta_source,
-            @beta_tape,
-            @gamma_source,
-            @gamma_tape
-        );
-        |buffer_lib|::buffer_close(move gamma_tape);
+        let ok_chain: bool8 = blocks? prepare_beta_seed_path(repo_root, work_directory, timeout_seconds, move cache, @beta_source, @beta_tape, @gamma_source);
         |buffer_lib|::buffer_close(move gamma_source);
         |buffer_lib|::buffer_close(move beta_tape);
         |buffer_lib|::buffer_close(move beta_source);
@@ -1539,8 +1506,7 @@ public machine reconstruct_evaluators(
         cache: |stamp_lib|::SeedCache,
         beta_source: @|buffer_lib|::ByteBuffer,
         beta_tape: @|buffer_lib|::ByteBuffer,
-        gamma_source: @|buffer_lib|::ByteBuffer,
-        gamma_tape: @|buffer_lib|::ByteBuffer
+        gamma_source: @|buffer_lib|::ByteBuffer
     ) -> bool8
         blocks?
         terminates?
@@ -1562,7 +1528,6 @@ public machine reconstruct_evaluators(
                     beta_source,
                     beta_tape,
                     gamma_source,
-                    gamma_tape,
                     @path_beta_seed
                 );
                 |buffer_lib|::buffer_close(move path_beta_seed);
@@ -1579,7 +1544,6 @@ public machine reconstruct_evaluators(
         beta_source: @|buffer_lib|::ByteBuffer,
         beta_tape: @|buffer_lib|::ByteBuffer,
         gamma_source: @|buffer_lib|::ByteBuffer,
-        gamma_tape: @|buffer_lib|::ByteBuffer,
         path_beta_seed: @|buffer_lib|::ByteBuffer
     ) -> bool8
         blocks?
@@ -1602,7 +1566,6 @@ public machine reconstruct_evaluators(
                     beta_source,
                     beta_tape,
                     gamma_source,
-                    gamma_tape,
                     path_beta_seed,
                     @path_beta
                 );
@@ -1620,7 +1583,6 @@ public machine reconstruct_evaluators(
         beta_source: @|buffer_lib|::ByteBuffer,
         beta_tape: @|buffer_lib|::ByteBuffer,
         gamma_source: @|buffer_lib|::ByteBuffer,
-        gamma_tape: @|buffer_lib|::ByteBuffer,
         path_beta_seed: @|buffer_lib|::ByteBuffer,
         path_beta: @|buffer_lib|::ByteBuffer
     ) -> bool8
@@ -1644,7 +1606,6 @@ public machine reconstruct_evaluators(
                     beta_source,
                     beta_tape,
                     gamma_source,
-                    gamma_tape,
                     path_beta_seed,
                     path_beta,
                     @path_reference
@@ -1663,7 +1624,6 @@ public machine reconstruct_evaluators(
         beta_source: @|buffer_lib|::ByteBuffer,
         beta_tape: @|buffer_lib|::ByteBuffer,
         gamma_source: @|buffer_lib|::ByteBuffer,
-        gamma_tape: @|buffer_lib|::ByteBuffer,
         path_beta_seed: @|buffer_lib|::ByteBuffer,
         path_beta: @|buffer_lib|::ByteBuffer,
         path_reference: @|buffer_lib|::ByteBuffer
@@ -1688,7 +1648,6 @@ public machine reconstruct_evaluators(
                     beta_source,
                     beta_tape,
                     gamma_source,
-                    gamma_tape,
                     path_beta_seed,
                     path_beta,
                     path_reference,
@@ -1708,7 +1667,6 @@ public machine reconstruct_evaluators(
         beta_source: @|buffer_lib|::ByteBuffer,
         beta_tape: @|buffer_lib|::ByteBuffer,
         gamma_source: @|buffer_lib|::ByteBuffer,
-        gamma_tape: @|buffer_lib|::ByteBuffer,
         path_beta_seed: @|buffer_lib|::ByteBuffer,
         path_beta: @|buffer_lib|::ByteBuffer,
         path_reference: @|buffer_lib|::ByteBuffer,
@@ -1733,7 +1691,6 @@ public machine reconstruct_evaluators(
                     beta_source,
                     beta_tape,
                     gamma_source,
-                    gamma_tape,
                     path_beta_seed,
                     path_beta,
                     path_reference,
@@ -1763,7 +1720,6 @@ public machine reconstruct_evaluators(
         beta_source: @|buffer_lib|::ByteBuffer,
         beta_tape: @|buffer_lib|::ByteBuffer,
         gamma_source: @|buffer_lib|::ByteBuffer,
-        gamma_tape: @|buffer_lib|::ByteBuffer,
         path_beta_seed: @|buffer_lib|::ByteBuffer,
         path_beta: @|buffer_lib|::ByteBuffer,
         path_reference: @|buffer_lib|::ByteBuffer,
@@ -1778,15 +1734,14 @@ public machine reconstruct_evaluators(
         let beta_source_storage: @[u8] = |pages|::as_slice::<u8>(@beta_source.run);
         let beta_tape_storage: @[u8] = |pages|::as_slice::<u8>(@beta_tape.run);
         let gamma_source_storage: @[u8] = |pages|::as_slice::<u8>(@gamma_source.run);
-        let gamma_tape_storage: @[u8] = |pages|::as_slice::<u8>(@gamma_tape.run);
         let beta_seed_path_storage: @[u8] = |pages|::as_slice::<u8>(@path_beta_seed.run);
         let beta_path_storage: @[u8] = |pages|::as_slice::<u8>(@path_beta.run);
         let reference_path_storage: @[u8] = |pages|::as_slice::<u8>(@path_reference.run);
         let beta_tape_path_storage: @[u8] = |pages|::as_slice::<u8>(@path_beta_tape.run);
         let gamma_tape_path_storage: @[u8] = |pages|::as_slice::<u8>(@path_gamma_tape.run);
         let lengths_valid: bool8 = beta_source.length <= beta_source_storage.length && beta_tape.length <= beta_tape_storage.length && gamma_source.length <= gamma_source_storage.length
-            && gamma_tape.length <= gamma_tape_storage.length && path_beta_seed.length <= beta_seed_path_storage.length && path_beta.length <= beta_path_storage.length
-            && path_reference.length <= reference_path_storage.length && path_beta_tape.length <= beta_tape_path_storage.length && path_gamma_tape.length <= gamma_tape_path_storage.length;
+            && path_beta_seed.length <= beta_seed_path_storage.length && path_beta.length <= beta_path_storage.length && path_reference.length <= reference_path_storage.length
+            && path_beta_tape.length <= beta_tape_path_storage.length && path_gamma_tape.length <= gamma_tape_path_storage.length;
         transition lengths_valid {
             false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
             true ->
@@ -1797,7 +1752,6 @@ public machine reconstruct_evaluators(
                     @beta_source_storage[0..beta_source.length],
                     @beta_tape_storage[0..beta_tape.length],
                     @gamma_source_storage[0..gamma_source.length],
-                    @gamma_tape_storage[0..gamma_tape.length],
                     @beta_seed_path_storage[0..path_beta_seed.length],
                     @beta_path_storage[0..path_beta.length],
                     @reference_path_storage[0..path_reference.length],
@@ -1814,7 +1768,6 @@ public machine reconstruct_evaluators(
         beta_source_slice: @[u8],
         beta_tape_slice: @[u8],
         gamma_source_slice: @[u8],
-        gamma_tape_slice: @[u8],
         beta_seed_path: @[u8],
         beta_path: @[u8],
         reference_path: @[u8],
@@ -1841,7 +1794,6 @@ public machine reconstruct_evaluators(
                     beta_tape_slice,
                     beta_path,
                     gamma_source_slice,
-                    gamma_tape_slice,
                     reference_path,
                     beta_tape_path,
                     gamma_tape_path
@@ -1862,7 +1814,6 @@ public machine reconstruct_evaluators(
         beta_tape_slice: @[u8],
         beta_path: @[u8],
         gamma_source_slice: @[u8],
-        gamma_tape_slice: @[u8],
         reference_path: @[u8],
         beta_tape_path: @[u8],
         gamma_tape_path: @[u8]
@@ -1890,7 +1841,6 @@ public machine reconstruct_evaluators(
                                     beta_produced,
                                     beta_path,
                                     gamma_source_slice,
-                                    gamma_tape_slice,
                                     reference_path,
                                     gamma_tape_path
                                 )
@@ -1908,7 +1858,6 @@ public machine reconstruct_evaluators(
         beta_produced: @[u8],
         beta_path: @[u8],
         gamma_source_slice: @[u8],
-        gamma_tape_slice: @[u8],
         reference_path: @[u8],
         gamma_tape_path: @[u8]
     ) -> |stamp_lib|::StampOutcome
@@ -1928,7 +1877,6 @@ public machine reconstruct_evaluators(
                     gamma_run.ok && gamma_run.exited && gamma_run.exit_code == 0u32 && gamma_run.stderr_buffer.length == 0u64,
                     gamma_run.stdout_buffer.length,
                     gamma_out_storage,
-                    gamma_tape_slice,
                     reference_path,
                     gamma_tape_path
                 );
@@ -1944,7 +1892,6 @@ public machine reconstruct_evaluators(
         process_ok: bool8,
         stdout_length: u64,
         gamma_out_storage: @[u8],
-        gamma_tape_slice: @[u8],
         reference_path: @[u8],
         gamma_tape_path: @[u8]
     ) -> |stamp_lib|::StampOutcome
@@ -1957,7 +1904,7 @@ public machine reconstruct_evaluators(
             false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
             true -> {
                 let gamma_produced: @[u8] = @gamma_out_storage[0..stdout_length];
-                transition |buffer_lib|::bytes_equal(gamma_produced, gamma_tape_slice) {
+                transition gamma_tape_matches(gamma_produced) {
                     false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
                     true -> {
                         let wrote_gamma: bool8 = blocks? |source_lib|::write_host_file(gamma_tape_path, gamma_produced);

@@ -20,7 +20,7 @@ slice, canonical observation format, and an unmistakable refusal frame.
 
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
-| Gamma evaluator tape `gamma_evaluator_bytecode.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
+| Gamma evaluator tape `gamma.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
 | packed Epsilon evaluator closure | 649,197 | `402b74d5694ff8557f178772642fec04993506191dfea7c3ec539fb71fff1e6e` |
 | canonical entry `interpreter.delta` | 6,359 | `0c1ef9b9517385eecf1c0a0b6b422f518b4bf3d6f9a4dc81de224219f1b422cc` |
 | Delta support section | 4,303 | `72301f6d74beea9d6a3a0a86fe96eb90aae7571126474a7b3018eca0bfff5cc8` |

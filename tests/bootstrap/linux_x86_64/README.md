@@ -170,8 +170,8 @@ omega build --target linux_x86_64 --build-dir /tmp/linux-seed-construction tests
 Add `--delta` to also test the Delta source tree, malformed manifests, and
 compiling and running a Delta program.
 
-Every profile checks the admitted and rebuilt Beta tapes and the Gamma
-evaluator tape against the repository copies. It checks their stamped
+Every profile checks the rebuilt Beta tape against the admitted tape and
+checks the generated Gamma evaluator against its recorded length and digest. It checks their stamped
 executables against the Linux Alpha seed, reconstructs the exact compiler
 request, and compares all three Gamma images. The Omega test executable runs these
 checks outside the construction. The launcher
