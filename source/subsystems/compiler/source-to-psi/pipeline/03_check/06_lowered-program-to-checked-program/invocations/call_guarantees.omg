@@ -244,8 +244,9 @@ machine call_ensures_param_element_interval(
             true -> |cverdict|::Interval { .. },
             false -> {
                 let ef: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
-                match ef.guard_field == 0u32 && ef.owner == callee_slot && ef.param_local == param_local && ef.prefix_depth == 1u64 && ef.prefix_offsets[0] == field_off
-                        && ef.has_index && ef.index_const == elem_idx && ef.suffix_depth == 0u64 && ef.value_param == 0u32 {
+                match !ef.is_length && ef.byte_domain_mask == 0u8 && ef.guard_field == 0u32 && ef.owner == callee_slot && ef.param_local == param_local
+                        && ef.prefix_depth == 1u64 && ef.prefix_offsets[0] == field_off && ef.has_index && ef.index_const == elem_idx && ef.suffix_depth == 0u64
+                        && ef.value_param == 0u32 {
                     false -> lookup_ensures(program, callee_slot, param_local, field_off, elem_idx, index + 1u64, limit),
                     true -> {
                         let lo: i128 = match ef.lower {

@@ -13236,3 +13236,369 @@ public machine test_ensures_result_length_const_twins()
         };
     }
 }
+
+public machine test_cast_length_identity_and_byte_domain_ensures_twins()
+    satisfies ResultProofTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    require_ok(check_cast_length_identity_and_byte_domain_ensures_twins() == 0i32);
+}
+
+public machine check_cast_length_identity_and_byte_domain_ensures_twins(
+) -> i32
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    let r0: i32 = run_cast_case(0u8, true, 0u8);
+    let r1: i32 = match r0 == 0i32 {
+        true -> run_cast_case(1u8, false, |checks|::CHECK_REFUSAL_POSTCONDITION),
+        false -> r0
+    };
+    let r2: i32 = match r1 == 0i32 {
+        true -> run_byte_case(2u8, true, 0u8),
+        false -> r1
+    };
+    let r3: i32 = match r2 == 0i32 {
+        true -> run_byte_case(3u8, false, |checks|::CHECK_REFUSAL_POSTCONDITION),
+        false -> r2
+    };
+    let r4: i32 = match r3 == 0i32 {
+        true -> run_byte_case(4u8, true, 0u8),
+        false -> r3
+    };
+    let r5: i32 = match r4 == 0i32 {
+        true -> run_byte_case(5u8, false, |checks|::CHECK_REFUSAL_POSTCONDITION),
+        false -> r4
+    };
+    let r6: i32 = match r5 == 0i32 {
+        true -> run_byte_case(6u8, false, |checks|::CHECK_REFUSAL_POSTCONDITION),
+        false -> r5
+    };
+    match r6 == 0i32 {
+        true -> run_byte_case(7u8, true, 0u8),
+        false -> r6
+    }
+
+    machine run_cast_case(
+        mode: u8,
+        expect_admit: bool8,
+        expect_refusal: u8
+    ) -> i32
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
+        mutable program: |ir|::LoweredProgram = s06_test_make_program();
+        mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+        let rc: i32 = run_cast_length_case(@mutable program, @mutable verdict, mode, expect_admit, expect_refusal);
+        |checks|::verdict_release(move verdict);
+        |ir|::lowered_program_release(move program);
+        rc
+    }
+
+    machine run_byte_case(
+        mode: u8,
+        expect_admit: bool8,
+        expect_refusal: u8
+    ) -> i32
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
+        mutable program: |ir|::LoweredProgram = s06_test_make_program();
+        mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+        let rc: i32 = run_byte_domain_case(@mutable program, @mutable verdict, mode, expect_admit, expect_refusal);
+        |checks|::verdict_release(move verdict);
+        |ir|::lowered_program_release(move program);
+        rc
+    }
+
+    machine run_cast_length_case(
+        program: @mutable |ir|::LoweredProgram,
+        verdict: @mutable |checks|::CheckedProgramVerdict,
+        mode: u8,
+        expect_admit: bool8,
+        expect_refusal: u8
+    ) -> i32
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
+        |fixture_types|::seed(@mutable program.types);
+        let arr32_u8: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 32u64 });
+        let ref_arr32: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, arr32_u8, |types|::REF_ACCESS_SHARED, 0u32);
+        let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+        let ref_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_SHARED, 0u32);
+        |ir|::init_lowered_program(program);
+
+        let p_bytes: u32 = |ir|::append_local(program, 1u32, ref_arr32, true, false);
+        let p_count: u32 = |ir|::append_local(program, 2u32, |types|::TYPE_I32, true, false);
+        _ = |ir|::set_local_entry_range(program, (p_count -| 1u32) as u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 32i128 });
+        let b0: u32 = |ir|::append_block(program);
+        let bytes_v: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, ref_arr32, p_bytes, 0u32, 0u64);
+        let count_v: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_I32, p_count, 0u32, 0u64);
+        let c_rem: u32 = |ir|::append_inst(program, b0, |ir|::OP_CAST, |types|::TYPE_I32, count_v, 0u32, 0u64);
+        let c_u64: u32 = |ir|::append_inst(program, b0, |ir|::OP_CAST, |types|::TYPE_U64, c_rem, 0u32, 0u64);
+        let c_zero: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+        let end_v: u32 = match mode == 0u8 {
+            true -> c_u64,
+            false -> c_zero
+        };
+        let ret_v: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_WINDOW, ref_slice, bytes_v, c_zero, end_v as u64);
+        |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, ret_v, 0u32, 0u32, 0u32);
+        _ = |ir|::set_machines_at(
+            program,
+            0u64,
+            |ir|::LoweredMachine {
+                sym_id: 20u32,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 2u32,
+                local_start: 0u32,
+                local_count: 2u32,
+                return_type: ref_slice,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 1u32,
+                ..
+            }
+        );
+        program.machine_count = 1u32;
+        require_ok(|ir|::append_result_field_identity(
+            program,
+            |ir|::ResultFieldIdentity {
+                owner: 0u64,
+                parameter: p_count,
+                position: 0u32,
+                source_has_field: false,
+                source_position: 0u32,
+                result_is_length: true
+            }
+        ));
+        |checker|::check_lowered_program(program, verdict);
+        let ok: bool8 = match expect_admit {
+            true -> |checker|::is_admitted(verdict),
+            false -> !verdict.admitted && verdict.refusal.kind == expect_refusal
+        };
+        match ok {
+            true -> 0i32,
+            false -> ((mode as i32) + 1i32) * 100i32 + (verdict.refusal.kind as i32)
+        }
+    }
+
+    machine run_byte_domain_case(
+        program: @mutable |ir|::LoweredProgram,
+        verdict: @mutable |checks|::CheckedProgramVerdict,
+        mode: u8,
+        expect_admit: bool8,
+        expect_refusal: u8
+    ) -> i32
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
+        |fixture_types|::seed(@mutable program.types);
+        let arr32_u8: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 32u64 });
+        let mut_arr32: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, arr32_u8, |types|::REF_ACCESS_MUTABLE, 0u32);
+        let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+        let ref_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_SHARED, 0u32);
+        let room_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
+        let mut_room_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, room_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+        |ir|::init_lowered_program(program);
+
+        // Domain 30 = Ascii (BP_ASCII_ONLY), Domain 31 = Utf8 (BP_VALID_UTF8)
+        _ = |types|::set_domain_predicate_mask(@mutable program.types, 29u64, |bp|::BP_ASCII_ONLY);
+        _ = |types|::set_domain_predicate_mask(@mutable program.types, 30u64, |bp|::BP_VALID_UTF8);
+        _ = |types|::set_sym_type(@mutable program.types, 29u64, arr32_u8);
+        _ = |types|::set_sym_type(@mutable program.types, 30u64, arr32_u8);
+
+        match mode == 7u8 {
+            true -> {
+                // Room { storage: [u8; 32] in Utf8 (sym 11), tag: u64 (sym 12) }
+                |ir|::set_record_at(program, 9u64, |ir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+                _ = |ir|::set_fields_at(program, 0u64, |ir|::SourceField { symbol: 11u32, type_id: arr32_u8,.. });
+                _ = |ir|::set_fields_at(program, 1u64, |ir|::SourceField { symbol: 12u32, type_id: |types|::TYPE_U64,.. });
+                _ = |types|::set_sym_type(@mutable program.types, 10u64, arr32_u8);
+                _ = |types|::set_sym_type(@mutable program.types, 11u64, |types|::TYPE_U64);
+                program.field_count = 2u64;
+                _ = |types|::set_byte_field_domain(@mutable program.types, 10u64, 31u32);
+
+                let p_room: u32 = |ir|::append_local(program, 1u32, mut_room_ty, true, false);
+                let b0: u32 = |ir|::append_block(program);
+                _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_room_ty, p_room, 0u32, 0u64);
+                let room_v: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, mut_room_ty, p_room, 0u32, 0u64);
+                let c_one: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+                _ = |ir|::append_inst(program, b0, |ir|::OP_FIELD_WRITE, |types|::TYPE_U64, room_v, c_one, 1u64);
+                |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                _ = |ir|::set_machines_at(
+                    program,
+                    0u64,
+                    |ir|::LoweredMachine {
+                        sym_id: 20u32,
+                        spec_id: 1u32,
+                        param_start: 0u32,
+                        param_count: 1u32,
+                        local_start: 0u32,
+                        local_count: 1u32,
+                        return_type: |types|::TYPE_UNIT,
+                        entry_block: b0,
+                        block_start: 0u32,
+                        block_count: 1u32,
+                        ..
+                    }
+                );
+                program.machine_count = 1u32;
+                mutable bnd: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
+                    owner: 0u64,
+                    param_local: p_room,
+                    prefix_depth: 1u64,
+                    byte_domain_mask: |bp|::BP_VALID_UTF8,
+                    ..
+                };
+                bnd.prefix_offsets[0] = 0u32;
+                require_ok(|ir|::append_ensures_field_bound(program, bnd, 20u32));
+                _ = |ir|::set_guarantee(program, 0u64, |ir|::ScalarGuarantee::Other);
+            },
+            false -> {
+                let is_call_case: bool8 = mode == 4u8 || mode == 5u8;
+                let dom_sym: u32 = match mode == 6u8 {
+                    true -> 31u32,
+                    false -> 30u32
+                };
+                let req_mask: u8 = match mode == 6u8 {
+                    true -> |bp|::BP_VALID_UTF8,
+                    false -> |bp|::BP_ASCII_ONLY
+                };
+                // Param sym 1 = buffer (`@mutable [u8; 32] in dom_sym`), Param sym 2 = bytes (`@[u8] in Ascii`)
+                _ = |types|::set_byte_field_domain(@mutable program.types, 0u64, dom_sym);
+                _ = |types|::set_byte_field_domain(@mutable program.types, 1u64, 30u32);
+
+                match is_call_case {
+                    false -> {
+                        let p_buf: u32 = |ir|::append_local(program, 1u32, mut_arr32, true, false);
+                        let p_bytes: u32 = |ir|::append_local(program, 2u32, ref_slice, true, false);
+                        _ = |ir|::set_local_entry_range(program, (p_bytes -| 1u32) as u64, |ir|::EntryRange::Bounded { minimum: 1i128, maximum: 32i128 });
+                        let b0: u32 = |ir|::append_block(program);
+                        let buf_v: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_arr32, p_buf, 0u32, 0u64);
+                        let bytes_v: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, ref_slice, p_bytes, 0u32, 0u64);
+                        let c_zero: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+                        let write_val: u32 = match {
+                            mode == 2u8 -> |ir|::append_inst(program, b0, |ir|::OP_INDEX_READ, |types|::TYPE_U8, bytes_v, c_zero, 0u64),
+                            mode == 3u8 -> |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U8, 0u32, 0u32, 200u64),
+                            _ -> |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U8, 0u32, 0u32, 65u64)
+                        };
+                        _ = |ir|::append_inst(program, b0, |ir|::OP_INDEX_WRITE, |types|::TYPE_UNIT, buf_v, c_zero, write_val as u64);
+                        |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                        _ = |ir|::set_machines_at(
+                            program,
+                            0u64,
+                            |ir|::LoweredMachine {
+                                sym_id: 20u32,
+                                spec_id: 1u32,
+                                param_start: 0u32,
+                                param_count: 2u32,
+                                local_start: 0u32,
+                                local_count: 2u32,
+                                return_type: |types|::TYPE_UNIT,
+                                entry_block: b0,
+                                block_start: 0u32,
+                                block_count: 1u32,
+                                ..
+                            }
+                        );
+                        program.machine_count = 1u32;
+                        require_ok(|ir|::append_ensures_field_bound(
+                            program,
+                            |ir|::EnsuresFieldBound {
+                                owner: 0u64,
+                                param_local: p_buf,
+                                byte_domain_mask: req_mask,
+                                ..
+                            },
+                            20u32
+                        ));
+                        _ = |ir|::set_guarantee(program, 0u64, |ir|::ScalarGuarantee::Other);
+                    },
+                    true -> {
+                        // Machine 0: helper(buf: @mutable [u8; 32] in Ascii), ensures buffer in Ascii only when mode == 4
+                        let h_buf: u32 = |ir|::append_local(program, 1u32, mut_arr32, true, false);
+                        let b0: u32 = |ir|::append_block(program);
+                        |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                        _ = |ir|::set_machines_at(
+                            program,
+                            0u64,
+                            |ir|::LoweredMachine {
+                                sym_id: 20u32,
+                                spec_id: 1u32,
+                                param_start: 0u32,
+                                param_count: 1u32,
+                                local_start: 0u32,
+                                local_count: 1u32,
+                                return_type: |types|::TYPE_UNIT,
+                                entry_block: b0,
+                                block_start: 0u32,
+                                block_count: 1u32,
+                                ..
+                            }
+                        );
+                        match mode == 4u8 {
+                            true -> {
+                                require_ok(|ir|::append_ensures_field_bound(
+                                    program,
+                                    |ir|::EnsuresFieldBound {
+                                        owner: 0u64,
+                                        param_local: h_buf,
+                                        byte_domain_mask: |bp|::BP_ASCII_ONLY,
+                                        ..
+                                    },
+                                    20u32
+                                ));
+                                _ = |ir|::set_guarantee(program, 0u64, |ir|::ScalarGuarantee::Other);
+                            },
+                            false -> {}
+                        };
+                        // Machine 1: caller(buf: @mutable [u8; 32] in Ascii) calls helper(buf), ensures buf in Ascii
+                        let c_buf: u32 = |ir|::append_local(program, 1u32, mut_arr32, true, false);
+                        let b1: u32 = |ir|::append_block(program);
+                        let c_buf_v: u32 = |ir|::append_inst(program, b1, |ir|::OP_PARAM, mut_arr32, c_buf, 0u32, 0u64);
+                        let abase: u32 = program.arg_count;
+                        _ = |ir|::set_args_at(program, abase as u64, c_buf_v);
+                        program.arg_count = abase +| 1u32;
+                        _ = |ir|::append_inst(program, b1, |ir|::OP_CALL, |types|::TYPE_UNIT, 1u32, abase, 1u64);
+                        |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                        _ = |ir|::set_machines_at(
+                            program,
+                            1u64,
+                            |ir|::LoweredMachine {
+                                sym_id: 21u32,
+                                spec_id: 2u32,
+                                param_start: 1u32,
+                                param_count: 1u32,
+                                local_start: 1u32,
+                                local_count: 1u32,
+                                return_type: |types|::TYPE_UNIT,
+                                entry_block: b1,
+                                block_start: 1u32,
+                                block_count: 1u32,
+                                ..
+                            }
+                        );
+                        program.machine_count = 2u32;
+                        require_ok(|ir|::append_ensures_field_bound(
+                            program,
+                            |ir|::EnsuresFieldBound {
+                                owner: 1u64,
+                                param_local: c_buf,
+                                byte_domain_mask: |bp|::BP_ASCII_ONLY,
+                                ..
+                            },
+                            21u32
+                        ));
+                        _ = |ir|::set_guarantee(program, 1u64, |ir|::ScalarGuarantee::Other);
+                    }
+                };
+            }
+        };
+
+        |checker|::check_lowered_program(program, verdict);
+        let ok: bool8 = match expect_admit {
+            true -> |checker|::is_admitted(verdict),
+            false -> !verdict.admitted && verdict.refusal.kind == expect_refusal
+        };
+        match ok {
+            true -> 0i32,
+            false -> ((mode as i32) + 1i32) * 100i32 + (verdict.refusal.kind as i32)
+        }
+    }
+}

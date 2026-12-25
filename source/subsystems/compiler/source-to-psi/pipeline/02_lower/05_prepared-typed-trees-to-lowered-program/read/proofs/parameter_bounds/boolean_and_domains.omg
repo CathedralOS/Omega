@@ -212,42 +212,116 @@ machine retain_machine_length_identity(
             let row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
             transition row.sym_id == 0u32 || |rside|::result_owner_get(resolved, receiver - 1u64) != row.sym_id {
                 true -> false,
-                false ->
-                    match |exprs|::expr_nodes_get(@tables.expressions, input) {
-                        |exprs|::ExpressionNode::Name { .. } ->
-                            retain_machine_length_param(program, machine_index, row, |rside|::expr_syms_get(resolved, input)),
-                        |exprs|::ExpressionNode::Member { slot as member_slot } ->
-                            (member_slot as u64) < tables.expressions.member_expressions.length && retain_machine_length_field(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                program,
-                                machine_index,
-                                row,
-                                input,
-                                |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64).receiver
-                            ),
-                        _ -> false
+                false -> {
+                    let after_val_cast: u64 = unwrap_u64_int_cast(tables, typed, input);
+                    let was_value_cast: bool8 = after_val_cast != input;
+                    let unwrapped: u64 = unwrap_domain_removal(tables, after_val_cast);
+                    let removed_domain: bool8 = unwrapped != after_val_cast;
+                    transition unwrapped >= tables.expressions.nodes.length || unwrapped >= resolved.expr_syms.length || unwrapped >= resolved.result_owner.length
+                            || |rside|::result_owner_get(resolved, unwrapped) != 0u32 {
+                        true -> false,
+                        false ->
+                            match |exprs|::expr_nodes_get(@tables.expressions, unwrapped) {
+                                |exprs|::ExpressionNode::Name { .. } ->
+                                    retain_machine_length_param(
+                                        typed,
+                                        program,
+                                        machine_index,
+                                        row,
+                                        |rside|::expr_syms_get(resolved, unwrapped),
+                                        was_value_cast,
+                                        removed_domain
+                                    ),
+                                |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                                    !was_value_cast && !removed_domain && (member_slot as u64) < tables.expressions.member_expressions.length
+                                        && retain_machine_length_field(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        program,
+                                        machine_index,
+                                        row,
+                                        unwrapped,
+                                        |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64).receiver
+                                    ),
+                                _ -> false
+                            }
                     }
+                }
             }
         }
     }
 }
 
+machine unwrap_u64_int_cast(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    slot: u64
+) -> u64 {
+    transition slot < tables.expressions.nodes.length && slot < tables.expressions.count && slot < typed.expr_types.length {
+        false -> slot,
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+                    let cast: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64);
+                    let idx: u64 = cast.value.arena_index as u64;
+                    transition cast.form.tag == |semantics|::CAST_FORM_VALUE && cast.value.generation == tables.text.sources[0].generation && idx > 0u64
+                            && idx <= slot && idx <= typed.expr_types.length {
+                        false -> slot,
+                        true -> {
+                            let inner: u64 = idx - 1u64;
+                            let from_ty: u32 = |tside|::runtime_carrier(typed, |tside|::expr_types_get(typed, inner));
+                            let to_ty: u32 = |tside|::runtime_carrier(typed, |tside|::expr_types_get(typed, slot));
+                            let from_w: u64 = |pb_flt|::integer_bit_width(typed, from_ty);
+                            match to_ty == |tside|::TYPE_U64 && |tside|::type_kind(@typed.pool, from_ty) == |tside|::TY_KIND_INT && from_w > 0u64
+                                    && from_w <= 64u64 {
+                                true -> inner,
+                                false -> slot
+                            }
+                        }
+                    }
+                },
+                _ -> slot
+            }
+    }
+}
+
 machine retain_machine_length_param(
+    typed: @|tside|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
     machine_index: u64,
     row: |ir|::LoweredMachine,
-    param_sym: u32
+    param_sym: u32,
+    was_value_cast: bool8,
+    removed_domain: bool8
 ) -> bool8 {
     let parameter: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, param_sym);
     let id: u64 = parameter as u64;
-    let valid: bool8 = id > 0u64 && id <= program.locals.length && id <= (program.local_count as u64) && |ir|::locals_at(program, id - 1u64).is_param
-        && !|ir|::locals_at(program, id - 1u64).is_mutable && |ir|::locals_at(program, id - 1u64).type_id == |tside|::TYPE_U64;
-    transition valid {
+    let base_ok: bool8 = id > 0u64 && id <= program.locals.length && id <= (program.local_count as u64) && |ir|::locals_at(program, id - 1u64).is_param
+        && !|ir|::locals_at(program, id - 1u64).is_mutable;
+    transition base_ok {
         false -> false,
-        true -> append_length_identity(program, machine_index, row.sym_id, parameter, 0u32, false, 0u32)
+        true -> {
+            let loc: |ir|::LoweredLocal = |ir|::locals_at(program, id - 1u64);
+            let policy_ok: bool8 = loc.numeric_policy == 0u8 || removed_domain;
+            let param_ty: u32 = loc.type_id as u32;
+            let param_w: u64 = |pb_flt|::integer_bit_width(typed, param_ty);
+            let is_int: bool8 = |tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_INT && param_w > 0u64 && param_w <= 64u64;
+            let is_signed: bool8 = is_int && |tside|::type_data_a(@typed.pool, param_ty) == 1u32;
+            let nonneg_entry: bool8 = match |ir|::local_entry_range_at(program, id - 1u64) {
+                |ir|::EntryRange::Bounded { minimum,.. } -> minimum >= 0i128,
+                |ir|::EntryRange::Unrestricted -> false
+            };
+            let carrier_ok: bool8 = match was_value_cast {
+                false -> param_ty == |tside|::TYPE_U64,
+                true -> is_int && (!is_signed || nonneg_entry)
+            };
+            transition policy_ok && carrier_ok {
+                false -> false,
+                true -> append_length_identity(program, machine_index, row.sym_id, parameter, 0u32, false, 0u32)
+            }
+        }
     }
 }
 
@@ -861,13 +935,19 @@ public machine retain_machine_domain(
 ) -> bool8 {
     let idx: u64 = value_handle.arena_index as u64;
     let drow: u64 = domain_sym as u64;
+    let byte_mask: u8 = match drow > 0u64 && drow <= typed.domain_predicates.length {
+        true -> |tside|::domain_predicates_get(typed, drow - 1u64).byte_mask,
+        false -> 0u8
+    };
     transition {
         value_handle.generation != tables.text.sources[0].generation || idx == 0u64 || idx > tables.expressions.count || idx > tables.expressions.nodes.length ->
             false,
         drow == 0u64 || drow > |ir|::MAX_RECORD_SYMBOLS || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length -> false,
+        postcondition && byte_mask != 0u8 ->
+            retain_byte_domain_ensures(tables, resolved, typed, prepared, idx - 1u64, domain_sym, byte_mask, machine_index, program),
         _ -> {
-            let dbounds: |ir|::DomainBounds = |ir|::domain_bounds(program, drow);
             let subject: u64 = idx - 1u64;
+            let dbounds: |ir|::DomainBounds = |ir|::domain_bounds(program, drow);
             let carrier_kind: u8 = |tside|::type_kind(@typed.pool, dbounds.carrier);
             transition dbounds.complete {
                 false -> false,
@@ -911,6 +991,91 @@ public machine retain_machine_domain(
                             }
                         }
                     }
+            }
+        }
+    }
+}
+
+machine retain_byte_domain_ensures(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    subject: u64,
+    domain_sym: u32,
+    byte_mask: u8,
+    machine_index: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let drow: u64 = domain_sym as u64;
+    transition {
+        machine_index >= program.machines.length || subject >= tables.expressions.nodes.length || subject >= resolved.expr_syms.length || subject >= resolved.result_owner.length || subject >= typed.expr_types.length ->
+            false,
+        drow == 0u64 || drow > typed.sym_types.length || |rside|::result_owner_get(resolved, subject) != 0u32 -> false,
+        _ -> {
+            let dom_carrier: u32 = |tside|::sym_types_get(typed, drow - 1u64);
+            let dom_kind: u8 = |tside|::type_kind(@typed.pool, dom_carrier);
+            let subj_carrier: u32 = |tside|::reference_carrier(@typed.pool, |tside|::expr_types_get(typed, subject));
+            let carrier_ok: bool8 = (dom_kind == |tside|::TY_KIND_ARRAY || dom_kind == |tside|::TY_KIND_SLICE) && |tside|::type_data_a(@typed.pool, dom_carrier) == |tside|::TYPE_U8
+                && subj_carrier == dom_carrier;
+            transition carrier_ok {
+                false -> false,
+                true -> {
+                    let row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
+                    match |exprs|::expr_nodes_get(@tables.expressions, subject) {
+                        |exprs|::ExpressionNode::Name { .. } -> {
+                            let param_local: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, |rside|::expr_syms_get(resolved, subject));
+                            let pid: u64 = param_local as u64;
+                            let valid: bool8 = pid > 0u64 && pid <= program.locals.length && pid <= (program.local_count as u64) && |ir|::locals_at(
+                                program,
+                                pid - 1u64
+                            ).is_param && |tside|::type_kind(@typed.pool, |ir|::locals_at(program, pid - 1u64).type_id as u32) == |tside|::TY_KIND_REFERENCE;
+                            transition valid {
+                                false -> false,
+                                true -> {
+                                    let bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
+                                        owner: machine_index,
+                                        param_local: param_local,
+                                        byte_domain_mask: byte_mask,
+                                        ..
+                                    };
+                                    let appended: bool8 = |ir|::append_ensures_field_bound(program, bound, row.sym_id);
+                                    let _: bool8 = match appended && machine_index < program.machine_meta.length {
+                                        true -> |ir|::set_guarantee(program, machine_index, |ir|::ScalarGuarantee::Other),
+                                        false -> false
+                                    };
+                                    appended
+                                }
+                            }
+                        },
+                        |exprs|::ExpressionNode::Member { .. } -> {
+                            mutable bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, byte_domain_mask: byte_mask, .. };
+                            let found: bool8 = |pb_lin|::extract_ensures_field_path(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                subject,
+                                row,
+                                program,
+                                false,
+                                @mutable bound
+                            ) && bound.param_local != 0u32 && !bound.has_index && bound.suffix_depth == 0u64 && bound.prefix_depth >= 1u64 && bound.prefix_depth <= 8u64;
+                            transition found {
+                                false -> false,
+                                true -> {
+                                    let appended: bool8 = |ir|::append_ensures_field_bound(program, bound, row.sym_id);
+                                    let _: bool8 = match appended && machine_index < program.machine_meta.length {
+                                        true -> |ir|::set_guarantee(program, machine_index, |ir|::ScalarGuarantee::Other),
+                                        false -> false
+                                    };
+                                    appended
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
             }
         }
     }

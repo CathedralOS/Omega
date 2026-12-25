@@ -717,7 +717,7 @@ public machine value_satisfies_byte_predicates(
     }
 }
 
-machine byte_mask_implies(
+public machine byte_mask_implies(
     source_mask: u8,
     windowed: bool8,
     required: |predicates|::ByteSequencePredicateSet
@@ -735,7 +735,7 @@ machine byte_mask_implies(
     }
 }
 
-machine symbol_byte_domain_mask(
+public machine symbol_byte_domain_mask(
     facts: @|lowered_types|::LoweredTypes,
     symbol: u32
 ) -> u8 {
@@ -752,7 +752,7 @@ machine symbol_byte_domain_mask(
     }
 }
 
-machine local_established_byte_mask(
+public machine local_established_byte_mask(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     local_id: u32

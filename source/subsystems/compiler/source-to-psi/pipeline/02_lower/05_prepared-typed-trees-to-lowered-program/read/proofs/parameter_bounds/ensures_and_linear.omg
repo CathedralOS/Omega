@@ -1860,7 +1860,7 @@ machine same_prefix_offsets_8(
 
 // Walk from leaf to root once. Fields above a constant subscript
 // form the suffix. Without a subscript every field is in the prefix.
-machine extract_ensures_field_path(
+public machine extract_ensures_field_path(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,

@@ -1,6 +1,7 @@
 use proofs/bounds/arithmetic/guard_facts.omg;
 use proofs/bounds/arithmetic/difference_bounds.omg as difference;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as bp_sets;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use proofs/bounds/ordering/parameter_order.omg as order_proof;
 use invocations/entry_guards.omg as guards;
@@ -6556,7 +6557,7 @@ machine check_instruction(
                                         verdict,
                                         elem_after_param
                                     );
-                                    let elem_bounds: |cverdict|::Interval = |call_guarantees|::apply_call_ensures_element_bounds(
+                                    let elem_after_call: |cverdict|::Interval = |call_guarantees|::apply_call_ensures_element_bounds(
                                         program,
                                         block_idx,
                                         inst_id,
@@ -6565,6 +6566,44 @@ machine check_instruction(
                                         verdict,
                                         elem_after_dom
                                     );
+                                    let elem_after_ascii: |cverdict|::Interval = match elem_ty == |lowered_types|::TYPE_U8 && |instruction_shapes|::value_satisfies_byte_predicates(
+                                            program,
+                                            facts,
+                                            workspace,
+                                            verdict,
+                                            block_idx,
+                                            block_local_slot,
+                                            inst.arg_a,
+                                            |bp_sets|::ByteSequencePredicateSet { bits: |bp_sets|::BP_ASCII_ONLY }
+                                        ) {
+                                        true -> {
+                                            let ascii_iv: |cverdict|::Interval = |cverdict|::unsigned_interval(0u64, 127u64);
+                                            match elem_after_call.known {
+                                                true -> |scalar_facts|::intersect_intervals(elem_after_call, ascii_iv),
+                                                false -> ascii_iv
+                                            }
+                                        },
+                                        false -> elem_after_call
+                                    };
+                                    let elem_bounds: |cverdict|::Interval = match elem_ty == |lowered_types|::TYPE_U8 && |instruction_shapes|::value_satisfies_byte_predicates(
+                                            program,
+                                            facts,
+                                            workspace,
+                                            verdict,
+                                            block_idx,
+                                            block_local_slot,
+                                            inst.arg_a,
+                                            |bp_sets|::ByteSequencePredicateSet { bits: |bp_sets|::BP_NO_NUL }
+                                        ) {
+                                        true -> {
+                                            let nonul_iv: |cverdict|::Interval = |cverdict|::unsigned_interval(1u64, 255u64);
+                                            match elem_after_ascii.known {
+                                                true -> |scalar_facts|::intersect_intervals(elem_after_ascii, nonul_iv),
+                                                false -> nonul_iv
+                                            }
+                                        },
+                                        false -> elem_after_ascii
+                                    };
                                     match elem_bounds.known {
                                         true -> |cverdict|::set_value_range(verdict, inst_id, elem_bounds),
                                         false -> {}

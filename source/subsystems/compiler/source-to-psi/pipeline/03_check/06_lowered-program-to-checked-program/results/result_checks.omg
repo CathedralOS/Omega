@@ -12,6 +12,8 @@ use {checked_program}/checked_program_verdict.omg as cverdict;
 use engine/check_workspace.omg;
 use bounds/scalar_facts.omg;
 use bounds/element_bounds.omg;
+use engine/instruction_shapes.omg;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as bp;
 
 // Verify that a reference returned under an explicit caller-chosen lifetime
 // binder originates from a static literal or a parameter carrying that binder.
@@ -4808,6 +4810,632 @@ data GuardWork [copy] {
     block_local: u64;
 }
 
+data BytePlacePath [copy] {
+    root_local: u32;
+    depth: u64;
+    offsets: [u32; 8];
+    truncated: bool8;
+}
+
+data FieldWalkResult [copy] {
+    found: bool8;
+    symbol: u32;
+    type_id: u32;
+}
+
+machine walk_record_field_path(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    start_ty: u32,
+    offsets: @[u32; 8],
+    index: u64,
+    depth: u64,
+    last_sym: u32
+) -> FieldWalkResult
+    requires index <= depth && depth <= 8u64
+    terminates by depth - index {
+    transition index >= depth {
+        true -> FieldWalkResult { found: true, symbol: last_sym, type_id: start_ty },
+        false -> {
+            let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, start_ty);
+            let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
+            let rec_sym: u64 = |lowered_types|::type_data_a(@facts.pool, carrier) as u64;
+            transition (kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE) || rec_sym == 0u64 || rec_sym > |lpir|::MAX_RECORD_SYMBOLS {
+                true -> FieldWalkResult { .. },
+                false ->
+                    match |lpir|::record_at(program, rec_sym - 1u64) {
+                        |lpir|::SourceRecord::Fields { first, count } -> {
+                            let foff: u64 = offsets[index] as u64;
+                            let fidx: u64 = (first as u64) +| foff;
+                            transition foff < (count as u64) && fidx < program.field_count && fidx < program.fields.length {
+                                false -> FieldWalkResult { .. },
+                                true -> {
+                                    let field: |lpir|::SourceField = |lpir|::fields_at(program, fidx);
+                                    walk_record_field_path(program, facts, field.type_id, offsets, index + 1u64, depth, field.symbol)
+                                }
+                            }
+                        },
+                        _ -> FieldWalkResult { .. }
+                    }
+            }
+        }
+    }
+}
+
+machine trace_byte_place_path(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    value_id: u32
+) -> BytePlacePath {
+    mutable rev: [u32; 8];
+    let raw: BytePlacePath = trace_step(program, facts, value_id, @mutable rev, 0u64, false, 16u64);
+    transition raw.root_local == 0u32 || raw.depth > 8u64 {
+        true -> raw,
+        false -> {
+            mutable ordered: [u32; 8];
+            reverse_path(@rev, @mutable ordered, 0u64, raw.depth);
+            BytePlacePath {
+                root_local: raw.root_local,
+                depth: raw.depth,
+                offsets: ordered,
+                truncated: raw.truncated
+            }
+        }
+    }
+
+    machine reverse_path(
+        src: @[u32; 8],
+        dst: @mutable [u32; 8],
+        index: u64,
+        depth: u64
+    )
+        requires index <= depth && depth <= 8u64
+        terminates by depth - index {
+        transition index >= depth {
+            true -> {},
+            false -> {
+                dst[index] = src[depth - 1u64 - index];
+                reverse_path(src, dst, index + 1u64, depth)
+            }
+        }
+    }
+
+    machine trace_step(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        cur: u32,
+        rev: @mutable [u32; 8],
+        depth: u64,
+        truncated: bool8,
+        fuel: u64
+    ) -> BytePlacePath
+        terminates by fuel {
+        let slot: u64 = (cur as u64) -| 1u64;
+        transition fuel == 0u64 || cur == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length {
+            true -> BytePlacePath { .. },
+            false -> {
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
+                transition {
+                    inst.op == |lpir|::OP_PARAM -> BytePlacePath {
+                            root_local: inst.arg_a,
+                            depth: depth,
+                            truncated: truncated,
+                            ..
+                        },
+                    inst.op == |lpir|::OP_LOAD_LOCAL -> {
+                        let lid: u64 = inst.arg_a as u64;
+                        transition lid == 0u64 || lid > program.locals.length || lid >(program.local_count as u64) {
+                            true -> BytePlacePath { .. },
+                            false -> {
+                                let loc: |lpir|::LoweredLocal = |lpir|::locals_at(program, lid - 1u64);
+                                transition loc.is_param {
+                                    true -> BytePlacePath {
+                                            root_local: inst.arg_a,
+                                            depth: depth,
+                                            truncated: truncated,
+                                            ..
+                                        },
+                                    false -> {
+                                        let unw: u32 = |branch_bounds|::unique_immutable_init(program, cur);
+                                        transition unw != 0u32 && unw != cur {
+                                            true -> trace_step(program, facts, unw, rev, depth, truncated, fuel - 1u64),
+                                            false ->
+                                                match |lowered_types|::type_kind(@facts.pool, loc.type_id as u32) != |lowered_types|::TY_KIND_REFERENCE {
+                                                    true -> BytePlacePath {
+                                                            root_local: inst.arg_a,
+                                                            depth: depth,
+                                                            truncated: truncated,
+                                                            ..
+                                                        },
+                                                    false -> BytePlacePath { .. }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    inst.op == |lpir|::OP_BORROW || inst.op == |lpir|::OP_DEREF || inst.op == |lpir|::OP_COLLECTION_WINDOW || (inst.op == |lpir|::OP_CAST && inst.imm_u64 == 0u64) ->
+                        trace_step(program, facts, inst.arg_a, rev, depth, truncated, fuel - 1u64),
+                    inst.op == |lpir|::OP_FIELD_READ && inst.imm_u64 == 0u64 ->
+                        match depth < 8u64 {
+                            true -> {
+                                rev[depth] = inst.arg_b;
+                                trace_step(program, facts, inst.arg_a, rev, depth + 1u64, truncated, fuel - 1u64)
+                            },
+                            false -> trace_step(program, facts, inst.arg_a, rev, depth, true, fuel - 1u64)
+                        },
+                    _ -> BytePlacePath { .. }
+                }
+            }
+        }
+    }
+}
+
+machine byte_roots_disjoint(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    target_param: u32,
+    write_root: u32
+) -> bool8 {
+    let wslot: u64 = (write_root as u64) -| 1u64;
+    transition write_root == 0u32 || write_root == target_param || wslot >= program.locals.length || wslot >= (program.local_count as u64) {
+        true -> false,
+        false -> {
+            let wloc: |lpir|::LoweredLocal = |lpir|::locals_at(program, wslot);
+            wloc.is_param || |lowered_types|::type_kind(@facts.pool, wloc.type_id as u32) != |lowered_types|::TY_KIND_REFERENCE
+        }
+    }
+}
+
+machine byte_paths_diverge(
+    a: @[u32; 8],
+    b: @[u32; 8],
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit && limit <= 8u64
+    terminates by limit - index {
+    transition index >= limit {
+        true -> false,
+        false ->
+            match a[index] != b[index] {
+                true -> true,
+                false -> byte_paths_diverge(a, b, index + 1u64, limit)
+            }
+    }
+}
+
+machine byte_write_preserves_mask(
+    entry_mask: u8,
+    required_mask: u8,
+    rhs_id: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let rhs_slot: u64 = (rhs_id as u64) -| 1u64;
+    transition (required_mask & (~|bp|::BP_ALL_MASK)) != 0u8 || rhs_id == 0u32 || rhs_slot >= |cverdict|::MAX_CHECKED_VALUES || !|cverdict|::range_known_at(
+            verdict,
+            rhs_slot
+        ) {
+        true -> false,
+        false -> {
+            let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, rhs_slot);
+            let ascii_ok: bool8 = (required_mask & |bp|::BP_ASCII_ONLY) == 0u8 || (iv.minimum >= 0i128 && iv.maximum <= 127i128);
+            let nonul_ok: bool8 = (required_mask & |bp|::BP_NO_NUL) == 0u8 || (iv.minimum >= 1i128 && iv.maximum <= 255i128);
+            let utf8_ok: bool8 = (required_mask & |bp|::BP_VALID_UTF8) == 0u8 || ((entry_mask & |bp|::BP_ASCII_ONLY) != 0u8 && iv.minimum >= 0i128
+                && iv.maximum <= 127i128);
+            iv.known && iv.minimum <= iv.maximum && ascii_ok && nonul_ok && utf8_ok
+        }
+    }
+}
+
+machine proves_byte_domain_ensures(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    owner: u64,
+    block_idx: u32,
+    block_local_slot: u64,
+    bound: |lpir|::EnsuresFieldBound,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8
+    requires owner < program.machines.length {
+    let row: |lpir|::LoweredMachine = |lpir|::machines_at(program, owner);
+    let pid: u64 = bound.param_local as u64;
+    let pstart: u64 = row.param_start as u64;
+    let required_opt: |bp|::OptBytePredicateSet = |bp|::bp_set_from_bits(bound.byte_domain_mask);
+    let header_ok: bool8 = bound.byte_domain_mask != 0u8 && required_opt.some && !bound.is_length && !bound.has_index && bound.suffix_depth == 0u64
+        && bound.prefix_depth <= 8u64 && pid > pstart && pid <= pstart + (row.param_count as u64) && pid <= program.locals.length && pid <= (program.local_count as u64)
+        && |lpir|::locals_at(program, pid - 1u64).is_param;
+    transition header_ok {
+        false -> false,
+        true -> {
+            let param_ty: u32 = |lpir|::locals_at(program, pid - 1u64).type_id as u32;
+            let root_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, param_ty);
+            let leaf: FieldWalkResult = match bound.prefix_depth == 0u64 {
+                true -> FieldWalkResult { found: true, symbol: 0u32, type_id: root_carrier },
+                false -> walk_record_field_path(program, facts, root_carrier, @bound.prefix_offsets, 0u64, bound.prefix_depth, 0u32)
+            };
+            let leaf_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, leaf.type_id);
+            let leaf_kind: u8 = |lowered_types|::type_kind(@facts.pool, leaf_carrier);
+            let leaf_is_bytes: bool8 = leaf.found && (leaf_kind == |lowered_types|::TY_KIND_ARRAY || leaf_kind == |lowered_types|::TY_KIND_SLICE)
+                && |lowered_types|::type_data_a(@facts.pool, leaf_carrier) == |lowered_types|::TYPE_U8;
+            let entry_mask: u8 = match bound.prefix_depth == 0u64 {
+                true -> |instruction_shapes|::local_established_byte_mask(program, facts, bound.param_local),
+                false -> |instruction_shapes|::symbol_byte_domain_mask(facts, leaf.symbol)
+            };
+            let entry_ok: bool8 = leaf_is_bytes && |instruction_shapes|::byte_mask_implies(entry_mask, false, required_opt.set);
+            let bstart: u64 = row.block_start as u64;
+            let bend: u64 = bstart +| (row.block_count as u64);
+            transition entry_ok && bstart <= bend && bend <= program.blocks.length && bend <= (program.block_count as u64) && bound.prefix_depth <= 8u64 {
+                false -> false,
+                true -> check_machine_blocks(program, facts, bound, root_carrier, entry_mask, required_opt.set, bstart, workspace, verdict, bstart, bend)
+            }
+        }
+    }
+
+    machine is_pure_byte_preserving_op(
+        op: u8
+    ) -> bool8 {
+        op == |lpir|::OP_CONST_UINT || op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_BOOL || op == |lpir|::OP_PARAM || op == |lpir|::OP_LOAD_LOCAL
+            || (op >= |lpir|::OP_ADD && op <= |lpir|::OP_BIT_NOT) || op == |lpir|::OP_DEREF || op == |lpir|::OP_CAST || op == |lpir|::OP_FIELD_READ
+            || op == |lpir|::OP_STRUCT_INIT || op == |lpir|::OP_INDEX_READ || op == |lpir|::OP_BLOCK_PARAM || op == |lpir|::OP_ARRAY_INIT || op == |lpir|::OP_CASE_INIT
+            || op == |lpir|::OP_CASE_TEST || op == |lpir|::OP_CONST_BYTES || op == |lpir|::OP_CONST_INTEGER128 || op == |lpir|::OP_COLLECTION_LENGTH
+            || op == |lpir|::OP_COLLECTION_WINDOW || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lpir|::OP_MACHINE_VALUE || op == |lpir|::OP_CONST_FLOAT
+            || op == |lpir|::OP_SIZE_OF || op == |lpir|::OP_ALIGN_OF || op == |lpir|::OP_STORAGE_ALIGNMENT || op == |lpir|::OP_STORAGE_ADDRESS
+            || op == |lpir|::OP_BYTE_PREDICATE || op == |lpir|::OP_BYTE_WORD_READ || op == |lpir|::OP_CPU_SUPPORTS || op == |lpir|::OP_SCALAR_BIT
+            || op == |lpir|::OP_FLOAT_OPERATION || op == |lpir|::OP_BORROW
+    }
+
+    machine suffix_offsets_match(
+        callee_offsets: @[u32; 8],
+        caller_offsets: @[u32; 8],
+        caller_start: u64,
+        index: u64,
+        count: u64
+    ) -> bool8
+        requires index <= count && caller_start <= 8u64 && count <= 8u64 - caller_start
+        terminates by count - index {
+        transition index >= count {
+            true -> true,
+            false -> {
+                let caller_slot: u64 = caller_start +| index;
+                match index < 8u64 && caller_slot < 8u64 && callee_offsets[index] == caller_offsets[caller_slot] {
+                    true -> suffix_offsets_match(callee_offsets, caller_offsets, caller_start, index + 1u64, count),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine callee_ensures_byte_domain(
+        program: @|lpir|::LoweredProgram,
+        callee_slot: u64,
+        callee_formal: u32,
+        bound: |lpir|::EnsuresFieldBound,
+        arg_depth: u64,
+        required: |bp|::ByteSequencePredicateSet,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= |lpir|::MAX_ENSURES_FIELD_BOUNDS && arg_depth <= bound.prefix_depth && bound.prefix_depth <= 8u64
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let crow: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
+                let expected_depth: u64 = bound.prefix_depth - arg_depth;
+                let ok: bool8 = crow.owner == callee_slot && crow.param_local == callee_formal && crow.byte_domain_mask != 0u8 && !crow.is_length
+                    && !crow.has_index && crow.suffix_depth == 0u64 && crow.prefix_depth == expected_depth && suffix_offsets_match(
+                    @crow.prefix_offsets,
+                    @bound.prefix_offsets,
+                    arg_depth,
+                    0u64,
+                    expected_depth
+                ) && |instruction_shapes|::byte_mask_implies(crow.byte_domain_mask, false, required);
+                transition ok {
+                    true -> true,
+                    false -> callee_ensures_byte_domain(program, callee_slot, callee_formal, bound, arg_depth, required, index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine check_call_args(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        call: |lpir|::LoweredInst,
+        has_callee: bool8,
+        callee_slot: u64,
+        callee_param_start: u32,
+        arg_count: u64,
+        bound: |lpir|::EnsuresFieldBound,
+        required: |bp|::ByteSequencePredicateSet,
+        offset: u64
+    ) -> bool8
+        requires offset <= arg_count && bound.prefix_depth <= 8u64
+        terminates by arg_count - offset {
+        transition offset >= arg_count {
+            true -> true,
+            false -> {
+                let aslot: u64 = (call.arg_b as u64) +| offset;
+                transition aslot >= (program.arg_count as u64) || aslot >= program.args.length {
+                    true -> false,
+                    false -> {
+                        let actual: u32 = |lpir|::args_at(program, aslot);
+                        let actual_slot: u64 = (actual as u64) -| 1u64;
+                        transition actual == 0u32 || actual_slot >= program.insts.length {
+                            true -> false,
+                            false -> {
+                                let aty: u32 = |lpir|::insts_at(program, actual_slot).type_id as u32;
+                                let is_mut_ref: bool8 = |lowered_types|::type_kind(@facts.pool, aty) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(
+                                    @facts.pool,
+                                    aty
+                                ) == |lowered_types|::REF_ACCESS_MUTABLE;
+                                let arg_ok: bool8 = match !is_mut_ref {
+                                    true -> true,
+                                    false -> {
+                                        let apath: BytePlacePath = trace_byte_place_path(program, facts, actual);
+                                        let min_d: u64 = match apath.depth < bound.prefix_depth {
+                                            true -> apath.depth,
+                                            false -> bound.prefix_depth
+                                        };
+                                        match {
+                                            byte_roots_disjoint(program, facts, bound.param_local, apath.root_local) -> true,
+                                            apath.root_local != bound.param_local || apath.truncated -> false,
+                                            bound.prefix_depth > 0u64 && min_d > 0u64 && min_d <= 8u64 && byte_paths_diverge(@apath.offsets, @bound.prefix_offsets, 0u64, min_d) ->
+                                                true,
+                                            has_callee && apath.depth <= bound.prefix_depth && callee_slot < program.machine_meta.length && !|lpir|::residual_ensures_at(program, callee_slot) -> {
+                                                let formal_u64: u64 = (callee_param_start as u64) +| offset +| 1u64;
+                                                let limit: u64 = match program.ensures_field_bound_count <= |lpir|::MAX_ENSURES_FIELD_BOUNDS {
+                                                    true -> program.ensures_field_bound_count,
+                                                    false -> |lpir|::MAX_ENSURES_FIELD_BOUNDS
+                                                };
+                                                formal_u64 <= 4294967295u64 && callee_ensures_byte_domain(
+                                                    program,
+                                                    callee_slot,
+                                                    formal_u64 as u32,
+                                                    bound,
+                                                    apath.depth,
+                                                    required,
+                                                    0u64,
+                                                    limit
+                                                )
+                                            },
+                                            _ -> false
+                                        }
+                                    }
+                                };
+                                transition arg_ok {
+                                    false -> false,
+                                    true ->
+                                        check_call_args(
+                                            program,
+                                            facts,
+                                            call,
+                                            has_callee,
+                                            callee_slot,
+                                            callee_param_start,
+                                            arg_count,
+                                            bound,
+                                            required,
+                                            offset + 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine inst_preserves_byte_domain(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        inst: |lpir|::LoweredInst,
+        bound: |lpir|::EnsuresFieldBound,
+        root_carrier: u32,
+        entry_mask: u8,
+        required: |bp|::ByteSequencePredicateSet,
+        block_idx: u32,
+        block_local_slot: u64,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8
+        requires bound.prefix_depth <= 8u64 {
+        transition {
+            is_pure_byte_preserving_op(inst.op) -> true,
+            inst.op == |lpir|::OP_STORE_LOCAL -> inst.arg_a != bound.param_local,
+            inst.op == |lpir|::OP_INDEX_WRITE -> {
+                let wpath: BytePlacePath = trace_byte_place_path(program, facts, inst.arg_a);
+                let min_d: u64 = match wpath.depth < bound.prefix_depth {
+                    true -> wpath.depth,
+                    false -> bound.prefix_depth
+                };
+                match {
+                    byte_roots_disjoint(program, facts, bound.param_local, wpath.root_local) -> true,
+                    wpath.root_local == bound.param_local && !wpath.truncated && bound.prefix_depth > 0u64 && min_d > 0u64 && min_d <= 8u64 && byte_paths_diverge(@wpath.offsets, @bound.prefix_offsets, 0u64, min_d) ->
+                        true,
+                    inst.imm_u64 > 0u64 && inst.imm_u64 <= 4294967295u64 && inst.imm_u64 <= program.insts.length -> {
+                        let rhs_id: u32 = inst.imm_u64 as u32;
+                        let rhs_ty: u32 = |lpir|::insts_at(program, inst.imm_u64 - 1u64).type_id as u32;
+                        rhs_ty == |lowered_types|::TYPE_U8 && byte_write_preserves_mask(entry_mask, bound.byte_domain_mask, rhs_id, verdict)
+                    },
+                    _ -> false
+                }
+            },
+            inst.op == |lpir|::OP_FIELD_WRITE -> {
+                let rpath: BytePlacePath = trace_byte_place_path(program, facts, inst.arg_a);
+                match {
+                    byte_roots_disjoint(program, facts, bound.param_local, rpath.root_local) -> true,
+                    rpath.root_local != bound.param_local || rpath.truncated || bound.prefix_depth == 0u64 || rpath.depth >= 8u64 || inst.imm_u64 > 4294967295u64 ->
+                        false,
+                    _ -> {
+                        mutable full_offsets: [u32; 8] = rpath.offsets;
+                        full_offsets[rpath.depth] = inst.imm_u64 as u32;
+                        let full_depth: u64 = rpath.depth + 1u64;
+                        let min_d: u64 = match full_depth < bound.prefix_depth {
+                            true -> full_depth,
+                            false -> bound.prefix_depth
+                        };
+                        match {
+                            min_d > 0u64 && min_d <= 8u64 && byte_paths_diverge(@full_offsets, @bound.prefix_offsets, 0u64, min_d) -> true,
+                            full_depth < bound.prefix_depth -> {
+                                let anc: FieldWalkResult = walk_record_field_path(program, facts, root_carrier, @full_offsets, 0u64, full_depth, 0u32);
+                                let rhs_slot: u64 = (inst.arg_b as u64) -| 1u64;
+                                let anc_kind: u8 = |lowered_types|::type_kind(@facts.pool, anc.type_id);
+                                anc.found && (anc_kind == |lowered_types|::TY_KIND_DATA || anc_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE)
+                                    && inst.arg_b != 0u32 && rhs_slot < program.insts.length && |lowered_types|::runtime_types_compatible(
+                                    facts,
+                                    anc.type_id,
+                                    |lpir|::insts_at(program, rhs_slot).type_id as u32
+                                )
+                            },
+                            full_depth == bound.prefix_depth ->
+                                |instruction_shapes|::value_satisfies_byte_predicates(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    block_idx,
+                                    block_local_slot,
+                                    inst.arg_b,
+                                    required
+                                ),
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            inst.op == |lpir|::OP_BYTE_WORD_WRITE -> {
+                let wpath: BytePlacePath = trace_byte_place_path(program, facts, inst.arg_a);
+                let min_d: u64 = match wpath.depth < bound.prefix_depth {
+                    true -> wpath.depth,
+                    false -> bound.prefix_depth
+                };
+                byte_roots_disjoint(program, facts, bound.param_local, wpath.root_local) || (wpath.root_local == bound.param_local && !wpath.truncated
+                    && bound.prefix_depth > 0u64 && min_d > 0u64 && min_d <= 8u64 && byte_paths_diverge(@wpath.offsets, @bound.prefix_offsets, 0u64, min_d))
+            },
+            inst.op == |lpir|::OP_CALL -> {
+                let cid: u64 = |lpir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length {
+                    true -> false,
+                    false -> {
+                        let callee: |lpir|::LoweredMachine = |lpir|::machines_at(program, cid - 1u64);
+                        check_call_args(program, facts, inst, true, cid - 1u64, callee.param_start, callee.param_count as u64, bound, required, 0u64)
+                    }
+                }
+            },
+            inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL ->
+                check_call_args(program, facts, inst, false, 0u64, 0u32, inst.imm_u64, bound, required, 0u64),
+            _ -> false
+        }
+    }
+
+    machine check_block_insts(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        bound: |lpir|::EnsuresFieldBound,
+        root_carrier: u32,
+        entry_mask: u8,
+        required: |bp|::ByteSequencePredicateSet,
+        block_idx: u32,
+        block_local_slot: u64,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        cursor: u64,
+        end: u64
+    ) -> bool8
+        requires cursor <= end && end <= program.insts.length && bound.prefix_depth <= 8u64
+        terminates by end - cursor {
+        transition cursor >= end {
+            true -> true,
+            false -> {
+                let ok: bool8 = inst_preserves_byte_domain(
+                    program,
+                    facts,
+                    |lpir|::insts_at(program, cursor),
+                    bound,
+                    root_carrier,
+                    entry_mask,
+                    required,
+                    block_idx,
+                    block_local_slot,
+                    workspace,
+                    verdict
+                );
+                transition ok {
+                    false -> false,
+                    true ->
+                        check_block_insts(
+                            program,
+                            facts,
+                            bound,
+                            root_carrier,
+                            entry_mask,
+                            required,
+                            block_idx,
+                            block_local_slot,
+                            workspace,
+                            verdict,
+                            cursor + 1u64,
+                            end
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_machine_blocks(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        bound: |lpir|::EnsuresFieldBound,
+        root_carrier: u32,
+        entry_mask: u8,
+        required: |bp|::ByteSequencePredicateSet,
+        bstart: u64,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        bcur: u64,
+        bend: u64
+    ) -> bool8
+        requires bstart <= bcur && bcur <= bend && bend <= program.
+        blocks.length && bound.prefix_depth <= 8u64
+        terminates by bend - bcur {
+        transition bcur >= bend {
+            true -> true,
+            false -> {
+                let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, bcur);
+                let istart: u64 = blk.inst_start as u64;
+                let iend: u64 = istart +| (blk.inst_count as u64);
+                let cur_blk_id: u32 = match bcur < 4294967295u64 {
+                    true -> (bcur + 1u64) as u32,
+                    false -> 0u32
+                };
+                let cur_blk_local: u64 = bcur - bstart;
+                transition cur_blk_id != 0u32 && istart <= iend && iend <= program.insts.length && iend <= (program.inst_count as u64) && check_block_insts(
+                        program,
+                        facts,
+                        bound,
+                        root_carrier,
+                        entry_mask,
+                        required,
+                        cur_blk_id,
+                        cur_blk_local,
+                        workspace,
+                        verdict,
+                        istart,
+                        iend
+                    ) {
+                    false -> false,
+                    true -> check_machine_blocks(program, facts, bound, root_carrier, entry_mask, required, bstart, workspace, verdict, bcur + 1u64, bend)
+                }
+            }
+        }
+    }
+}
+
 machine proves_ensures_field_bounds(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -4841,8 +5469,8 @@ machine proves_ensures_field_bounds(
             true -> false,
             false -> {
                 let row: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
-                let ok: bool8 = !row.is_length && row.guard_field == 0u32 && row.owner == callee_slot && row.param_local == 0u32 && row.result_peer == 0u32
-                    && row.prefix_depth == 1u64 && row.prefix_offsets[0] == guard_field -| 1u32 && !row.has_index && row.suffix_depth == 0u64
+                let ok: bool8 = !row.is_length && row.byte_domain_mask == 0u8 && row.guard_field == 0u32 && row.owner == callee_slot && row.param_local == 0u32
+                    && row.result_peer == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == guard_field -| 1u32 && !row.has_index && row.suffix_depth == 0u64
                     && row.value_param == 0u32 && !row.value_param_is_length && row.upper && !row.strict && row.endpoint == 0u64;
                 transition ok {
                     true -> true,
@@ -5089,11 +5717,11 @@ machine proves_ensures_field_bounds(
                 true -> false,
                 false -> {
                     let crow: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
-                    let header_ok: bool8 = !crow.is_length && crow.owner == callee_slot && crow.param_local == 0u32 && crow.guard_variant == 0u32
-                        && crow.guard_field == bound.guard_field && crow.has_index == bound.has_index && (!bound.has_index || crow.index_const == bound.index_const)
-                        && crow.prefix_depth == bound.prefix_depth && crow.prefix_depth <= 8u64 && crow.suffix_depth == 0u64 && bound.suffix_depth == 0u64
-                        && crow.result_peer == bound.result_peer && crow.lower == bound.lower && crow.upper == bound.upper && (!bound.strict || crow.strict)
-                        && crow.value_param_is_length == bound.value_param_is_length && !crow.value_param_same_path;
+                    let header_ok: bool8 = !crow.is_length && crow.byte_domain_mask == 0u8 && crow.owner == callee_slot && crow.param_local == 0u32
+                        && crow.guard_variant == 0u32 && crow.guard_field == bound.guard_field && crow.has_index == bound.has_index && (!bound.has_index
+                        || crow.index_const == bound.index_const) && crow.prefix_depth == bound.prefix_depth && crow.prefix_depth <= 8u64 && crow.suffix_depth == 0u64
+                        && bound.suffix_depth == 0u64 && crow.result_peer == bound.result_peer && crow.lower == bound.lower && crow.upper == bound.upper
+                        && (!bound.strict || crow.strict) && crow.value_param_is_length == bound.value_param_is_length && !crow.value_param_same_path;
                     let limit_ok: bool8 = header_ok && same_prefix_offsets(@crow.prefix_offsets, @bound.prefix_offsets, 0u64, bound.prefix_depth)
                         && match bound.value_param == 0u32 {
                         true ->
@@ -6141,6 +6769,7 @@ machine proves_ensures_field_bounds(
                 let bound: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
                 let proved: bool8 = match {
                     bound.owner != owner -> true,
+                    bound.byte_domain_mask != 0u8 -> proves_byte_domain_ensures(program, facts, owner, block_idx, block_local_slot, bound, workspace, verdict),
                     bound.is_length -> proves_result_length_const_bound(program, owner, block_idx, blk.term_val_a, bound, workspace),
                     bound.value_param_same_path -> proves_same_path_param_store(program, blk, bound),
                     bound.guard_variant != 0u32 ->
