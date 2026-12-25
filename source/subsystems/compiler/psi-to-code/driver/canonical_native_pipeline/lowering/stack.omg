@@ -14,6 +14,7 @@ use {wire}/codec_bytes.omg;
 use {backend_wasm}/emit.omg as wasm;
 use canonical_native_pipeline.omg as pipeline;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as bridge;
+use {psiart_to_admitted_input}/hosted_storage.omg as psiart_storage;
 use {backend_target}/target_profile.omg as profiles;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -621,7 +622,7 @@ machine inspect_with_bufs(
                 true -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
                 false -> {
                     mutable imports: |publication|::ExternalImportTable;
-                    let lowered: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+                    let lowered: |bridge|::BlockTranslationStatus = |psiart_storage|::lower_input(
                         profile,
                         @mutable inspection.summary,
                         imports,

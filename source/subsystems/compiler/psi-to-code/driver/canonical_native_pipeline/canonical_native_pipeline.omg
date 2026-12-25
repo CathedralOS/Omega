@@ -40,6 +40,7 @@ use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_front_half_pipeline}/front_half_pipeline.omg as front_half;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 use {allocate_native_pipeline}/allocate_pipeline.omg as stage03_allocate;
+use {allocate_native_pipeline}/hosted_storage.omg as allocate_storage;
 use {native_image}/verification/obj_verify.omg;
 use {emit_native_pipeline}/emit_pipeline.omg as stage04_emit;
 
@@ -1968,8 +1969,8 @@ machine run_canonical_batches_with_stage_bufs(
                 ..
             },
         |front_half|::FrontHalfBuffersOutcome::Ok { buffers as raw_front_bufs } ->
-            match |stage03_allocate|::alloc_buffers_new() {
-                |stage03_allocate|::AllocBuffersOutcome::Failed -> {
+            match |allocate_storage|::alloc_buffers_new() {
+                |allocate_storage|::AllocBuffersOutcome::Failed -> {
                     |front_half|::release_front_half_buffers(move raw_front_bufs);
                     CanonicalNativeResult {
                         admitted: false,
@@ -1979,9 +1980,9 @@ machine run_canonical_batches_with_stage_bufs(
                         ..
                     }
                 },
-                |stage03_allocate|::AllocBuffersOutcome::Ok { buffers as raw_alloc_bufs } -> {
+                |allocate_storage|::AllocBuffersOutcome::Ok { buffers as raw_alloc_bufs } -> {
                     mutable front_bufs: |front_half|::FrontHalfBuffers = move raw_front_bufs;
-                    mutable alloc_bufs: |stage03_allocate|::AllocBuffers = move raw_alloc_bufs;
+                    mutable alloc_bufs: |allocate_storage|::AllocBuffers = move raw_alloc_bufs;
                     let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_buffers(
                         input,
                         ad_types,
@@ -2054,7 +2055,7 @@ machine run_canonical_batches_with_stage_bufs(
                         0,
                         input.function_count
                     );
-                    |stage03_allocate|::release_alloc_buffers(move alloc_bufs);
+                    |allocate_storage|::release_alloc_buffers(move alloc_bufs);
                     |front_half|::release_front_half_buffers(move front_bufs);
                     result
                 }
@@ -2076,7 +2077,7 @@ machine compile_batches_dynamic(
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
     front_bufs: @mutable |front_half|::FrontHalfBuffers,
-    alloc_bufs: @mutable |stage03_allocate|::AllocBuffers,
+    alloc_bufs: @mutable |allocate_storage|::AllocBuffers,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
     si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
@@ -2197,7 +2198,7 @@ machine run_with_canonical_emit_bufs(
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
     front_bufs: @mutable |front_half|::FrontHalfBuffers,
-    alloc_bufs: @mutable |stage03_allocate|::AllocBuffers,
+    alloc_bufs: @mutable |allocate_storage|::AllocBuffers,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
     si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
@@ -2304,7 +2305,7 @@ machine call_compile_batches_checked(
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
     front_bufs: @mutable |front_half|::FrontHalfBuffers,
-    alloc_bufs: @mutable |stage03_allocate|::AllocBuffers,
+    alloc_bufs: @mutable |allocate_storage|::AllocBuffers,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
     si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
@@ -2410,7 +2411,7 @@ machine call_compile_batches_checked_inner(
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
     front_bufs: @mutable |front_half|::FrontHalfBuffers,
-    alloc_bufs: @mutable |stage03_allocate|::AllocBuffers,
+    alloc_bufs: @mutable |allocate_storage|::AllocBuffers,
     s_bf_fn: @mutable [|bound_ir|::BoundFunctionEntry],
     s_bf_pm: @mutable [|bound_ir|::ParameterMove],
     s_bf_bl: @mutable [|bound_ir|::BoundBlockEntry],
@@ -2546,7 +2547,7 @@ machine compile_batches(
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
     front_bufs: @mutable |front_half|::FrontHalfBuffers,
-    alloc_bufs: @mutable |stage03_allocate|::AllocBuffers,
+    alloc_bufs: @mutable |allocate_storage|::AllocBuffers,
     bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
     bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
     bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
@@ -2629,7 +2630,7 @@ machine compile_batches(
             },
         false -> {
             let abi: u8 = abi_for_profile(selected_profile);
-            let alloc_status: u32 = |stage03_allocate|::allocate_with_buffers(
+            let alloc_status: u32 = |allocate_storage|::allocate_with_buffers(
                 @workspace.selected_program,
                 si_functions,
                 si_blocks,
