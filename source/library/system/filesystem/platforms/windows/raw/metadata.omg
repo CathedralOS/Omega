@@ -8,7 +8,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 // Duplicate the handle with the same access rights to pin one open file object
-// across the three metadata queries. Reopening by path could hit a different
+// across the metadata queries. Reopening by path could hit a different
 // file after a rename, and reusing the raw handle number could hit a reused
 // handle after a concurrent close. Pinning does not block concurrent writes or
 // widen access rights. Capture any query error before closing the duplicate;
@@ -54,25 +54,25 @@ machine windows_filesystem_native_read_metadata(
         true -> 36700160,
         false -> 34603008
     };
-    transition raw_path.length < 2048 {
-        true -> blocks? windows_read_metadata_small(raw_path, flags),
+    transition raw_path.length < 512 {
+        true -> blocks? windows_read_metadata_small(path, flags),
         false -> blocks? windows_read_metadata_large(raw_path, flags)
     }
 }
 
 machine windows_read_metadata_small(
-    raw_path: @[u8],
+    path: @[u8] in |paths|::Path,
     flags: u32
 ) -> |win_fs|::WindowsMetadataResult
     requires flags == 34603008 || flags == 36700160
     reaches |authority|::FilesystemMetadataQuery
     blocks? {
-    mutable wide: [u16; 2048];
-    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
-    wide[2047] = 0;
+    mutable wide: [u16; 512];
+    let count: i64 = |control|::windows_encode_short_path(path, @mutable wide[..]);
+    wide[511] = 0;
     transition count > 0 {
         true -> {
-            let raw: i64 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::open_attributes::<2048>(@wide, 128, 7, 0, 3, flags, 0);
+            let raw: i64 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::open_attributes::<512>(@wide, 128, 7, 0, 3, flags, 0);
             let handle: u64 = |control|::windows_filesystem_native_normalize_handle(raw);
             transition handle != 0 {
                 true -> blocks? windows_metadata_owned_handle(handle),
@@ -252,11 +252,19 @@ machine windows_query_metadata(
     ) -> |win_fs|::WindowsMetadataResult
         requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0
         blocks? {
-        mutable tag: |metadata_io|::WindowsNativeFileAttributeTagInfo;
-        let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::attribute_tag(handle, 9, @mutable tag, 8);
-        transition succeeded != 0 {
-            true -> blocks? file_id(handle, basic, standard, tag),
-            false -> (windows_metadata_error())
+        // FILE_BASIC_INFO already carries the attributes. Only reparse
+        // points need a second query to distinguish links from other tags.
+        let attributes: u32 = basic.attributes;
+        transition (attributes & 1024) == 0 {
+            true -> blocks? file_id(handle, basic, standard, |metadata_io|::WindowsNativeFileAttributeTagInfo { attributes: attributes, reparse_tag: 0 }),
+            false -> {
+                mutable tag: |metadata_io|::WindowsNativeFileAttributeTagInfo;
+                let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::attribute_tag(handle, 9, @mutable tag, 8);
+                transition succeeded != 0 {
+                    true -> blocks? file_id(handle, basic, standard, tag),
+                    false -> windows_metadata_error()
+                }
+            }
         }
     }
 

@@ -3,6 +3,7 @@
 // (up to 2^32 chunks = 4 TiB with a fixed 33-entry chaining-value stack).
 use collections/byte_observation.omg as byte_obs;
 use math/nat.omg;
+use collections/slice.omg as slices;
 
 const IV0: u32 = 0x6a09e667u32;
 const IV1: u32 = 0xbb67ae85u32;
@@ -21,6 +22,7 @@ const ROOT: u32 = 8u32;
 public const DIGEST_LEN: u64 = 32u64;
 const BLOCK_LEN: u64 = 64u64;
 const CHUNK_BLOCKS: u64 = 16u64;
+const CHUNK_LEN: u64 = BLOCK_LEN * CHUNK_BLOCKS;
 const STACK_CAP: u64 = 33u64;
 
 public data Digest32 [copy] {
@@ -105,798 +107,7 @@ public machine reset(
     hasher.stack_len = 0u64;
 }
 
-machine load_padded_block_words_into(
-    hasher: @Hasher,
-    out: @mutable [u32; 16]
-)
-    requires hasher.block_len <= BLOCK_LEN
-    reaches none {
-    load_word(hasher, out, 0u64)
-
-    machine byte_or_zero(
-        hasher: @Hasher,
-        index: u64
-    ) -> u8
-        requires index < BLOCK_LEN
-        reaches none {
-        transition index < hasher.block_len {
-            true -> hasher.block[index],
-            _ -> 0u8
-        }
-    }
-
-    machine load_word(
-        hasher: @Hasher,
-        out: @mutable [u32; 16],
-        word_index: u64
-    )
-        requires hasher.block_len <= BLOCK_LEN && word_index <= 16u64
-        reaches none
-        terminates by 16u64 - word_index {
-        transition word_index < 16u64 {
-            true -> {
-                let base: u64 = word_index * 4u64;
-                match {
-                    base + 4u64 <= hasher.block_len -> {
-                        out[word_index] = |byte_obs|::load_u32_le(@hasher.block[..], base);
-                    },
-                    base >= hasher.block_len -> {
-                        out[word_index] = 0u32;
-                    },
-                    _ -> {
-                        let b0: u32 = byte_or_zero(hasher, base) as u32;
-                        let b1: u32 = byte_or_zero(hasher, base + 1u64) as u32;
-                        let b2: u32 = byte_or_zero(hasher, base + 2u64) as u32;
-                        let b3: u32 = byte_or_zero(hasher, base + 3u64) as u32;
-                        out[word_index] = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
-                    }
-                };
-                load_word(hasher, out, word_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
-}
-
-machine load_block_words_into(
-    hasher: @Hasher,
-    out: @mutable [u32; 16]
-)
-    reaches none {
-    let block_bytes: @[u8] = @hasher.block[..];
-    out[0] = |byte_obs|::load_u32_le(block_bytes, 0u64);
-    out[1] = |byte_obs|::load_u32_le(block_bytes, 4u64);
-    out[2] = |byte_obs|::load_u32_le(block_bytes, 8u64);
-    out[3] = |byte_obs|::load_u32_le(block_bytes, 12u64);
-    out[4] = |byte_obs|::load_u32_le(block_bytes, 16u64);
-    out[5] = |byte_obs|::load_u32_le(block_bytes, 20u64);
-    out[6] = |byte_obs|::load_u32_le(block_bytes, 24u64);
-    out[7] = |byte_obs|::load_u32_le(block_bytes, 28u64);
-    out[8] = |byte_obs|::load_u32_le(block_bytes, 32u64);
-    out[9] = |byte_obs|::load_u32_le(block_bytes, 36u64);
-    out[10] = |byte_obs|::load_u32_le(block_bytes, 40u64);
-    out[11] = |byte_obs|::load_u32_le(block_bytes, 44u64);
-    out[12] = |byte_obs|::load_u32_le(block_bytes, 48u64);
-    out[13] = |byte_obs|::load_u32_le(block_bytes, 52u64);
-    out[14] = |byte_obs|::load_u32_le(block_bytes, 56u64);
-    out[15] = |byte_obs|::load_u32_le(block_bytes, 60u64);
-}
-
-machine compress_into(
-    cv: @[u32; 8],
-    words: @[u32; 16],
-    counter: u64,
-    block_len: u32,
-    flags: u32,
-    out: @mutable [u32; 8]
-)
-    reaches none {
-    mutable s0: u32 = cv[0];
-    mutable s1: u32 = cv[1];
-    mutable s2: u32 = cv[2];
-    mutable s3: u32 = cv[3];
-    mutable s4: u32 = cv[4];
-    mutable s5: u32 = cv[5];
-    mutable s6: u32 = cv[6];
-    mutable s7: u32 = cv[7];
-    mutable s8: u32 = IV0;
-    mutable s9: u32 = IV1;
-    mutable s10: u32 = IV2;
-    mutable s11: u32 = IV3;
-    mutable s12: u32 = (counter & 0xffffffffu64) as u32;
-    mutable s13: u32 = ((counter >> 32u64) & 0xffffffffu64) as u32;
-    mutable s14: u32 = block_len;
-    mutable s15: u32 = flags;
-    mutable temporary: u32 = 0u32;
-    // Round 1.
-    s0 = s0 +% s4 +% words[0];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% words[1];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% words[2];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% words[3];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% words[4];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% words[5];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% words[6];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% words[7];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% words[8];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% words[9];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% words[10];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% words[11];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% words[12];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% words[13];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% words[14];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% words[15];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    // Round 2.
-    s0 = s0 +% s4 +% words[2];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% words[6];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% words[3];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% words[10];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% words[7];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% words[0];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% words[4];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% words[13];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% words[1];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% words[11];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% words[12];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% words[5];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% words[9];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% words[14];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% words[15];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% words[8];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    // Round 3.
-    s0 = s0 +% s4 +% words[3];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% words[4];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% words[10];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% words[12];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% words[13];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% words[2];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% words[7];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% words[14];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% words[6];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% words[5];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% words[9];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% words[0];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% words[11];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% words[15];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% words[8];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% words[1];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    // Round 4.
-    s0 = s0 +% s4 +% words[10];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% words[7];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% words[12];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% words[9];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% words[14];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% words[3];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% words[13];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% words[15];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% words[4];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% words[0];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% words[11];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% words[2];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% words[5];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% words[8];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% words[1];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% words[6];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    // Round 5.
-    s0 = s0 +% s4 +% words[12];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% words[13];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% words[9];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% words[11];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% words[15];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% words[10];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% words[14];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% words[8];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% words[7];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% words[2];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% words[5];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% words[3];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% words[0];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% words[1];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% words[6];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% words[4];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    // Round 6.
-    s0 = s0 +% s4 +% words[9];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% words[14];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% words[11];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% words[5];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% words[8];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% words[12];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% words[15];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% words[1];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% words[13];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% words[3];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% words[0];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% words[10];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% words[2];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% words[6];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% words[4];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% words[7];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    // Round 7.
-    s0 = s0 +% s4 +% words[11];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% words[15];
-    temporary = s12 ^ s0;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s12;
-    temporary = s4 ^ s8;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% words[5];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% words[0];
-    temporary = s13 ^ s1;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s13;
-    temporary = s5 ^ s9;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% words[1];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% words[9];
-    temporary = s14 ^ s2;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s14;
-    temporary = s6 ^ s10;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% words[8];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% words[6];
-    temporary = s15 ^ s3;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s15;
-    temporary = s7 ^ s11;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% words[14];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% words[10];
-    temporary = s15 ^ s0;
-    s15 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s10 = s10 +% s15;
-    temporary = s5 ^ s10;
-    s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% words[2];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% words[12];
-    temporary = s12 ^ s1;
-    s12 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s11 = s11 +% s12;
-    temporary = s6 ^ s11;
-    s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% words[3];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% words[4];
-    temporary = s13 ^ s2;
-    s13 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s8 = s8 +% s13;
-    temporary = s7 ^ s8;
-    s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% words[7];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 16u32) | (temporary <<% 16u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% words[13];
-    temporary = s14 ^ s3;
-    s14 = (temporary >> 8u32) | (temporary <<% 24u32);
-    s9 = s9 +% s14;
-    temporary = s4 ^ s9;
-    s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    out[0] = s0 ^ s8;
-    out[1] = s1 ^ s9;
-    out[2] = s2 ^ s10;
-    out[3] = s3 ^ s11;
-    out[4] = s4 ^ s12;
-    out[5] = s5 ^ s13;
-    out[6] = s6 ^ s14;
-    out[7] = s7 ^ s15;
-}
-
+// Parents use the same little-endian schedule as input blocks.
 machine compress_parent_into(
     left: @[u32; 8],
     right: @[u32; 8],
@@ -904,26 +115,26 @@ machine compress_parent_into(
     out: @mutable [u32; 8]
 )
     reaches none {
-    mutable words: [u32; 16];
-    words[0] = left[0];
-    words[1] = left[1];
-    words[2] = left[2];
-    words[3] = left[3];
-    words[4] = left[4];
-    words[5] = left[5];
-    words[6] = left[6];
-    words[7] = left[7];
-    words[8] = right[0];
-    words[9] = right[1];
-    words[10] = right[2];
-    words[11] = right[3];
-    words[12] = right[4];
-    words[13] = right[5];
-    words[14] = right[6];
-    words[15] = right[7];
-    mutable iv: [u32; 8];
-    set_iv(@mutable iv);
-    compress_into(@iv, @words, 0u64, 64u32, flags, out);
+    mutable block: [u8; 64];
+    let bytes: @mutable [u8] = @mutable block[..];
+    |byte_obs|::store_u32_le(bytes, 0, left[0]);
+    |byte_obs|::store_u32_le(bytes, 4, left[1]);
+    |byte_obs|::store_u32_le(bytes, 8, left[2]);
+    |byte_obs|::store_u32_le(bytes, 12, left[3]);
+    |byte_obs|::store_u32_le(bytes, 16, left[4]);
+    |byte_obs|::store_u32_le(bytes, 20, left[5]);
+    |byte_obs|::store_u32_le(bytes, 24, left[6]);
+    |byte_obs|::store_u32_le(bytes, 28, left[7]);
+    |byte_obs|::store_u32_le(bytes, 32, right[0]);
+    |byte_obs|::store_u32_le(bytes, 36, right[1]);
+    |byte_obs|::store_u32_le(bytes, 40, right[2]);
+    |byte_obs|::store_u32_le(bytes, 44, right[3]);
+    |byte_obs|::store_u32_le(bytes, 48, right[4]);
+    |byte_obs|::store_u32_le(bytes, 52, right[5]);
+    |byte_obs|::store_u32_le(bytes, 56, right[6]);
+    |byte_obs|::store_u32_le(bytes, 60, right[7]);
+    set_iv(out);
+    compress_slice_in_place(out, @block[..], 0u64, 64u32, flags);
 }
 
 machine load_stack_cv(
@@ -975,36 +186,6 @@ machine copy_cv(
     destination[5] = source[5];
     destination[6] = source[6];
     destination[7] = source[7];
-}
-
-machine read_hasher_cv(
-    hasher: @Hasher,
-    destination: @mutable [u32; 8]
-)
-    reaches none {
-    destination[0] = hasher.cv[0];
-    destination[1] = hasher.cv[1];
-    destination[2] = hasher.cv[2];
-    destination[3] = hasher.cv[3];
-    destination[4] = hasher.cv[4];
-    destination[5] = hasher.cv[5];
-    destination[6] = hasher.cv[6];
-    destination[7] = hasher.cv[7];
-}
-
-machine write_hasher_cv(
-    hasher: @mutable Hasher,
-    source: @[u32; 8]
-)
-    reaches none {
-    hasher.cv[0] = source[0];
-    hasher.cv[1] = source[1];
-    hasher.cv[2] = source[2];
-    hasher.cv[3] = source[3];
-    hasher.cv[4] = source[4];
-    hasher.cv[5] = source[5];
-    hasher.cv[6] = source[6];
-    hasher.cv[7] = source[7];
 }
 
 machine push_chunk_cv(
@@ -1072,82 +253,22 @@ machine push_chunk_cv(
     }
 }
 
-machine flush_words(
-    hasher: @mutable Hasher,
-    words: @[u32; 16]
-)
-    requires hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
-    ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
-    reaches none {
-    let start_flag: u32 = choose_start_flag(hasher.blocks_compressed);
-    mutable current_cv: [u32; 8];
-    read_hasher_cv(hasher, @mutable current_cv);
-    transition hasher.blocks_compressed + 1u64 == CHUNK_BLOCKS {
-        true -> finish_chunk(hasher, @current_cv, words, start_flag),
-        _ -> advance_block(hasher, @current_cv, words, start_flag)
-    }
-
-    machine choose_start_flag(
-        compressed: u64
-    ) -> u32
-        reaches none {
-        transition compressed == 0u64 {
-            true -> (CHUNK_START),
-            _ -> (0u32)
-        }
-    }
-
-    machine advance_block(
-        hasher: @mutable Hasher,
-        current_cv: @[u32; 8],
-        words: @[u32; 16],
-        start_flag: u32
-    )
-        requires hasher.blocks_compressed < 15u64
-        ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
-        reaches none {
-        mutable next_cv: [u32; 8];
-        compress_into(current_cv, words, hasher.chunk_counter, 64u32, start_flag, @mutable next_cv);
-        write_hasher_cv(hasher, @next_cv);
-        hasher.blocks_compressed = hasher.blocks_compressed + 1u64;
-        hasher.block_len = 0u64;
-    }
-
-    machine finish_chunk(
-        hasher: @mutable Hasher,
-        current_cv: @[u32; 8],
-        words: @[u32; 16],
-        start_flag: u32
-    )
-        requires hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
-        ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
-        reaches none {
-        mutable chunk_cv: [u32; 8];
-        compress_into(current_cv, words, hasher.chunk_counter, 64u32, start_flag | CHUNK_END, @mutable chunk_cv);
-        let next_total: u64 = hasher.chunk_counter + 1u64;
-        // Push while the stack bound is still visible, before the mutable chunk reset.
-        push_chunk_cv(hasher, @mutable chunk_cv, next_total);
-        hasher.chunk_counter = next_total;
-        set_hasher_iv(hasher);
-        hasher.blocks_compressed = 0u64;
-        hasher.block_len = 0u64;
-    }
-}
-
+// Load each scheduled word directly from the proven 64-byte view. Keep
+// the first state row and two second-row words in the caller's chaining
+// value between mixes to leave room for rotations on x86-64. Each round
+// mixes four columns, then four diagonals. The message add is independent
+// of the preceding rotation of the second row.
 machine compress_slice_in_place(
     cv: @mutable [u32; 8],
     block: @[u8],
     counter: u64,
+    block_len: u32,
     flags: u32
 )
     requires block.length == BLOCK_LEN
     reaches none {
-    mutable s0: u32 = cv[0];
-    mutable s1: u32 = cv[1];
-    mutable s2: u32 = cv[2];
-    mutable s3: u32 = cv[3];
-    mutable s4: u32 = cv[4];
-    mutable s5: u32 = cv[5];
+    mutable s4: u32 = 0u32;
+    mutable s5: u32 = 0u32;
     mutable s6: u32 = cv[6];
     mutable s7: u32 = cv[7];
     mutable s8: u32 = IV0;
@@ -1156,726 +277,871 @@ machine compress_slice_in_place(
     mutable s11: u32 = IV3;
     mutable s12: u32 = (counter & 0xffffffffu64) as u32;
     mutable s13: u32 = ((counter >> 32u64) & 0xffffffffu64) as u32;
-    mutable s14: u32 = 64u32;
+    mutable s14: u32 = block_len;
     mutable s15: u32 = flags;
     mutable temporary: u32 = 0u32;
+    mutable column: u32 = 0u32;
     // Round 1.
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 0u64);
-    temporary = s12 ^ s0;
+    s4 = cv[4];
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 0u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 4u64);
-    temporary = s12 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 4u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 8u64);
-    temporary = s13 ^ s1;
+    cv[0] = column;
+    cv[4] = s4;
+    s5 = cv[5];
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 8u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 12u64);
-    temporary = s13 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 12u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 16u64);
-    temporary = s14 ^ s2;
+    cv[1] = column;
+    cv[5] = s5;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 16u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 20u64);
-    temporary = s14 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 20u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 24u64);
-    temporary = s15 ^ s3;
+    cv[2] = column;
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 24u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 28u64);
-    temporary = s15 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 28u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 32u64);
-    temporary = s15 ^ s0;
+    cv[3] = column;
+    s5 = cv[5];
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 32u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 36u64);
-    temporary = s15 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 36u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 40u64);
-    temporary = s12 ^ s1;
+    cv[0] = column;
+    cv[5] = s5;
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 40u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 44u64);
-    temporary = s12 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 44u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 48u64);
-    temporary = s13 ^ s2;
+    cv[1] = column;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 48u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 52u64);
-    temporary = s13 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 52u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 56u64);
-    temporary = s14 ^ s3;
+    cv[2] = column;
+    s4 = cv[4];
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 56u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 60u64);
-    temporary = s14 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 60u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
+    cv[3] = column;
     // Round 2.
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 8u64);
-    temporary = s12 ^ s0;
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 8u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 24u64);
-    temporary = s12 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 24u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 12u64);
-    temporary = s13 ^ s1;
+    cv[0] = column;
+    cv[4] = s4;
+    s5 = cv[5];
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 12u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 40u64);
-    temporary = s13 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 40u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 28u64);
-    temporary = s14 ^ s2;
+    cv[1] = column;
+    cv[5] = s5;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 28u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 0u64);
-    temporary = s14 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 0u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 16u64);
-    temporary = s15 ^ s3;
+    cv[2] = column;
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 16u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 52u64);
-    temporary = s15 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 52u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 4u64);
-    temporary = s15 ^ s0;
+    cv[3] = column;
+    s5 = cv[5];
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 4u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 44u64);
-    temporary = s15 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 44u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 48u64);
-    temporary = s12 ^ s1;
+    cv[0] = column;
+    cv[5] = s5;
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 48u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 20u64);
-    temporary = s12 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 20u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 36u64);
-    temporary = s13 ^ s2;
+    cv[1] = column;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 36u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 56u64);
-    temporary = s13 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 56u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 60u64);
-    temporary = s14 ^ s3;
+    cv[2] = column;
+    s4 = cv[4];
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 60u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 32u64);
-    temporary = s14 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 32u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
+    cv[3] = column;
     // Round 3.
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 12u64);
-    temporary = s12 ^ s0;
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 12u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 16u64);
-    temporary = s12 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 16u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 40u64);
-    temporary = s13 ^ s1;
+    cv[0] = column;
+    cv[4] = s4;
+    s5 = cv[5];
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 40u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 48u64);
-    temporary = s13 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 48u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 52u64);
-    temporary = s14 ^ s2;
+    cv[1] = column;
+    cv[5] = s5;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 52u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 8u64);
-    temporary = s14 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 8u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 28u64);
-    temporary = s15 ^ s3;
+    cv[2] = column;
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 28u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 56u64);
-    temporary = s15 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 56u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 24u64);
-    temporary = s15 ^ s0;
+    cv[3] = column;
+    s5 = cv[5];
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 24u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 20u64);
-    temporary = s15 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 20u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 36u64);
-    temporary = s12 ^ s1;
+    cv[0] = column;
+    cv[5] = s5;
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 36u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 0u64);
-    temporary = s12 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 0u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 44u64);
-    temporary = s13 ^ s2;
+    cv[1] = column;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 44u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 60u64);
-    temporary = s13 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 60u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 32u64);
-    temporary = s14 ^ s3;
+    cv[2] = column;
+    s4 = cv[4];
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 32u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 4u64);
-    temporary = s14 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 4u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
+    cv[3] = column;
     // Round 4.
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 40u64);
-    temporary = s12 ^ s0;
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 40u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 28u64);
-    temporary = s12 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 28u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 48u64);
-    temporary = s13 ^ s1;
+    cv[0] = column;
+    cv[4] = s4;
+    s5 = cv[5];
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 48u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 36u64);
-    temporary = s13 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 36u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 56u64);
-    temporary = s14 ^ s2;
+    cv[1] = column;
+    cv[5] = s5;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 56u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 12u64);
-    temporary = s14 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 12u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 52u64);
-    temporary = s15 ^ s3;
+    cv[2] = column;
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 52u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 60u64);
-    temporary = s15 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 60u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 16u64);
-    temporary = s15 ^ s0;
+    cv[3] = column;
+    s5 = cv[5];
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 16u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 0u64);
-    temporary = s15 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 0u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 44u64);
-    temporary = s12 ^ s1;
+    cv[0] = column;
+    cv[5] = s5;
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 44u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 8u64);
-    temporary = s12 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 8u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 20u64);
-    temporary = s13 ^ s2;
+    cv[1] = column;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 20u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 32u64);
-    temporary = s13 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 32u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 4u64);
-    temporary = s14 ^ s3;
+    cv[2] = column;
+    s4 = cv[4];
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 4u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 24u64);
-    temporary = s14 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 24u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
+    cv[3] = column;
     // Round 5.
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 48u64);
-    temporary = s12 ^ s0;
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 48u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 52u64);
-    temporary = s12 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 52u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 36u64);
-    temporary = s13 ^ s1;
+    cv[0] = column;
+    cv[4] = s4;
+    s5 = cv[5];
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 36u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 44u64);
-    temporary = s13 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 44u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 60u64);
-    temporary = s14 ^ s2;
+    cv[1] = column;
+    cv[5] = s5;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 60u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 40u64);
-    temporary = s14 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 40u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 56u64);
-    temporary = s15 ^ s3;
+    cv[2] = column;
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 56u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 32u64);
-    temporary = s15 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 32u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 28u64);
-    temporary = s15 ^ s0;
+    cv[3] = column;
+    s5 = cv[5];
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 28u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 8u64);
-    temporary = s15 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 8u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 20u64);
-    temporary = s12 ^ s1;
+    cv[0] = column;
+    cv[5] = s5;
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 20u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 12u64);
-    temporary = s12 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 12u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 0u64);
-    temporary = s13 ^ s2;
+    cv[1] = column;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 0u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 4u64);
-    temporary = s13 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 4u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 24u64);
-    temporary = s14 ^ s3;
+    cv[2] = column;
+    s4 = cv[4];
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 24u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 16u64);
-    temporary = s14 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 16u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
+    cv[3] = column;
     // Round 6.
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 36u64);
-    temporary = s12 ^ s0;
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 36u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 56u64);
-    temporary = s12 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 56u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 44u64);
-    temporary = s13 ^ s1;
+    cv[0] = column;
+    cv[4] = s4;
+    s5 = cv[5];
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 44u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 20u64);
-    temporary = s13 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 20u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 32u64);
-    temporary = s14 ^ s2;
+    cv[1] = column;
+    cv[5] = s5;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 32u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 48u64);
-    temporary = s14 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 48u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 60u64);
-    temporary = s15 ^ s3;
+    cv[2] = column;
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 60u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 4u64);
-    temporary = s15 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 4u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 52u64);
-    temporary = s15 ^ s0;
+    cv[3] = column;
+    s5 = cv[5];
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 52u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 12u64);
-    temporary = s15 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 12u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 0u64);
-    temporary = s12 ^ s1;
+    cv[0] = column;
+    cv[5] = s5;
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 0u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 40u64);
-    temporary = s12 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 40u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 8u64);
-    temporary = s13 ^ s2;
+    cv[1] = column;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 8u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 24u64);
-    temporary = s13 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 24u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 16u64);
-    temporary = s14 ^ s3;
+    cv[2] = column;
+    s4 = cv[4];
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 16u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 28u64);
-    temporary = s14 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 28u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
+    cv[3] = column;
     // Round 7.
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 44u64);
-    temporary = s12 ^ s0;
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 44u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s4 +% |byte_obs|::load_u32_le(block, 60u64);
-    temporary = s12 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 60u64) +% s4;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s12;
     temporary = s4 ^ s8;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 20u64);
-    temporary = s13 ^ s1;
+    cv[0] = column;
+    cv[4] = s4;
+    s5 = cv[5];
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 20u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s5 +% |byte_obs|::load_u32_le(block, 0u64);
-    temporary = s13 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 0u64) +% s5;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s13;
     temporary = s5 ^ s9;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 4u64);
-    temporary = s14 ^ s2;
+    cv[1] = column;
+    cv[5] = s5;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 4u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s6 +% |byte_obs|::load_u32_le(block, 36u64);
-    temporary = s14 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 36u64) +% s6;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s14;
     temporary = s6 ^ s10;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 32u64);
-    temporary = s15 ^ s3;
+    cv[2] = column;
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 32u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s7 +% |byte_obs|::load_u32_le(block, 24u64);
-    temporary = s15 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 24u64) +% s7;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s15;
     temporary = s7 ^ s11;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 56u64);
-    temporary = s15 ^ s0;
+    cv[3] = column;
+    s5 = cv[5];
+    column = cv[0] +% |byte_obs|::load_u32_le(block, 56u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 16u32) | (temporary <<% 16u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s0 = s0 +% s5 +% |byte_obs|::load_u32_le(block, 40u64);
-    temporary = s15 ^ s0;
+    column = column +% |byte_obs|::load_u32_le(block, 40u64) +% s5;
+    temporary = s15 ^ column;
     s15 = (temporary >> 8u32) | (temporary <<% 24u32);
     s10 = s10 +% s15;
     temporary = s5 ^ s10;
     s5 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 8u64);
-    temporary = s12 ^ s1;
+    cv[0] = column;
+    cv[5] = s5;
+    column = cv[1] +% |byte_obs|::load_u32_le(block, 8u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 16u32) | (temporary <<% 16u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s1 = s1 +% s6 +% |byte_obs|::load_u32_le(block, 48u64);
-    temporary = s12 ^ s1;
+    column = column +% |byte_obs|::load_u32_le(block, 48u64) +% s6;
+    temporary = s12 ^ column;
     s12 = (temporary >> 8u32) | (temporary <<% 24u32);
     s11 = s11 +% s12;
     temporary = s6 ^ s11;
     s6 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 12u64);
-    temporary = s13 ^ s2;
+    cv[1] = column;
+    column = cv[2] +% |byte_obs|::load_u32_le(block, 12u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 16u32) | (temporary <<% 16u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s2 = s2 +% s7 +% |byte_obs|::load_u32_le(block, 16u64);
-    temporary = s13 ^ s2;
+    column = column +% |byte_obs|::load_u32_le(block, 16u64) +% s7;
+    temporary = s13 ^ column;
     s13 = (temporary >> 8u32) | (temporary <<% 24u32);
     s8 = s8 +% s13;
     temporary = s7 ^ s8;
     s7 = (temporary >> 7u32) | (temporary <<% 25u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 28u64);
-    temporary = s14 ^ s3;
+    cv[2] = column;
+    s4 = cv[4];
+    column = cv[3] +% |byte_obs|::load_u32_le(block, 28u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 16u32) | (temporary <<% 16u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 12u32) | (temporary <<% 20u32);
-    s3 = s3 +% s4 +% |byte_obs|::load_u32_le(block, 52u64);
-    temporary = s14 ^ s3;
+    column = column +% |byte_obs|::load_u32_le(block, 52u64) +% s4;
+    temporary = s14 ^ column;
     s14 = (temporary >> 8u32) | (temporary <<% 24u32);
     s9 = s9 +% s14;
     temporary = s4 ^ s9;
     s4 = (temporary >> 7u32) | (temporary <<% 25u32);
-    cv[0] = s0 ^ s8;
-    cv[1] = s1 ^ s9;
-    cv[2] = s2 ^ s10;
-    cv[3] = s3 ^ s11;
-    cv[4] = s4 ^ s12;
-    cv[5] = s5 ^ s13;
+    cv[3] = column;
+    cv[4] = s4;
+    cv[0] = cv[0] ^ s8;
+    cv[1] = cv[1] ^ s9;
+    cv[2] = cv[2] ^ s10;
+    cv[3] = cv[3] ^ s11;
+    cv[4] = cv[4] ^ s12;
+    cv[5] = cv[5] ^ s13;
     cv[6] = s6 ^ s14;
     cv[7] = s7 ^ s15;
 }
 
-machine flush_slice_block(
+// Only consume a complete chunk when a later byte is already available.
+// The last block must remain pending so finalize can set ROOT if necessary.
+machine push_full_chunk(
     hasher: @mutable Hasher,
-    block: @[u8]
+    chunk: @[u8]
 )
-    requires block.length == BLOCK_LEN
+    requires chunk.length == CHUNK_LEN && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
+    reaches none {
+    let counter: u64 = hasher.chunk_counter;
+    mutable chaining_value: [u32; 8];
+    copy_cv(@hasher.cv, @mutable chaining_value);
+    compress_slice_in_place(@mutable chaining_value, @chunk[0..64], counter, 64u32, CHUNK_START);
+    compress_slice_in_place(@mutable chaining_value, @chunk[64..128], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[128..192], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[192..256], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[256..320], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[320..384], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[384..448], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[448..512], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[512..576], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[576..640], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[640..704], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[704..768], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[768..832], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[832..896], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[896..960], counter, 64u32, 0u32);
+    compress_slice_in_place(@mutable chaining_value, @chunk[960..1024], counter, 64u32, CHUNK_END);
+    push_chunk_cv(hasher, @mutable chaining_value, counter + 1u64);
+    hasher.chunk_counter = counter + 1u64;
+    set_hasher_iv(hasher);
+}
+
+// A full block is consumed only after another byte arrives. Both the
+// buffered and borrowed paths advance the same chunk and tree state.
+machine compress_next(
+    cv: @mutable [u32; 8],
+    block: @[u8],
+    counter: u64,
+    compressed: u64
+)
+    requires block.length == BLOCK_LEN && compressed < CHUNK_BLOCKS
+    reaches none {
+    let flags: u32 = match compressed == 0 {
+        true -> CHUNK_START,
+        false ->
+            match compressed + 1 == CHUNK_BLOCKS {
+                true -> CHUNK_END,
+                false -> 0u32
+            }
+    };
+    compress_slice_in_place(cv, block, counter, 64u32, flags);
+}
+
+machine advance_block(
+    hasher: @mutable Hasher
+)
     requires hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
     ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
     reaches none {
-    let start_flag: u32 = match hasher.blocks_compressed == 0u64 {
-        true -> CHUNK_START,
-        false -> 0u32
-    };
+    hasher.block_len = 0u64;
     transition hasher.blocks_compressed + 1u64 == CHUNK_BLOCKS {
         false -> {
-            compress_slice_in_place(@mutable hasher.cv, block, hasher.chunk_counter, start_flag);
             hasher.blocks_compressed = hasher.blocks_compressed + 1u64;
-            hasher.block_len = 0u64;
         },
         true -> {
+            let next_total: u64 = hasher.chunk_counter + 1u64;
             mutable chunk_cv: [u32; 8];
             copy_cv(@hasher.cv, @mutable chunk_cv);
-            compress_slice_in_place(@mutable chunk_cv, block, hasher.chunk_counter, start_flag | CHUNK_END);
-            let next_total: u64 = hasher.chunk_counter + 1u64;
             push_chunk_cv(hasher, @mutable chunk_cv, next_total);
             hasher.chunk_counter = next_total;
             set_hasher_iv(hasher);
             hasher.blocks_compressed = 0u64;
-            hasher.block_len = 0u64;
         }
     }
 }
@@ -1886,9 +1152,8 @@ machine flush_full_block(
     requires hasher.block_len == BLOCK_LEN && hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64
     ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
     reaches none {
-    mutable words: [u32; 16];
-    load_block_words_into(hasher, @mutable words);
-    flush_words(hasher, @words);
+    compress_next(@mutable hasher.cv, @hasher.block[..], hasher.chunk_counter, hasher.blocks_compressed);
+    advance_block(hasher);
 }
 
 public machine update_byte(
@@ -1982,29 +1247,37 @@ public machine update_span(
                     true -> flush_full_block(hasher),
                     false -> {}
                 };
-                transition hasher.block_len == 0u64 && end - position > BLOCK_LEN && position <= data.length && data.length - position >= BLOCK_LEN
-                        && hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP && hasher.chunk_counter < 0xffffffffu64 {
+                transition hasher.block_len == 0u64 && end - position > BLOCK_LEN && hasher.blocks_compressed < CHUNK_BLOCKS && hasher.stack_len < STACK_CAP
+                        && hasher.chunk_counter < 0xffffffffu64 {
                     true -> {
-                        flush_slice_block(hasher, @data [position..position + BLOCK_LEN]);
-                        stream(hasher, data, position + BLOCK_LEN, end)
-                    },
-                    _ -> {
-                        let slot: u64 = hasher.block_len;
-                        transition slot <= BLOCK_LEN - 8u64 && end - position >= 8u64 {
+                        transition hasher.blocks_compressed == 0u64 && end - position > CHUNK_LEN {
                             true -> {
-                                let word: u64 = |byte_obs|::load_u64_le(data, position);
-                                |byte_obs|::store_u64_le(@mutable hasher.block[..], slot, word);
-                                hasher.block_len = slot + 8u64;
-                                stream(hasher, data, position + 8u64, end)
+                                push_full_chunk(hasher, @data [position..position + CHUNK_LEN]);
+                                stream(hasher, data, position + CHUNK_LEN, end)
                             },
                             false -> {
-                                transition slot < BLOCK_LEN {
+                                compress_next(@mutable hasher.cv, @data [position..position + BLOCK_LEN], hasher.chunk_counter, hasher.blocks_compressed);
+                                advance_block(hasher);
+                                stream(hasher, data, position + BLOCK_LEN, end)
+                            }
+                        }
+                    },
+                    false -> {
+                        let slot: u64 = hasher.block_len;
+                        transition slot < BLOCK_LEN {
+                            false -> {},
+                            true -> {
+                                let count: u64 = match end - position <= BLOCK_LEN - slot {
+                                    true -> end - position,
+                                    false -> BLOCK_LEN - slot
+                                };
+                                transition count > 0 && count <= end - position && count <= BLOCK_LEN - slot {
                                     true -> {
-                                        hasher.block[slot] = data [position];
-                                        hasher.block_len = slot + 1u64;
-                                        stream(hasher, data, position + 1u64, end)
+                                        _ = |slices|::copy_bytes_range(data, @mutable hasher.block[..], position, slot, count);
+                                        hasher.block_len = slot + count;
+                                        stream(hasher, data, position + count, end)
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 }
                             }
                         }
@@ -2097,54 +1370,22 @@ public machine finalize(
     ) -> [u8; 32]
         requires hasher.block_len <= BLOCK_LEN && hasher.stack_len <= STACK_CAP
         reaches none {
-        let start_flag: u32 = choose_start(hasher.blocks_compressed);
-        mutable words: [u32; 16];
-        load_padded_block_words_into(hasher, @mutable words);
-        let blen: u32 = hasher.block_len as u32;
-        transition hasher.stack_len == 0u64 {
-            true -> single_root(hasher, @words, blen, start_flag),
-            _ -> reduce_tree(hasher, @words, blen, start_flag)
-        }
-    }
-
-    machine choose_start(
-        compressed: u64
-    ) -> u32
-        reaches none {
-        transition compressed == 0u64 {
-            true -> (CHUNK_START),
-            _ -> (0u32)
-        }
-    }
-
-    machine single_root(
-        hasher: @Hasher,
-        words: @[u32; 16],
-        blen: u32,
-        start_flag: u32
-    ) -> [u8; 32]
-        reaches none {
-        mutable hcv: [u32; 8];
-        read_hasher_cv(hasher, @mutable hcv);
-        mutable root_cv: [u32; 8];
-        compress_into(@hcv, words, hasher.chunk_counter, blen, start_flag | CHUNK_END | ROOT, @mutable root_cv);
-        words_to_digest(@root_cv)
-    }
-
-    machine reduce_tree(
-        hasher: @Hasher,
-        words: @[u32; 16],
-        blen: u32,
-        start_flag: u32
-    ) -> [u8; 32]
-        requires hasher.stack_len >= 1u64 && hasher.stack_len <= STACK_CAP
-        reaches none {
-        mutable hcv: [u32; 8];
-        read_hasher_cv(hasher, @mutable hcv);
-        mutable cur_cv: [u32; 8];
-        compress_into(@hcv, words, hasher.chunk_counter, blen, start_flag | CHUNK_END, @mutable cur_cv);
-        collapse(hasher, @mutable cur_cv, hasher.stack_len);
-        words_to_digest(@cur_cv)
+        let start_flag: u32 = match hasher.blocks_compressed == 0u64 {
+            true -> CHUNK_START,
+            false -> 0u32
+        };
+        let root_flag: u32 = match hasher.stack_len == 0u64 {
+            true -> ROOT,
+            false -> 0u32
+        };
+        mutable result_cv: [u32; 8];
+        copy_cv(@hasher.cv, @mutable result_cv);
+        compress_last(@mutable result_cv, @hasher.block[..hasher.block_len], hasher.chunk_counter, start_flag | CHUNK_END | root_flag);
+        match hasher.stack_len > 0u64 {
+            true -> collapse(hasher, @mutable result_cv, hasher.stack_len),
+            false -> {}
+        };
+        words_to_digest(@result_cv)
     }
 
     machine collapse(
@@ -2198,55 +1439,20 @@ public machine finalize_digest(
     Digest32 { bytes: finalize(hasher) }
 }
 
-machine load_slice_block_words_into(
+machine compress_last(
+    cv: @mutable [u32; 8],
     data: @[u8],
-    out: @mutable [u32; 16]
+    counter: u64,
+    flags: u32
 )
     requires data.length <= BLOCK_LEN
     reaches none {
-    load_word(data, out, 0u64)
-
-    machine byte_or_zero(
-        data: @[u8],
-        index: u64
-    ) -> u8
-        requires index < BLOCK_LEN
-        reaches none {
-        transition index < data.length {
-            true -> data [index],
-            _ -> 0u8
-        }
-    }
-
-    machine load_word(
-        data: @[u8],
-        out: @mutable [u32; 16],
-        word_index: u64
-    )
-        requires data.length <= BLOCK_LEN && word_index <= 16u64
-        reaches none
-        terminates by 16u64 - word_index {
-        transition word_index < 16u64 {
-            true -> {
-                let base: u64 = word_index * 4u64;
-                match {
-                    base + 4u64 <= data.length -> {
-                        out[word_index] = |byte_obs|::load_u32_le(data, base);
-                    },
-                    base >= data.length -> {
-                        out[word_index] = 0u32;
-                    },
-                    _ -> {
-                        let b0: u32 = byte_or_zero(data, base) as u32;
-                        let b1: u32 = byte_or_zero(data, base + 1u64) as u32;
-                        let b2: u32 = byte_or_zero(data, base + 2u64) as u32;
-                        let b3: u32 = byte_or_zero(data, base + 3u64) as u32;
-                        out[word_index] = b0 | (b1 <<% 8u32) | (b2 <<% 16u32) | (b3 <<% 24u32);
-                    }
-                };
-                load_word(data, out, word_index + 1u64)
-            },
-            _ -> {}
+    transition data.length == BLOCK_LEN {
+        true -> compress_slice_in_place(cv, data, counter, 64u32, flags),
+        false -> {
+            mutable padded: [u8; 64];
+            _ = |slices|::copy_bytes_range(data, @mutable padded[..], 0, 0, data.length);
+            compress_slice_in_place(cv, @padded[..], counter, data.length as u32, flags);
         }
     }
 }
@@ -2259,20 +1465,8 @@ public machine hash_slice(
         true -> {
             mutable iv: [u32; 8];
             set_iv(@mutable iv);
-            mutable words: [u32; 16];
-            load_slice_block_words_into(data, @mutable words);
-            mutable digest_words: [u32; 8];
-            compress_into(@iv, @words, 0u64, data.length as u32, CHUNK_START | CHUNK_END | ROOT, @mutable digest_words);
-            mutable out: [u8; 32];
-            |byte_obs|::store_u32_le(@mutable out[..], 0u64, digest_words[0]);
-            |byte_obs|::store_u32_le(@mutable out[..], 4u64, digest_words[1]);
-            |byte_obs|::store_u32_le(@mutable out[..], 8u64, digest_words[2]);
-            |byte_obs|::store_u32_le(@mutable out[..], 12u64, digest_words[3]);
-            |byte_obs|::store_u32_le(@mutable out[..], 16u64, digest_words[4]);
-            |byte_obs|::store_u32_le(@mutable out[..], 20u64, digest_words[5]);
-            |byte_obs|::store_u32_le(@mutable out[..], 24u64, digest_words[6]);
-            |byte_obs|::store_u32_le(@mutable out[..], 28u64, digest_words[7]);
-            out
+            compress_last(@mutable iv, data, 0, CHUNK_START | CHUNK_END | ROOT);
+            words_to_digest(@iv)
         },
         false -> {
             mutable hasher: Hasher;

@@ -8,15 +8,6 @@ public data Entry [copy] {
     directory: bool8;
 }
 
-machine bytes_before(
-    left: @[u8],
-    right: @[u8],
-    offset: u64
-) -> bool8
-    requires offset <= left.length && offset <= right.length {
-    |slice_ops|::bytes_compare(@left[offset..], @right[offset..]) < 0i8
-}
-
 machine valid(
     entry: Entry,
     paths: @[u8]
@@ -30,33 +21,27 @@ machine before(
     paths: @[u8]
 ) -> bool8 {
     transition left.start < left.end && left.end <= paths.length && right.start < right.end && right.end <= paths.length {
-        true -> bytes_before(@paths[left.start..left.end], @paths[right.start..right.end], 0u64),
+        true -> |slice_ops|::bytes_compare(@paths[left.start..left.end], @paths[right.start..right.end]) < 0i8,
         false -> false
     }
 }
 
-machine swap(
-    entries: @mutable [Entry],
-    first: u64,
-    second: u64
-)
-    requires first < entries.length, second < entries.length {
-    let saved: Entry = entries[first];
-    entries[first] = entries[second];
-    entries[second] = saved;
-}
-
+// Move the larger child into the vacant slot at each level. Write the
+// displaced entry only once, when it reaches its final position.
 machine sift_down(
     entries: @mutable [Entry],
     paths: @[u8],
     count: u64,
-    parent: u64
+    parent: u64,
+    displaced: Entry
 )
     requires count <= entries.length, parent < count
     terminates by count - parent {
     let tail_count: u64 = count - parent;
     transition tail_count > parent + 1u64 {
-        false -> {},
+        false -> {
+            entries[parent] = displaced;
+        },
         true -> {
             let rem_after_left: u64 = tail_count - (parent + 1u64);
             let left: u64 = count - rem_after_left;
@@ -70,11 +55,13 @@ machine sift_down(
                 },
                 false -> left
             };
-            transition larger > parent && count - larger < count - parent && before(entries[parent], entries[larger], paths) {
-                false -> {},
+            transition larger > parent && count - larger < count - parent && before(displaced, entries[larger], paths) {
+                false -> {
+                    entries[parent] = displaced;
+                },
                 true -> {
-                    swap(entries, parent, larger);
-                    sift_down(entries, paths, count, larger)
+                    entries[parent] = entries[larger];
+                    sift_down(entries, paths, count, larger, displaced)
                 }
             }
         }
@@ -92,7 +79,8 @@ machine heapify(
         false -> {},
         true -> {
             let count: u64 = entries.length;
-            sift_down(entries, paths, count, remaining - 1u64);
+            let displaced: Entry = entries[remaining - 1u64];
+            sift_down(entries, paths, count, remaining - 1u64, displaced);
             heapify(entries, paths, remaining - 1u64)
         }
     }
@@ -116,8 +104,9 @@ machine extract(
                     transition count > 1u64 {
                         false -> true,
                         true -> {
-                            swap(entries, 0u64, count - 1u64);
-                            sift_down(entries, paths, count - 1u64, 0u64);
+                            let displaced: Entry = entries[count - 1u64];
+                            entries[count - 1u64] = entries[0u64];
+                            sift_down(entries, paths, count - 1u64, 0u64, displaced);
                             extract(entries, paths, count - 1u64)
                         }
                     }

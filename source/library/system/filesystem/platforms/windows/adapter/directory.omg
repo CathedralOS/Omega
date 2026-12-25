@@ -1,5 +1,6 @@
 use filesystem/platforms/windows/raw/directory_entry.omg as native_entry;
-use filesystem/platforms/windows/raw/directory_native.omg as native_directory;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg as slices;
 use filesystem/filesystem.omg;
 use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/windows/adapter/errors.omg;
@@ -144,67 +145,9 @@ machine windows_store_directory_page(
     bytes: @mutable [u8; 1024],
     page: @|win_fs|::WindowsDirectoryPage
 ) {
-    transition {
-        _ -> copy(bytes, page, 0, 1024)
-    }
-
-    machine copy(
-        bytes: @mutable [u8; 1024],
-        page: @|win_fs|::WindowsDirectoryPage,
-        at: u64,
-        remaining: u64
-    )
-        terminates by remaining {
-        transition at < 1024 && remaining > 0 {
-            true -> byte(bytes, page, at, remaining),
-            false -> complete()
-        }
-    }
-
-    machine byte(
-        bytes: @mutable [u8; 1024],
-        page: @|win_fs|::WindowsDirectoryPage,
-        at: u64,
-        remaining: u64
-    )
-        requires at < 1024 && remaining > 0
-        terminates by remaining {
-        transition at < 8 {
-            true -> prefix(bytes, page, at, remaining),
-            false -> tail(bytes, page, at, remaining)
-        }
-    }
-
-    machine complete() {
-    }
-
-    machine prefix(
-        bytes: @mutable [u8; 1024],
-        page: @|win_fs|::WindowsDirectoryPage,
-        at: u64,
-        remaining: u64
-    )
-        requires at < 8 && remaining > 0
-        terminates by remaining {
-        bytes[at] = ((page.first >>(at * 8)) & 255) as u8;
-        transition {
-            _ -> copy(bytes, page, at + 1, remaining - 1)
-        }
-    }
-
-    machine tail(
-        bytes: @mutable [u8; 1024],
-        page: @|win_fs|::WindowsDirectoryPage,
-        at: u64,
-        remaining: u64
-    )
-        requires at >= 8 && at < 1024 && remaining > 0
-        terminates by remaining {
-        bytes[at] = page.tail[at - 8];
-        transition {
-            _ -> copy(bytes, page, at + 1, remaining - 1)
-        }
-    }
+    let output: @mutable [u8] = @mutable bytes[..];
+    |bytes|::store_u64_le(output, 0, page.first);
+    _ = |slices|::copy_bytes_range(@page.tail[..], output, 0, 8, 1016);
 }
 
 machine windows_directory_u32(
@@ -212,7 +155,7 @@ machine windows_directory_u32(
     offset: u64
 ) -> u32
     requires offset <= 1020 {
-    (bytes[offset] as u32) | ((bytes[offset + 1] as u32) << 8) | ((bytes[offset + 2] as u32) << 16) | ((bytes[offset + 3] as u32) << 24)
+    |bytes|::load_u32_le(@bytes[..], offset)
 }
 
 // FILE_FULL_DIR_INFO ends its chain with a zero NextEntryOffset. A nonzero
@@ -352,15 +295,15 @@ machine windows_filesystem_read_dir_next(
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates? {
-        mutable entry: |native_directory|::WindowsNativeDirectoryEntryInfo;
-        entry.attributes = attributes;
+        // The page decoder admitted at most 255 UTF-16 units.
+        mutable entry: [u16; 255];
         windows_directory_copy_characters(records, name, @mutable entry, 0, units);
         state.offset = next_offset;
-        let dot: bool8 = |native_entry|::windows_directory_entry_dot(@entry, units);
+        let dot: bool8 = (units == 1 || units == 2) && entry[0] == 46 && (units == 1 || entry[1] == 46);
         finish_page(state, next_offset);
         transition dot {
             true -> blocks? next(state, records),
-            false -> decoded(|native_entry|::windows_directory_encode_entry(@entry, units))
+            false -> decoded(|native_entry|::windows_directory_encode_entry::<255>(@entry, units, attributes))
         }
     }
 
@@ -402,7 +345,7 @@ machine windows_filesystem_read_dir_next(
 machine windows_directory_copy_characters(
     bytes: @[u8; 1024],
     start: u64,
-    entry: @mutable |native_directory|::WindowsNativeDirectoryEntryInfo,
+    entry: @mutable [u16; 255],
     at: u64,
     remaining: u64
 )
@@ -418,13 +361,13 @@ machine windows_directory_copy_characters(
     machine copy(
         bytes: @[u8; 1024],
         start: u64,
-        entry: @mutable |native_directory|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable [u16; 255],
         at: u64,
         remaining: u64
     )
         requires at < 255 && remaining > 0 && start <= 1022
         terminates by remaining {
-        entry.characters[at] = (bytes[start] as u16) | ((bytes[start + 1] as u16) << 8);
+        entry[at] = (bytes[start] as u16) | ((bytes[start + 1] as u16) << 8);
         transition {
             _ -> windows_directory_copy_characters(bytes, start + 2, entry, at + 1, remaining - 1)
         }

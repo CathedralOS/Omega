@@ -30,6 +30,20 @@ public machine test_full_paths_and_duplicate_rejection()
     assert_true(!|inventory|::sort(@mutable entries[..], "a/xaa.txta"));
 }
 
+public machine test_descending_paths_and_separated_duplicates()
+    satisfies TreeInventoryTests::run
+    crashes? Trap {
+    mutable entries: [|inventory|::Entry; 5];
+    entries[0] = |inventory|::Entry { start: 0, end: 1, directory: true };
+    entries[1] = |inventory|::Entry { start: 1, end: 2, directory: false };
+    entries[2] = |inventory|::Entry { start: 2, end: 3, directory: false };
+    entries[3] = |inventory|::Entry { start: 3, end: 4, directory: false };
+    entries[4] = |inventory|::Entry { start: 4, end: 5, directory: false };
+    assert_true(|inventory|::sort(@mutable entries[..], "edcba"));
+    assert_true(entries[0].start == 4 && entries[1].start == 3 && entries[2].start == 2 && entries[3].start == 1 && entries[4].directory);
+    assert_true(!|inventory|::sort(@mutable entries[..], "edcbe"));
+}
+
 public machine test_empty_and_invalid_spans()
     satisfies TreeInventoryTests::run
     crashes? Trap {
