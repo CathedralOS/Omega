@@ -162,6 +162,7 @@ impl MachineAlternativeFamily {
             | Self::PackedBroadcastGpr
             | Self::PackedToGpr64
             | Self::PackedHighToGpr64
+            | Self::PackedLaneToGpr
             | Self::PackedMovemaskU8x16Reg
             | Self::PackedMovemaskU8x32Reg
             | Self::PackedMovemaskU32x4Reg
@@ -416,6 +417,7 @@ impl MachineAlternativeFamily {
             | Self::PackedWidenLowI16x8ToI32x4Reg
             | Self::PackedWidenHighI16x8ToI32x4Reg
             | Self::PackedMulAddI32x4Reg
+            | Self::PackedMulSubI32x4Reg
             | Self::PackedMulAddI16x8Reg
             | Self::PackedMulSubI16x8Reg
             | Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg

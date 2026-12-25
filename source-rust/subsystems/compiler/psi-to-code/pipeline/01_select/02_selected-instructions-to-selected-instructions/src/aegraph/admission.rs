@@ -142,7 +142,8 @@ fn admits_instruction_kind(
             SelectedInstructionKind::PackedMulI32x4Reg => {
                 operand_count == 3 && emit_rows.vec.mul_i32x4.is_some()
             }
-            SelectedInstructionKind::PackedMulAddI32x4Reg => {
+            SelectedInstructionKind::PackedMulAddI32x4Reg
+            | SelectedInstructionKind::PackedMulSubI32x4Reg => {
                 operand_count == 4
                     && emit_rows.arch == target::Architecture::Aarch64
                     && emit_rows.vec.fma_f32x4.is_some()

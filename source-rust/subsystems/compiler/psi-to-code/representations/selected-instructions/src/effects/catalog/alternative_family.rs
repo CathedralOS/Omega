@@ -104,6 +104,7 @@ pub enum MachineAlternativeFamily {
     PackedBroadcastGpr,
     PackedToGpr64,
     PackedHighToGpr64,
+    PackedLaneToGpr,
     PackedMovemaskU8x16Reg,
     PackedMovemaskU8x32Reg,
     PackedMovemaskU32x4Reg,
@@ -358,6 +359,7 @@ pub enum MachineAlternativeFamily {
     PackedWidenLowI16x8ToI32x4Reg,
     PackedWidenHighI16x8ToI32x4Reg,
     PackedMulAddI32x4Reg,
+    PackedMulSubI32x4Reg,
     PackedMulAddI16x8Reg,
     PackedMulSubI16x8Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
@@ -872,6 +874,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedBroadcastGpr => Self::PackedBroadcastGpr,
             MachineSemanticKind::PackedToGpr64 => Self::PackedToGpr64,
             MachineSemanticKind::PackedHighToGpr64 => Self::PackedHighToGpr64,
+            MachineSemanticKind::PackedLaneToGpr => Self::PackedLaneToGpr,
             MachineSemanticKind::PackedMovemaskU8x16Reg => Self::PackedMovemaskU8x16Reg,
             MachineSemanticKind::PackedMovemaskU8x32Reg => Self::PackedMovemaskU8x32Reg,
             MachineSemanticKind::PackedMovemaskU32x4Reg => Self::PackedMovemaskU32x4Reg,
@@ -1190,6 +1193,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
                 Self::PackedWidenHighI16x8ToI32x4Reg
             }
             MachineSemanticKind::PackedMulAddI32x4Reg => Self::PackedMulAddI32x4Reg,
+            MachineSemanticKind::PackedMulSubI32x4Reg => Self::PackedMulSubI32x4Reg,
             MachineSemanticKind::PackedMulAddI16x8Reg => Self::PackedMulAddI16x8Reg,
             MachineSemanticKind::PackedMulSubI16x8Reg => Self::PackedMulSubI16x8Reg,
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {

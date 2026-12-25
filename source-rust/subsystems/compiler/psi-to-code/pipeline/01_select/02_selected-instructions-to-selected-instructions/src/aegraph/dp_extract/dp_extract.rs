@@ -246,7 +246,7 @@ impl TargetCostModel {
             ENode::VecMulI16x8(..) => simd.mul_i16,
             ENode::VecMulI32x4(..) => simd.mul_i32,
             ENode::VecMulAddI16x8 { .. } | ENode::VecMulSubI16x8 { .. } => simd.mla_i16,
-            ENode::VecMulAddI32x4 { .. } => simd.mla_i32,
+            ENode::VecMulAddI32x4 { .. } | ENode::VecMulSubI32x4 { .. } => simd.mla_i32,
             ENode::VecNarrowI16x8ToU8x8Sat(_) | ENode::VecSraNarrowI16x8ToU8x8Sat(..) => {
                 simd.narrow
             }
@@ -315,7 +315,7 @@ impl TargetCostModel {
             ENode::VecMulI16x8(..) => Class::VecMulI16,
             ENode::VecMulI32x4(..) => Class::VecMulI32,
             ENode::VecMulAddI16x8 { .. } | ENode::VecMulSubI16x8 { .. } => Class::VecMlaI16,
-            ENode::VecMulAddI32x4 { .. } => Class::VecMlaI32,
+            ENode::VecMulAddI32x4 { .. } | ENode::VecMulSubI32x4 { .. } => Class::VecMlaI32,
             ENode::VecNarrowI16x8ToU8x8Sat(_)
             | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
             | ENode::VecPackI32x4PairToI16x8Sat(..) => Class::VecNarrow,
@@ -1296,6 +1296,7 @@ const fn node_tie_rank(node: ENode) -> u8 {
         | ENode::VecMulAddI16x8 { .. }
         | ENode::VecMulSubI16x8 { .. }
         | ENode::VecMulAddI32x4 { .. }
+        | ENode::VecMulSubI32x4 { .. }
         | ENode::VecFmaF32x4 { .. }
         | ENode::VecFmaF64x2 { .. }
         | ENode::VecSraNarrowI16x8ToU8x8Sat(..) => 2,

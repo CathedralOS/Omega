@@ -1735,3 +1735,282 @@ machine build(builder: @mutable BuildPlan) {
         );
     }
 }
+
+#[test]
+fn aarch64_constant_lane_extract_uses_umov_smov_and_fuses_mls_4s() {
+    let source = r#"use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+use {omega}/language/core/process/process_exit.omg as exit;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/u16x8.omg as u16x8;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/u32x4.omg as u32x4;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/u64x2.omg as u64x2;
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/f64x2.omg as f64x2;
+
+machine extract_u8(left: |simd|::Lanes<u8, 16>, right: |simd|::Lanes<u8, 16>) -> u64
+terminates? {
+    let sum: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@left, @right);
+    (sum.values[0] as u64) + (sum.values[5] as u64) + (sum.values[15] as u64)
+}
+
+machine extract_u16(left: |simd|::Lanes<u16, 8>, right: |simd|::Lanes<u16, 8>) -> u64
+terminates? {
+    let sum: |simd|::Lanes<u16, 8> = |u16x8|::wrapping_add(@left, @right);
+    (sum.values[0] as u64) + (sum.values[1] as u64) + (sum.values[2] as u64) + (sum.values[7] as u64)
+}
+
+machine extract_i16(left: |simd|::Lanes<i16, 8>, right: |simd|::Lanes<i16, 8>) -> i64
+terminates? {
+    let sum: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@left, @right);
+    (sum.values[0] as i64) + (sum.values[3] as i64) + (sum.values[7] as i64)
+}
+
+machine extract_u32(left: |simd|::Lanes<u32, 4>, right: |simd|::Lanes<u32, 4>) -> u64
+terminates? {
+    let sum: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@left, @right);
+    (sum.values[0] as u64) + (sum.values[1] as u64) + (sum.values[3] as u64)
+}
+
+machine extract_i32(left: |simd|::Lanes<i32, 4>, right: |simd|::Lanes<i32, 4>) -> i64
+terminates? {
+    let sum: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_add(@left, @right);
+    (sum.values[0] as i64) + (sum.values[2] as i64) + (sum.values[3] as i64)
+}
+
+machine extract_u64(left: |simd|::Lanes<u64, 2>, right: |simd|::Lanes<u64, 2>) -> u64
+terminates? {
+    let sum: |simd|::Lanes<u64, 2> = |u64x2|::wrapping_add(@left, @right);
+    sum.values[0] ^ sum.values[1]
+}
+
+machine extract_f32(left: |simd|::Lanes<f32, 4>, right: |simd|::Lanes<f32, 4>) -> f32
+terminates? {
+    let sum: |simd|::Lanes<f32, 4> = |f32x4|::add(@left, @right);
+    sum.values[0] + sum.values[1] + sum.values[3]
+}
+
+machine extract_f64(left: |simd|::Lanes<f64, 2>, right: |simd|::Lanes<f64, 2>) -> f64
+terminates? {
+    let sum: |simd|::Lanes<f64, 2> = |f64x2|::add(@left, @right);
+    sum.values[0] + sum.values[1]
+}
+
+machine mul_sub_i32(
+    accumulator: |simd|::Lanes<i32, 4>,
+    left: |simd|::Lanes<i32, 4>,
+    right: |simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4>
+terminates? {
+    transition !|x86|::cpu_supports(|x86|::Feature::Sse2)
+        || |x86|::cpu_supports(|x86|::Feature::Sse4_1) {
+        true -> |i32x4|::wrapping_sub(@accumulator, @|i32x4|::wrapping_mul(@left, @right)),
+        false -> |simd|::Lanes {
+            values: [
+                |convert|::narrow_i64_to_i32_wrapping(
+                    (accumulator.values[0] as i64)
+                        - ((left.values[0] as i64) * (right.values[0] as i64))
+                ),
+                |convert|::narrow_i64_to_i32_wrapping(
+                    (accumulator.values[1] as i64)
+                        - ((left.values[1] as i64) * (right.values[1] as i64))
+                ),
+                |convert|::narrow_i64_to_i32_wrapping(
+                    (accumulator.values[2] as i64)
+                        - ((left.values[2] as i64) * (right.values[2] as i64))
+                ),
+                |convert|::narrow_i64_to_i32_wrapping(
+                    (accumulator.values[3] as i64)
+                        - ((left.values[3] as i64) * (right.values[3] as i64))
+                )
+            ]
+        }
+    }
+}
+
+public machine main()
+terminates? reaches |exit|::ProcessExit {
+    let u8_total: u64 = extract_u8(|u8x16|::splat(200u8), |u8x16|::splat(100u8));
+    let u16_total: u64 = extract_u16(
+        |simd|::Lanes { values: [1u16, 2u16, 3u16, 4u16, 5u16, 6u16, 7u16, 8u16] },
+        |u16x8|::splat(10u16)
+    );
+    let i16_total: i64 = extract_i16(
+        |simd|::Lanes { values: [-1i16, 2i16, 3i16, -4i16, 5i16, 6i16, 7i16, -8i16] },
+        |i16x8|::splat(-10i16)
+    );
+    let u32_total: u64 = extract_u32(
+        |simd|::Lanes { values: [4294967295u32, 1u32, 2u32, 3u32] },
+        |simd|::Lanes { values: [1u32, 1u32, 1u32, 1u32] }
+    );
+    let i32_total: i64 = extract_i32(|i32x4|::splat(-7i32), |i32x4|::splat(-3i32));
+    let u64_total: u64 = extract_u64(|simd|::Lanes { values: [5u64, 9u64] }, |u64x2|::splat(1u64));
+    let f32_total: f32 = extract_f32(|f32x4|::splat(1.5f32), |f32x4|::splat(0.5f32));
+    let f64_total: f64 = extract_f64(|f64x2|::splat(1.25f64), |f64x2|::splat(0.25f64));
+    let fused: |simd|::Lanes<i32, 4> = mul_sub_i32(
+        |i32x4|::splat(100i32),
+        |i32x4|::splat(7i32),
+        |simd|::Lanes { values: [1i32, 2i32, 3i32, 4i32] }
+    );
+    let ok: bool8 = u8_total == 132u64
+        && u16_total == 54u64
+        && i16_total == -43i64
+        && u32_total == 6u64
+        && i32_total == -30i64
+        && u64_total == 12u64
+        && f32_total == 6.0f32
+        && f64_total == 3.0f64
+        && fused.values[0] == 93i32
+        && fused.values[1] == 86i32
+        && fused.values[2] == 79i32
+        && fused.values[3] == 72i32;
+    transition ok {
+        true -> |exit|::ProcessExit::exit_process(0),
+        false -> |exit|::ProcessExit::exit_process(1)
+    }
+}
+"#;
+    let build = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "aarch64_extract_mls" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
+    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, sys, @services[..]);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::TargetScalarCleanup);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let scratch = project::stage(
+        "aarch64-extract-mls",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+
+    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
+    let (psi_ok, psi_report) = project::status(&psi);
+    assert!(psi_ok, "Psi run failed:\n{psi_report}");
+
+    for (target, out_dir) in [
+        ("macos_arm64", "out-macos-arm64"),
+        ("linux_arm64", "out-linux-arm64"),
+        ("linux_x86_64", "out-linux-x86_64"),
+    ] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir,
+                "build.omg",
+            ],
+        );
+        let (ok, report) = project::status(&output);
+        assert!(ok, "build for {target} failed:\n{report}");
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos-arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 run failed: {run:?}"
+        );
+
+        let disasm = std::process::Command::new("otool")
+            .args(["-tV"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        let mut found_umov_b = false;
+        let mut found_umov_h = false;
+        let mut found_smov_h = false;
+        let mut found_umov_s = false;
+        let mut found_smov_s = false;
+        let mut found_f32_extract = false;
+        let mut found_f64_extract = false;
+        let mut found_mls_4s = false;
+        for section in text.split("_omega_terminal_machine_").skip(1) {
+            let no_stack = !section.contains("sub\tsp, sp")
+                && !section.contains("str\tq")
+                && !section.contains("stp\tq");
+            if section.contains("add.16b") && section.matches("umov.b").count() >= 3 && no_stack {
+                found_umov_b = true;
+            }
+            if section.contains("add.8h") && section.matches("umov.h").count() >= 4 && no_stack {
+                found_umov_h = true;
+            }
+            if section.contains("add.8h") && section.matches("smov.h").count() >= 3 && no_stack {
+                found_smov_h = true;
+            }
+            if section.contains("add.4s") && section.matches("mov.s").count() >= 3 && no_stack {
+                found_umov_s = true;
+            }
+            if section.contains("add.4s") && section.matches("smov.s").count() >= 3 && no_stack {
+                found_smov_s = true;
+            }
+            if section.contains("fadd.4s") && section.matches("mov.s").count() >= 3 && no_stack {
+                found_f32_extract = true;
+            }
+            if section.contains("fadd.2d") && section.contains("mov.d") && no_stack {
+                found_f64_extract = true;
+            }
+            if section.contains("mls.4s")
+                && !section.contains("mul.4s")
+                && !section.contains("sub.4s")
+                && no_stack
+            {
+                found_mls_4s = true;
+            }
+        }
+        assert!(found_umov_b, "missing stack-free umov.b extract:\n{text}");
+        assert!(found_umov_h, "missing stack-free umov.h extract:\n{text}");
+        assert!(found_smov_h, "missing stack-free smov.h extract:\n{text}");
+        assert!(found_umov_s, "missing stack-free mov.s extract:\n{text}");
+        assert!(found_smov_s, "missing stack-free smov.s extract:\n{text}");
+        assert!(
+            found_f32_extract,
+            "missing stack-free f32 lane extract:\n{text}"
+        );
+        assert!(
+            found_f64_extract,
+            "missing stack-free f64 lane extract:\n{text}"
+        );
+        assert!(found_mls_4s, "missing stack-free mls.4s:\n{text}");
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let bin = scratch.path().join("out-linux-x86_64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "linux_x86_64 run failed: {run:?}"
+        );
+    }
+}

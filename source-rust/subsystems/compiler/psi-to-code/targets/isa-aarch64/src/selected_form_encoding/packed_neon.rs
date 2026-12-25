@@ -195,6 +195,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedBroadcastGpr { .. }
             | Kind::PackedToGpr64
             | Kind::PackedHighToGpr64
+            | Kind::PackedLaneToGpr { .. }
             | Kind::PackedMovemaskU8x16Reg
             | Kind::CountOnesU64
             | Kind::CountOnesU32
@@ -328,6 +329,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedCmpEqU64x2Reg
             | Kind::PackedCmpGtI64x2Reg
             | Kind::PackedMulAddI32x4Reg
+            | Kind::PackedMulSubI32x4Reg
             | Kind::PackedMulAddI16x8Reg
             | Kind::PackedMulSubI16x8Reg
             | Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }

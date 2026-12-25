@@ -645,7 +645,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedBroadcastGpr => {
                 return self.rows.packed_broadcast_gpr;
             }
-            MachineSemanticKind::PackedToGpr64 => {
+            // A constant-lane extract has the same register shape as the
+            // low-half transfer: one 128-bit vector use and one GPR definition.
+            MachineSemanticKind::PackedToGpr64 | MachineSemanticKind::PackedLaneToGpr => {
                 return self.rows.packed_to_gpr64;
             }
             MachineSemanticKind::PackedHighToGpr64 => {
@@ -1026,6 +1028,7 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_widen_mul_add_i16x4_to_i32x4_reg;
             }
             MachineSemanticKind::PackedMulAddI32x4Reg => return self.rows.packed_fma_f32x4_reg,
+            MachineSemanticKind::PackedMulSubI32x4Reg => return self.rows.packed_fma_f32x4_reg,
             MachineSemanticKind::PackedMulAddI16x8Reg
             | MachineSemanticKind::PackedMulSubI16x8Reg
             | MachineSemanticKind::PackedWidenMulAddU8x8ToU16x8Reg => {

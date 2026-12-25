@@ -190,6 +190,7 @@ impl KnownBits {
             | ENode::VecSubI32x4(..)
             | ENode::VecMulI32x4(..)
             | ENode::VecMulAddI32x4 { .. }
+            | ENode::VecMulSubI32x4 { .. }
             | ENode::VecAddF32x4(..)
             | ENode::VecSubF32x4(..)
             | ENode::VecMulF32x4(..)
