@@ -568,7 +568,6 @@
 64 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/ops/lower_ops.omg
 80 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/scalar/arithmetic.omg
 60 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/scalar/peephole.omg
-100 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/scalar/reductions.omg
 64 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/scalar/rotate.omg
 80 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/vectorize/vectorize_diff.omg
 56 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/vectorize/vectorize_emit.omg
