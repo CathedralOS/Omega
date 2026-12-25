@@ -82,7 +82,7 @@ machine release_bounddynbufs(
 machine alloc_bounddynbufs(
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::BoundFunctionEntry>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::BoundFunctionEntry>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             BoundDynAlloc::Failed
         },
@@ -101,7 +101,7 @@ machine alloc_bounddynbufs_1(
     functions: |dyn|::DynamicBuffer<|bound_ir|::BoundFunctionEntry>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::ParameterMove>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::ParameterMove>(|bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
             BoundDynAlloc::Failed
@@ -123,7 +123,7 @@ machine alloc_bounddynbufs_2(
     parameter_moves: |dyn|::DynamicBuffer<|bound_ir|::ParameterMove>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::BoundBlockEntry>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::BoundBlockEntry>(|bound_ir|::MAX_BOUND_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
             |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
@@ -148,7 +148,7 @@ machine alloc_bounddynbufs_3(
     blocks: |dyn|::DynamicBuffer<|bound_ir|::BoundBlockEntry>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::BoundInstructionEntry>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::BoundInstructionEntry>(|bound_ir|::MAX_BOUND_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
             |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
@@ -177,7 +177,7 @@ machine alloc_bounddynbufs_4(
     instructions: |dyn|::DynamicBuffer<|bound_ir|::BoundInstructionEntry>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::BoundTerminatorEntry>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::BoundTerminatorEntry>(|bound_ir|::MAX_BOUND_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
             |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
@@ -209,7 +209,7 @@ machine alloc_bounddynbufs_5(
     terminators: |dyn|::DynamicBuffer<|bound_ir|::BoundTerminatorEntry>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::TrappingInteger>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::TrappingInteger>(|bound_ir|::MAX_BOUND_TRAPPING) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
             |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
@@ -244,7 +244,7 @@ machine alloc_bounddynbufs_6(
     trapping: |dyn|::DynamicBuffer<|bound_ir|::TrappingInteger>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::CallArgument>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::CallArgument>(|bound_ir|::MAX_BOUND_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::TrappingInteger>(move trapping);
             |dyn|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
@@ -313,7 +313,7 @@ machine release_selecteddynbufs(
 machine alloc_selecteddynbufs(
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::SelectedFunctionEntry>(1u64) {
+    match |dyn|::allocate::<|selected_ir|::SelectedFunctionEntry>(|selected_ir|::MAX_SELECTED_FUNCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             SelectedDynAlloc::Failed
         },
@@ -332,7 +332,7 @@ machine alloc_selecteddynbufs_1(
     functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::SelectedBlockEntry>(1u64) {
+    match |dyn|::allocate::<|selected_ir|::SelectedBlockEntry>(|selected_ir|::MAX_SELECTED_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
             SelectedDynAlloc::Failed
@@ -354,7 +354,7 @@ machine alloc_selecteddynbufs_2(
     blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::SelectedInstructionEntry>(1u64) {
+    match |dyn|::allocate::<|selected_ir|::SelectedInstructionEntry>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
             |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
@@ -379,7 +379,7 @@ machine alloc_selecteddynbufs_3(
     instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::SelectedTerminatorEntry>(1u64) {
+    match |dyn|::allocate::<|selected_ir|::SelectedTerminatorEntry>(|selected_ir|::MAX_SELECTED_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
             |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
@@ -408,7 +408,7 @@ machine alloc_selecteddynbufs_4(
     terminators: |dyn|::DynamicBuffer<|selected_ir|::SelectedTerminatorEntry>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::TrappingInteger>(1u64) {
+    match |dyn|::allocate::<|selected_ir|::TrappingInteger>(|selected_ir|::MAX_SELECTED_TRAPPING) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
             |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
@@ -440,7 +440,7 @@ machine alloc_selecteddynbufs_5(
     trapping: |dyn|::DynamicBuffer<|selected_ir|::TrappingInteger>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate::<u64>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
             |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
@@ -475,7 +475,7 @@ machine alloc_selecteddynbufs_6(
     arg_vregs: |dyn|::DynamicBuffer<u64>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u16>(1u64) {
+    match |dyn|::allocate::<u16>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move arg_vregs);
             |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);

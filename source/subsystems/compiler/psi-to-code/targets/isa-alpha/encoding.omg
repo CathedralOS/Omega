@@ -199,7 +199,7 @@ public machine encode_package(
     out: @mutable [u8],
     exported_symbols: @mutable [AlphaPackageSymbol],
     labels: @mutable [u64],
-    functions: @mutable [u64]
+    function_offsets: @mutable [u64]
 ) -> PackageOutcome
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -239,7 +239,7 @@ public machine encode_package(
                 false -> true
             };
             transition {
-                !functions(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64, labels, functions) ->
+                !functions(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64, labels, function_offsets) ->
                     PackageOutcome::Unsupported,
                 tag.length < base_address || tag.length > |tape|::MAX_BYTES || tag.length - base_address > out.length -> PackageOutcome::BufferTooSmall,
                 _ -> {
@@ -268,7 +268,7 @@ public machine encode_package(
                             @mutable patch_cursor,
                             0u64,
                             labels,
-                            functions
+                            function_offsets
                         ) && tag.length == end_address {
                         false -> PackageOutcome::Unsupported,
                         true -> {
@@ -284,7 +284,7 @@ public machine encode_package(
                                     bf_arg_rows,
                                     exported_symbols,
                                     0u64,
-                                    functions
+                                    function_offsets
                                 ) {
                                 true -> PackageOutcome::Ready { length: length, symbol_count: program.function_count },
                                 false -> PackageOutcome::Unsupported
@@ -316,7 +316,7 @@ public machine encode_package_relocatable(
     exported_symbols: @mutable [AlphaPackageSymbol],
     pending_patches: @mutable [AlphaCallPatch],
     labels: @mutable [u64],
-    functions: @mutable [u64]
+    function_offsets: @mutable [u64]
 ) -> RelocatablePackageOutcome
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -355,7 +355,7 @@ public machine encode_package_relocatable(
                 false -> true
             };
             transition {
-                !functions(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, true, pending_patches, @mutable patch_cursor, 0u64, labels, functions) ->
+                !functions(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, true, pending_patches, @mutable patch_cursor, 0u64, labels, function_offsets) ->
                     RelocatablePackageOutcome::Unsupported,
                 tag.length < base_address -> RelocatablePackageOutcome::Unsupported,
                 tag.length > |tape|::MAX_BYTES || tag.length - base_address > out.length -> RelocatablePackageOutcome::BufferTooSmall { required: tag.length },
@@ -387,7 +387,7 @@ public machine encode_package_relocatable(
                             @mutable patch_cursor,
                             0u64,
                             labels,
-                            functions
+                            function_offsets
                         ) && tag.length == end_address && patch_cursor.count == expected_patches {
                         false -> RelocatablePackageOutcome::Unsupported,
                         true -> {
@@ -403,7 +403,7 @@ public machine encode_package_relocatable(
                                     bf_arg_rows,
                                     exported_symbols,
                                     0u64,
-                                    functions
+                                    function_offsets
                                 ) {
                                 false -> RelocatablePackageOutcome::Unsupported,
                                 true -> RelocatablePackageOutcome::Ready {
@@ -2184,7 +2184,7 @@ machine functions(
     patch_cursor: @mutable PatchCursor,
     index: u64,
     labels: @mutable [u64],
-    functions: @mutable [u64]
+    function_offsets: @mutable [u64]
 ) -> bool8
     requires index <= |bound|::MAX_BOUND_FUNCTIONS
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
@@ -2198,7 +2198,7 @@ machine functions(
     let literal_count: u64 = program.literals.count;
     transition {
         index >= program.function_count -> true,
-        index >= bf_functions.length || index >= functions.length -> false,
+        index >= bf_functions.length || index >= function_offsets.length -> false,
         literal_count > program.literals.bytes.length -> false,
         _ -> {
             match index == 0 {
@@ -2206,7 +2206,7 @@ machine functions(
                 false -> {}
             };
             let func: |bound|::BoundFunctionEntry = bf_functions[index];
-            functions[index] = table.length;
+            function_offsets[index] = table.length;
             match table.const_tracking {
                 true -> |tape|::reset_const_cache(table),
                 false -> {}
@@ -2235,7 +2235,7 @@ machine functions(
                     transition {
                         bf_blocks[func.blocks_start].block_id != func.entry_block_id && !jump(table, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, @func, blocks_sorted, func.entry_block_id, false, labels) ->
                             false,
-                        !blocks (table, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len, labels, functions) ->
+                        !blocks (table, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len, labels, function_offsets) ->
                             false,
                         _ ->
                             functions(
@@ -2256,7 +2256,7 @@ machine functions(
                                 patch_cursor,
                                 index + 1,
                                 labels,
-                                functions
+                                function_offsets
                             )
                     }
                 }
@@ -2279,7 +2279,7 @@ machine generate(
     imports: @[AlphaPackageSymbol],
     order: SymbolOrder,
     labels: @mutable [u64],
-    functions: @mutable [u64]
+    function_offsets: @mutable [u64]
 ) -> bool8
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
@@ -2299,12 +2299,12 @@ machine generate(
         bf_trapping,
         bf_arg_rows,
         program.entry_machine_id,
-        functions
+        function_offsets
     );
-    transition entry < bf_functions.length && entry < functions.length && bf_functions[entry].parameter_count == 0 && !bf_functions[entry].indirect_result {
+    transition entry < bf_functions.length && entry < function_offsets.length && bf_functions[entry].parameter_count == 0 && !bf_functions[entry].indirect_result {
         false -> false,
         true -> {
-            let address: u64 = functions[entry];
+            let address: u64 = function_offsets[entry];
             mutable no_patches: [AlphaCallPatch; 0];
             mutable patch_cursor: PatchCursor;
             table.const_tracking = false;
@@ -2331,7 +2331,7 @@ machine generate(
                 @mutable patch_cursor,
                 0,
                 labels,
-                functions
+                function_offsets
             );
             table.const_tracking = false;
             ok

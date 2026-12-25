@@ -15,6 +15,19 @@ use {native_abstract_operations}/abstract_operation_program.omg as ir;
 // wire ValueIds (including redundant literals) fit at <= 50% load factor.
 public const REGISTER_PROBE_SLOTS: u64 = 131072u64;
 
+// Power-of-two epoch-tagged table for O(1) intra-block integer constant
+// deduplication (falls back to linear scan if a single block exceeds 512
+// distinct integer constants).
+public const INTEGER_CONST_PROBE_SLOTS: u64 = 1024u64;
+
+public data IntegerConstSlot [copy] {
+    epoch: u32;
+    reg: u32;
+    constant: u64;
+    constant_high: u64;
+    scalar_type: |body|::ScalarType;
+}
+
 public data FieldRange [copy] {
     first: u64;
     count: u64;
@@ -28,6 +41,7 @@ public data Registers {
     written: u64;
     header: |direct_probe|::DirectProbeHeader;
     count: u64;
+    const_epoch: u32;
 }
 
 machine clear_inputs(
@@ -327,6 +341,116 @@ machine block_parameters(
     }
 }
 
+machine clear_const_slots(
+    const_slots: @mutable [IntegerConstSlot],
+    slot_index: u64
+)
+    requires slot_index <= const_slots.length
+    terminates by const_slots.length - slot_index {
+    transition slot_index < const_slots.length {
+        false -> {},
+        true -> {
+            const_slots[slot_index].epoch = 0u32;
+            clear_const_slots(const_slots, slot_index + 1u64)
+        }
+    }
+}
+
+machine advance_const_epoch(
+    map: @mutable Registers,
+    const_slots: @mutable [IntegerConstSlot]
+) -> u32 {
+    match map.const_epoch >= 4294967294u32 {
+        true -> {
+            clear_const_slots(const_slots, 0u64);
+            map.const_epoch = 1u32;
+            1u32
+        },
+        false -> {
+            map.const_epoch = map.const_epoch + 1u32;
+            map.const_epoch
+        }
+    }
+}
+
+machine hash_integer_constant(
+    value: |body|::ScalarOperation
+) -> u64 {
+    let mixed_low: u64 = value.constant ^ (value.constant_high *% 0x9e3779b97f4a7c15u64);
+    let type_bits: u64 = (value.result.scalar_type.tag as u64) ^ ((value.result.scalar_type.width as u64) << 8u64) ^ ((value.result.scalar_type.signed as u64) << 24u64) ^ (value.result.scalar_type.contract_id *% 0xbf58476d1ce4e5b9u64);
+    let combined: u64 = (mixed_low ^ type_bits) *% 0x9e3779b97f4a7c15u64;
+    combined ^ (combined >> 32u64)
+}
+
+machine const_slot_matches(
+    slot: IntegerConstSlot,
+    value: |body|::ScalarOperation
+) -> bool8 {
+    slot.constant == value.constant && slot.constant_high == value.constant_high && |body|::same_type(slot.scalar_type, value.result.scalar_type)
+}
+
+machine lookup_prior_integer_fast(
+    const_slots: @[IntegerConstSlot],
+    epoch: u32,
+    value: |body|::ScalarOperation,
+    probe_index: u64,
+    remaining_probes: u64
+) -> u64
+    requires const_slots.length == INTEGER_CONST_PROBE_SLOTS && probe_index < INTEGER_CONST_PROBE_SLOTS
+    terminates by remaining_probes {
+    transition remaining_probes == 0u64 {
+        true -> 0u64,
+        false -> {
+            let slot: IntegerConstSlot = const_slots[probe_index];
+            transition {
+                slot.epoch != epoch -> 0u64,
+                const_slot_matches(slot, value) -> slot.reg as u64,
+                _ -> lookup_prior_integer_fast(const_slots, epoch, value, (probe_index + 1u64) & (INTEGER_CONST_PROBE_SLOTS - 1u64), remaining_probes - 1u64)
+            }
+        }
+    }
+}
+
+machine insert_prior_integer_fast(
+    const_slots: @mutable [IntegerConstSlot],
+    epoch: u32,
+    value: |body|::ScalarOperation,
+    reg: u64,
+    probe_index: u64,
+    remaining_probes: u64
+) -> bool8
+    requires const_slots.length == INTEGER_CONST_PROBE_SLOTS && probe_index < INTEGER_CONST_PROBE_SLOTS
+    terminates by remaining_probes {
+    transition remaining_probes == 0u64 || reg > 4294967295u64 {
+        true -> false,
+        false -> {
+            let slot: IntegerConstSlot = const_slots[probe_index];
+            transition {
+                slot.epoch != epoch -> {
+                    const_slots[probe_index] = IntegerConstSlot {
+                        epoch: epoch,
+                        reg: reg as u32,
+                        constant: value.constant,
+                        constant_high: value.constant_high,
+                        scalar_type: value.result.scalar_type
+                    };
+                    true
+                },
+                const_slot_matches(slot, value) -> true,
+                _ ->
+                    insert_prior_integer_fast(
+                        const_slots,
+                        epoch,
+                        value,
+                        reg,
+                        (probe_index + 1u64) & (INTEGER_CONST_PROBE_SLOTS - 1u64),
+                        remaining_probes - 1u64
+                    )
+            }
+        }
+    }
+}
+
 // Equal integer constants in one block have the same type, bits and
 // availability after the first definition. Keep all wire IDs in the map
 // even when just one definition survives in the native block.
@@ -355,6 +479,10 @@ machine prior_integer(
 machine block_results(
     map: @mutable Registers,
     slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+    const_slots: @mutable [IntegerConstSlot],
+    const_epoch: u32,
+    const_table_count: u64,
+    const_overflow: bool8,
     record_results: @|body|::RecordResultPool,
     ops: @mutable [|body|::ScalarOperation],
     index: u64,
@@ -368,13 +496,25 @@ machine block_results(
         // Descriptor values have no remaining register representation.
         ops[index].kind == |body|::SELECT_MACHINE -> {
             ops[index] = |body|::ScalarOperation { .. };
-            block_results(map, slots, record_results, ops, index + 1, kept)
+            block_results(map, slots, const_slots, const_epoch, const_table_count, const_overflow, record_results, ops, index + 1, kept)
         },
         _ -> {
             mutable operation: |body|::ScalarOperation = ops[index];
+            let use_const_table: bool8 = const_slots.length == INTEGER_CONST_PROBE_SLOTS && !const_overflow;
             let previous: u64 = match {
                 operation.obligation != 0 || operation.result.id == 0 -> 0,
-                operation.kind == |body|::INTEGER_CONSTANT -> prior_integer(@ops[..kept], operation, 0),
+                operation.kind == |body|::INTEGER_CONSTANT ->
+                    match use_const_table {
+                        true ->
+                            lookup_prior_integer_fast(
+                                @const_slots[..],
+                                const_epoch,
+                                operation,
+                                hash_integer_constant(operation) & (INTEGER_CONST_PROBE_SLOTS - 1u64),
+                                INTEGER_CONST_PROBE_SLOTS
+                            ),
+                        false -> prior_integer(@ops[..kept], operation, 0)
+                    },
                 operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD -> unchanged_register(map, @slots[..], operation),
                 _ -> 0
             };
@@ -397,10 +537,32 @@ machine block_results(
                 (wire != 0 || record) && register == 0 -> 18446744073709551615u64,
                 previous != 0 -> {
                     ops[index] = |body|::ScalarOperation { .. };
-                    block_results(map, slots, record_results, ops, index + 1, kept)
+                    block_results(map, slots, const_slots, const_epoch, const_table_count, const_overflow, record_results, ops, index + 1, kept)
                 },
                 _ -> {
                     operation.result.id = register;
+                    let should_insert_const: bool8 = use_const_table && operation.kind == |body|::INTEGER_CONSTANT && operation.obligation == 0
+                        && register != 0u64;
+                    let next_table_count: u64 = match should_insert_const {
+                        true -> const_table_count +| 1u64,
+                        false -> const_table_count
+                    };
+                    let next_overflow: bool8 = match should_insert_const {
+                        false -> const_overflow,
+                        true ->
+                            match next_table_count > 512u64 {
+                                true -> true,
+                                false ->
+                                    !insert_prior_integer_fast(
+                                        const_slots,
+                                        const_epoch,
+                                        operation,
+                                        register,
+                                        hash_integer_constant(operation) & (INTEGER_CONST_PROBE_SLOTS - 1u64),
+                                        INTEGER_CONST_PROBE_SLOTS
+                                    )
+                            }
+                    };
                     match kept < index {
                         true -> {
                             ops[index] = |body|::ScalarOperation { .. };
@@ -408,7 +570,7 @@ machine block_results(
                         false -> {}
                     };
                     ops[kept] = operation;
-                    block_results(map, slots, record_results, ops, index + 1, kept + 1)
+                    block_results(map, slots, const_slots, const_epoch, next_table_count, next_overflow, record_results, ops, index + 1, kept + 1)
                 }
             }
         }
@@ -418,6 +580,7 @@ machine block_results(
 machine results(
     map: @mutable Registers,
     slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+    const_slots: @mutable [IntegerConstSlot],
     record_results: @|body|::RecordResultPool,
     blocks: @mutable [|body|::ScalarBlock],
     ops: @mutable [|body|::ScalarOperation],
@@ -435,11 +598,15 @@ machine results(
             transition {
                 blocks[index].first_op != first || count > ops.length - first -> false,
                 _ -> {
-                    let kept: u64 = block_results(map, slots, record_results, @mutable ops[first..first + count], 0, 0);
+                    let block_epoch: u32 = match const_slots.length == INTEGER_CONST_PROBE_SLOTS {
+                        true -> advance_const_epoch(map, const_slots),
+                        false -> 0u32
+                    };
+                    let kept: u64 = block_results(map, slots, const_slots, block_epoch, 0u64, false, record_results, @mutable ops[first..first + count], 0, 0);
                     blocks[index].op_count = kept;
                     transition kept <= count {
                         false -> false,
-                        true -> results(map, slots, record_results, blocks, ops, index + 1, first + count)
+                        true -> results(map, slots, const_slots, record_results, blocks, ops, index + 1, first + count)
                     }
                 }
             }
@@ -656,9 +823,10 @@ machine exits(
 // discard the batch. No partially translated program can enter admission.
 // Return the first free register for values introduced during admission.
 // Zero indicates a malformed or overflowing register map.
-public machine compact_with_registers(
+public machine compact_with_scratch(
     map: @mutable Registers,
     slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+    const_slots: @mutable [IntegerConstSlot],
     blocks: @mutable |body|::ScalarBlocks,
     first: u64,
     count: u64,
@@ -679,13 +847,30 @@ public machine compact_with_registers(
             mark_writes(map, slots, @blocks.records, @ops[..], 0);
             transition {
                 !block_parameters(map, slots, blocks, first, count) -> 0,
-                !results(map, slots, @blocks.record_results, @mutable blocks.rows[first..first + count], ops, 0, 0) -> 0,
+                !results(map, slots, const_slots, @blocks.record_results, @mutable blocks.rows[first..first + count], ops, 0, 0) -> 0,
                 !operands(map, @slots[..], @mutable blocks.runtime_indices, ops, args, first_argument, 0) || !exits(map, @slots[..], blocks, first, count) -> 0,
                 map.count >= |ir|::MAX_ABSTRACT_VREGS -> 0,
                 _ -> map.count + 1
             }
         }
     }
+}
+
+public machine compact_with_registers(
+    map: @mutable Registers,
+    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+    blocks: @mutable |body|::ScalarBlocks,
+    first: u64,
+    count: u64,
+    records: |inputs|::Span,
+    callable_parameter: u64,
+    first_argument: u64,
+    params: @mutable [|body|::ScalarValue],
+    ops: @mutable [|body|::ScalarOperation],
+    args: @mutable [u64]
+) -> u64 {
+    mutable empty_consts: [IntegerConstSlot; 0];
+    compact_with_scratch(map, slots, @mutable empty_consts[..], blocks, first, count, records, callable_parameter, first_argument, params, ops, args)
 }
 
 public machine compact(

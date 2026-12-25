@@ -48,8 +48,9 @@ public data ControlFlowMeta {
     entry: u64;
 }
 
-// Dynamic page-backed scratch for one `allocate_with_state` invocation.
-data AllocBuffers [linear] {
+// Dynamic page-backed scratch for `allocate_with_buffers` (reusable across batches).
+public data AllocBuffers [linear] {
+    maps_initialized: bool8;
     domain_masks: |dyn|::DynamicBuffer<u64>;
     copy_peer: |dyn|::DynamicBuffer<u64>;
     copies: |dyn|::DynamicBuffer<|exact|::SolverEdge>;
@@ -77,17 +78,19 @@ data AllocBuffers [linear] {
     conflicts: |dyn|::DynamicBuffer<u64>;
     crossing: |dyn|::DynamicBuffer<u64>;
     parameters: |dyn|::DynamicBuffer<u64>;
+    placement: |production|::PlacementBuffers;
 }
 
-data AllocBuffersOutcome {
+public data AllocBuffersOutcome {
     case Ok(buffers: AllocBuffers);
     case Failed;
 }
 
-machine release_alloc_buffers(
+public machine release_alloc_buffers(
     bufs: AllocBuffers
 )
     reaches |vm|::OsPageMemory {
+    |production|::release_placement_buffers(move bufs.placement);
     |dyn|::release::<u64>(move bufs.domain_masks);
     |dyn|::release::<u64>(move bufs.copy_peer);
     |dyn|::release::<|exact|::SolverEdge>(move bufs.copies);
@@ -117,7 +120,7 @@ machine release_alloc_buffers(
     |dyn|::release::<u64>(move bufs.parameters);
 }
 
-machine alloc_buffers_new(
+public machine alloc_buffers_new(
 ) -> AllocBuffersOutcome
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u64>(MAX_DOMAINS) {
@@ -808,36 +811,71 @@ machine alloc_buffers_p6(
                     AllocBuffersOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as parameters } ->
-                    AllocBuffersOutcome::Ok {
-                        buffers: AllocBuffers {
-                            domain_masks: move domain_masks,
-                            copy_peer: move copy_peer,
-                            copies: move copies,
-                            predecessors: move predecessors,
-                            cursors: move cursors,
-                            sources: move sources,
-                            pending: move pending,
-                            stack: move stack,
-                            homes: move homes,
-                            domain_of: move domain_of,
-                            vregs: move vregs,
-                            defined: move defined,
-                            assigned_preg: move assigned_preg,
-                            assigned_spill: move assigned_spill,
-                            edges: move edges,
-                            occupants: move occupants,
-                            blocked: move blocked,
-                            offsets: move offsets,
-                            targets: move targets,
-                            sub_offsets: move sub_offsets,
-                            uses: move uses,
-                            kills: move kills,
-                            entries: move entries,
-                            exits: move exits,
-                            conflicts: move conflicts,
-                            crossing: move crossing,
-                            parameters: move parameters
-                        }
+                    match |production|::alloc_placement_buffers() {
+                        |production|::PlacementBuffersOutcome::Failed -> {
+                            |dyn|::release(move parameters);
+                            |dyn|::release(move crossing);
+                            |dyn|::release(move conflicts);
+                            |dyn|::release(move exits);
+                            |dyn|::release(move entries);
+                            |dyn|::release(move kills);
+                            |dyn|::release(move uses);
+                            |dyn|::release(move sub_offsets);
+                            |dyn|::release(move targets);
+                            |dyn|::release(move offsets);
+                            |dyn|::release(move blocked);
+                            |dyn|::release(move occupants);
+                            |dyn|::release(move edges);
+                            |dyn|::release(move assigned_spill);
+                            |dyn|::release(move assigned_preg);
+                            |dyn|::release(move defined);
+                            |dyn|::release(move vregs);
+                            |dyn|::release(move domain_of);
+                            |dyn|::release(move homes);
+                            |dyn|::release(move stack);
+                            |dyn|::release(move pending);
+                            |dyn|::release(move sources);
+                            |dyn|::release(move cursors);
+                            |dyn|::release(move predecessors);
+                            |dyn|::release(move copies);
+                            |dyn|::release(move copy_peer);
+                            |dyn|::release(move domain_masks);
+                            AllocBuffersOutcome::Failed
+                        },
+                        |production|::PlacementBuffersOutcome::Ok { buffers as placement } ->
+                            AllocBuffersOutcome::Ok {
+                                buffers: AllocBuffers {
+                                    maps_initialized: false,
+                                    domain_masks: move domain_masks,
+                                    copy_peer: move copy_peer,
+                                    copies: move copies,
+                                    predecessors: move predecessors,
+                                    cursors: move cursors,
+                                    sources: move sources,
+                                    pending: move pending,
+                                    stack: move stack,
+                                    homes: move homes,
+                                    domain_of: move domain_of,
+                                    vregs: move vregs,
+                                    defined: move defined,
+                                    assigned_preg: move assigned_preg,
+                                    assigned_spill: move assigned_spill,
+                                    edges: move edges,
+                                    occupants: move occupants,
+                                    blocked: move blocked,
+                                    offsets: move offsets,
+                                    targets: move targets,
+                                    sub_offsets: move sub_offsets,
+                                    uses: move uses,
+                                    kills: move kills,
+                                    entries: move entries,
+                                    exits: move exits,
+                                    conflicts: move conflicts,
+                                    crossing: move crossing,
+                                    parameters: move parameters,
+                                    placement: move placement
+                                }
+                            }
                     }
             }
     }
@@ -2014,6 +2052,7 @@ machine copies_coalesced(
 // and assignments that require pressure repair.
 machine place_with_exchanges(
     state: @mutable VregAllocationState,
+    placement_bufs: @mutable |production|::PlacementBuffers,
     b_domain_of: @mutable [u64],
     b_vregs: @mutable [u64],
     b_homes: @mutable [u64],
@@ -2070,14 +2109,15 @@ machine place_with_exchanges(
             transition conflicts_len <= MAX_SOLVER_EDGES && copies <= MAX_SOLVER_COPIES && views <= MAX_PHYS_POOL {
                 false -> false,
                 true ->
-                    |production|::place_homes(
+                    |production|::place_homes_with_buffers(
                         @state.problem.views[0u64..views],
                         @b_domain_masks[0u64..count],
                         @b_edges[0u64..conflicts_len],
                         @b_edges[0u64..0u64],
                         @b_copies[0u64..copies],
                         false,
-                        @mutable b_homes[0u64..count]
+                        @mutable b_homes[0u64..count],
+                        placement_bufs
                     )
             }
         }
@@ -2156,6 +2196,7 @@ machine crossing_count(
 
 machine plan_registers(
     state: @mutable VregAllocationState,
+    placement_bufs: @mutable |production|::PlacementBuffers,
     b_domain_of: @mutable [u64],
     b_vregs: @mutable [u64],
     b_homes: @mutable [u64],
@@ -2224,6 +2265,7 @@ machine plan_registers(
                 needed > 1u64 && !crossing_clique(@b_crossing[..], @b_conflicts[..], 0u64, needed) ->
                     place_with_exchanges(
                         state,
+                        placement_bufs,
                         b_domain_of,
                         b_vregs,
                         b_homes,
@@ -2253,6 +2295,7 @@ machine plan_registers(
                 _ ->
                     place_with_exchanges(
                         state,
+                        placement_bufs,
                         b_domain_of,
                         b_vregs,
                         b_homes,
@@ -5291,6 +5334,84 @@ public machine allocate_with_state(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    match alloc_buffers_new() {
+        AllocBuffersOutcome::Failed ->
+            fail_bound_program(
+                out_program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                |bound_ir|::ALLOC_REFUSAL_CAPACITY,
+                0u64
+            ),
+        AllocBuffersOutcome::Ok { buffers as raw_bufs } -> {
+            mutable bufs: AllocBuffers = move raw_bufs;
+            let status: u32 = allocate_with_buffers(
+                selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                abi,
+                out_program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                vstate,
+                @mutable bufs
+            );
+            release_alloc_buffers(move bufs);
+            status
+        }
+    }
+}
+
+public machine allocate_with_buffers(
+    selected: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    si_arg_param_bits: @[u16],
+    abi: u8,
+    out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+    bf_arg_rows: @mutable [|bound_ir|::CallArgument],
+    vstate: @mutable VregAllocationState,
+    bufs: @mutable AllocBuffers
+) -> u32
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     out_program.admitted = false;
     out_program.refusal_code = |bound_ir|::ALLOC_OK;
     out_program.refusal_site = 0u64;
@@ -5390,63 +5511,47 @@ public machine allocate_with_state(
                                         false -> {
                                             out_program.frame_protocol_codec = codec;
                                             out_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
-                                            match alloc_buffers_new() {
-                                                AllocBuffersOutcome::Failed ->
-                                                    fail_bound_program(
-                                                        out_program,
-                                                        bf_functions,
-                                                        bf_parameter_moves,
-                                                        bf_blocks,
-                                                        bf_instructions,
-                                                        bf_terminators,
-                                                        bf_trapping,
-                                                        bf_arg_rows,
-                                                        |bound_ir|::ALLOC_REFUSAL_CAPACITY,
-                                                        0u64
-                                                    ),
-                                                AllocBuffersOutcome::Ok { buffers as raw_bufs } -> {
-                                                    mutable bufs: AllocBuffers = move raw_bufs;
-
-                                                    let b_domain_of: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.domain_of);
-                                                    let b_vregs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vregs);
-                                                    let b_homes: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.homes);
-                                                    let b_defined: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.defined);
-                                                    let b_assigned_preg: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.assigned_preg);
-                                                    let b_assigned_spill: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.assigned_spill);
-                                                    let b_domain_masks: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.domain_masks);
-                                                    let b_copy_peer: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.copy_peer);
-                                                    let b_copies: @mutable [|exact|::SolverEdge] = |dyn|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.copies);
-                                                    let b_edges: @mutable [|exact|::SolverEdge] = |dyn|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.edges);
-                                                    let b_occupants: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.occupants);
-                                                    let b_blocked: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.blocked);
-                                                    let b_offsets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.offsets);
-                                                    let b_targets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.targets);
-                                                    let b_sub_offsets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.sub_offsets);
-                                                    let b_uses: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.uses);
-                                                    let b_kills: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.kills);
-                                                    let b_entries: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.entries);
-                                                    let b_exits: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.exits);
-                                                    let b_conflicts: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.conflicts);
-                                                    let b_crossing: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.crossing);
-                                                    let b_parameters: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.parameters);
-                                                    let b_predecessors: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.predecessors);
-                                                    let b_cursors: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.cursors);
-                                                    let b_sources: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.sources);
-                                                    let b_pending: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.pending);
-                                                    let b_stack: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.stack);
-                                                    let outcome: AllocStepResult = match b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS
-                                                            && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS
-                                                            && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS
-                                                            && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES
-                                                            && b_occupants.length >= SLOT_MATRIX_WORDS && b_blocked.length >= SLOT_MATRIX_WORDS
-                                                            && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 && b_targets.length >= MAX_FLOW_EDGES
-                                                            && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-                                                            && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS
-                                                            && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS
-                                                            && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && b_predecessors.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64
-                                                            && b_cursors.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_sources.length >= MAX_FLOW_EDGES
-                                                            && b_pending.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_stack.length >= |selected_ir|::MAX_SELECTED_BLOCKS {
-                                                        false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: 0u64 },
+                                            let b_domain_of: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.domain_of);
+                                            let b_vregs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vregs);
+                                            let b_homes: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.homes);
+                                            let b_defined: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.defined);
+                                            let b_assigned_preg: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.assigned_preg);
+                                            let b_assigned_spill: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.assigned_spill);
+                                            let b_domain_masks: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.domain_masks);
+                                            let b_copy_peer: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.copy_peer);
+                                            let b_copies: @mutable [|exact|::SolverEdge] = |dyn|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.copies);
+                                            let b_edges: @mutable [|exact|::SolverEdge] = |dyn|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.edges);
+                                            let b_occupants: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.occupants);
+                                            let b_blocked: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.blocked);
+                                            let b_offsets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.offsets);
+                                            let b_targets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.targets);
+                                            let b_sub_offsets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.sub_offsets);
+                                            let b_uses: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.uses);
+                                            let b_kills: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.kills);
+                                            let b_entries: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.entries);
+                                            let b_exits: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.exits);
+                                            let b_conflicts: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.conflicts);
+                                            let b_crossing: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.crossing);
+                                            let b_parameters: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.parameters);
+                                            let b_predecessors: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.predecessors);
+                                            let b_cursors: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.cursors);
+                                            let b_sources: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.sources);
+                                            let b_pending: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.pending);
+                                            let b_stack: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.stack);
+                                            let outcome: AllocStepResult = match b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS
+                                                    && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS
+                                                    && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS && b_copy_peer.length >= MAX_DOMAINS
+                                                    && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES && b_occupants.length >= SLOT_MATRIX_WORDS
+                                                    && b_blocked.length >= SLOT_MATRIX_WORDS && b_offsets.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64
+                                                    && b_targets.length >= MAX_FLOW_EDGES && b_sub_offsets.length >= MAX_FLOW_EDGES + 1u64 && b_uses.length >= |selected_ir|::MAX_SELECTED_BLOCKS
+                                                    && b_kills.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_entries.length >= |selected_ir|::MAX_SELECTED_BLOCKS
+                                                    && b_exits.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_conflicts.length >= CONFLICT_MATRIX_WORDS
+                                                    && b_crossing.length >= DOMAIN_WORDS && b_parameters.length >= DOMAIN_WORDS && b_predecessors.length >= |selected_ir|::MAX_SELECTED_BLOCKS + 1u64
+                                                    && b_cursors.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_sources.length >= MAX_FLOW_EDGES
+                                                    && b_pending.length >= |selected_ir|::MAX_SELECTED_BLOCKS && b_stack.length >= |selected_ir|::MAX_SELECTED_BLOCKS {
+                                                false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: 0u64 },
+                                                true -> {
+                                                    match !bufs.maps_initialized || !vstate.maps_ready {
                                                         true -> {
                                                             initialize_vreg_maps(
                                                                 vstate,
@@ -5474,83 +5579,86 @@ public machine allocate_with_state(
                                                                 b_parameters,
                                                                 0
                                                             );
-                                                            vstate.maps_ready = false;
-                                                            allocate_functions(
-                                                                selected,
-                                                                si_functions,
-                                                                si_blocks,
-                                                                si_instructions,
-                                                                si_terminators,
-                                                                si_trapping,
-                                                                si_arg_vregs,
-                                                                si_arg_param_bits,
-                                                                abi,
-                                                                codec,
-                                                                0u64,
-                                                                selected.function_count,
-                                                                vstate,
-                                                                b_domain_of,
-                                                                b_vregs,
-                                                                b_homes,
-                                                                b_defined,
-                                                                b_assigned_preg,
-                                                                b_assigned_spill,
-                                                                b_domain_masks,
-                                                                b_copy_peer,
-                                                                b_copies,
-                                                                b_edges,
-                                                                b_occupants,
-                                                                b_blocked,
-                                                                b_offsets,
-                                                                b_targets,
-                                                                b_sub_offsets,
-                                                                b_uses,
-                                                                b_kills,
-                                                                b_entries,
-                                                                b_exits,
-                                                                b_conflicts,
-                                                                b_crossing,
-                                                                b_parameters,
-                                                                b_predecessors,
-                                                                b_cursors,
-                                                                b_sources,
-                                                                b_pending,
-                                                                b_stack,
-                                                                out_program,
-                                                                bf_functions,
-                                                                bf_parameter_moves,
-                                                                bf_blocks,
-                                                                bf_instructions,
-                                                                bf_terminators,
-                                                                bf_trapping,
-                                                                bf_arg_rows
-                                                            )
-                                                        }
+                                                        },
+                                                        false -> {}
                                                     };
-                                                    release_alloc_buffers(move bufs);
-                                                    transition outcome.status != |bound_ir|::ALLOC_OK {
-                                                        true ->
-                                                            fail_bound_program(
-                                                                out_program,
-                                                                bf_functions,
-                                                                bf_parameter_moves,
-                                                                bf_blocks,
-                                                                bf_instructions,
-                                                                bf_terminators,
-                                                                bf_trapping,
-                                                                bf_arg_rows,
-                                                                outcome.status,
-                                                                outcome.site
-                                                            ),
-                                                        false -> {
-                                                            vstate.maps_ready = true;
-                                                            out_program.function_count = selected.function_count;
-                                                            out_program.block_count = selected.block_count;
-                                                            out_program.instruction_count = selected.instruction_count;
-                                                            out_program.admitted = true;
-                                                            |bound_ir|::ALLOC_OK
-                                                        }
-                                                    }
+                                                    bufs.maps_initialized = false;
+                                                    vstate.maps_ready = false;
+                                                    allocate_functions(
+                                                        selected,
+                                                        si_functions,
+                                                        si_blocks,
+                                                        si_instructions,
+                                                        si_terminators,
+                                                        si_trapping,
+                                                        si_arg_vregs,
+                                                        si_arg_param_bits,
+                                                        abi,
+                                                        codec,
+                                                        0u64,
+                                                        selected.function_count,
+                                                        vstate,
+                                                        @mutable bufs.placement,
+                                                        b_domain_of,
+                                                        b_vregs,
+                                                        b_homes,
+                                                        b_defined,
+                                                        b_assigned_preg,
+                                                        b_assigned_spill,
+                                                        b_domain_masks,
+                                                        b_copy_peer,
+                                                        b_copies,
+                                                        b_edges,
+                                                        b_occupants,
+                                                        b_blocked,
+                                                        b_offsets,
+                                                        b_targets,
+                                                        b_sub_offsets,
+                                                        b_uses,
+                                                        b_kills,
+                                                        b_entries,
+                                                        b_exits,
+                                                        b_conflicts,
+                                                        b_crossing,
+                                                        b_parameters,
+                                                        b_predecessors,
+                                                        b_cursors,
+                                                        b_sources,
+                                                        b_pending,
+                                                        b_stack,
+                                                        out_program,
+                                                        bf_functions,
+                                                        bf_parameter_moves,
+                                                        bf_blocks,
+                                                        bf_instructions,
+                                                        bf_terminators,
+                                                        bf_trapping,
+                                                        bf_arg_rows
+                                                    )
+                                                }
+                                            };
+                                            transition outcome.status != |bound_ir|::ALLOC_OK {
+                                                true ->
+                                                    fail_bound_program(
+                                                        out_program,
+                                                        bf_functions,
+                                                        bf_parameter_moves,
+                                                        bf_blocks,
+                                                        bf_instructions,
+                                                        bf_terminators,
+                                                        bf_trapping,
+                                                        bf_arg_rows,
+                                                        outcome.status,
+                                                        outcome.site
+                                                    ),
+                                                false -> {
+                                                    bufs.maps_initialized = true;
+                                                    vstate.maps_ready = true;
+                                                    out_program.function_count = selected.function_count;
+                                                    out_program.block_count = selected.block_count;
+                                                    out_program.instruction_count = selected.instruction_count;
+                                                    out_program.admitted = true;
+                                                    |bound_ir|::ALLOC_OK
                                                 }
                                             }
                                         }
@@ -7228,6 +7336,7 @@ public machine allocate_with_state(
         func_index: u64,
         limit: u64,
         state: @mutable VregAllocationState,
+        placement_bufs: @mutable |production|::PlacementBuffers,
         b_domain_of: @mutable [u64],
         b_vregs: @mutable [u64],
         b_homes: @mutable [u64],
@@ -7537,6 +7646,7 @@ public machine allocate_with_state(
                                         };
                                         let planned: bool8 = valid && plan_registers(
                                             state,
+                                            placement_bufs,
                                             b_domain_of,
                                             b_vregs,
                                             b_homes,
@@ -7768,6 +7878,7 @@ public machine allocate_with_state(
                                                             func_index + 1u64,
                                                             limit,
                                                             state,
+                                                            placement_bufs,
                                                             b_domain_of,
                                                             b_vregs,
                                                             b_homes,

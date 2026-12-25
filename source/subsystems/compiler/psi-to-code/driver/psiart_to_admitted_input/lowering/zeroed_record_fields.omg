@@ -124,7 +124,10 @@ public machine reset_for_machine(
         true -> prev_places,
         false -> min_ha
     };
-    let fields_len: u64 = fields_buf.length;
+    let fields_len: u64 = match locals.layout.field_count <= fields_buf.length {
+        true -> locals.layout.field_count,
+        false -> fields_buf.length
+    };
     clear_incoming(@mutable locals.incoming[..], 0u64, incoming_limit);
     clear_zero_ext(zext, 0u64, reg_limit);
     match place_limit > 0u64 {

@@ -45,6 +45,8 @@ machine lookup(
         && index <= src_functions.length
     terminates by src_functions.length - index {
     transition {
+        index == 0u64 && identity > 0u64 && identity <= source.function_count && identity <= src_functions.length && src_functions[identity - 1u64].machine_id == identity ->
+            identity - 1u64,
         index >= source.function_count || index >= src_functions.length -> src_functions.length,
         src_functions[index].machine_id == identity -> index,
         _ ->
