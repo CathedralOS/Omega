@@ -12,6 +12,7 @@
 // Wires `structural_scalars_and_bitfields.omg`, `fragmented_and_scalar_lowering.omg`,
 // `packed_f32x8_lowering.omg`, and `packed_primitive_map_lowering.omg`.
 
+use {backend_target}/features/x86_features.omg as xf;
 use scalars/bitfields.omg as ssb;
 use scalars/fragmented_and_scalar_lowering.omg as fsl;
 use packed/packed_f32x8_lowering.omg as pf8;
@@ -162,6 +163,7 @@ public data PackedTransportFragment [copy] {
 
 public data Packed128State [copy] {
     arch: |ssb|::TargetArchKind;
+    x86_features: |xf|::X86FeatureSet;
     x86_aes_ni: bool8;
     x86_sha_ni: bool8;
     aux: Packed128AuxKeys;
@@ -2035,7 +2037,7 @@ machine emit_packed_integer_dispatch(
         || input_is_loadable(inputs[2u64]));
     let res_ok_size: bool8 = row.result_byte_size == 4u32 || row.result_byte_size == 8u32 || row.result_byte_size == 16u32;
     let eq: |ppm|::RegEquivResult = |ppm|::packed_reg_equivalent(kind, reg_keys);
-    let reg_supported: bool8 = |ppm|::packed_register_path_supported(st.arch, row.op_id) && res_ok_size && all_loadable && eq.found;
+    let reg_supported: bool8 = |ppm|::packed_register_path_supported(st.arch, st.x86_features, row.op_id) && res_ok_size && all_loadable && eq.found;
     let can_load_all: bool8 = can_load_input(st.aux, inputs[0u64]) && (input_count < 2u64 || can_load_input(st.aux, inputs[1u64])) && (input_count < 3u64
         || can_load_input(st.aux, inputs[2u64]));
     let returns_in_gprs: bool8 = reg_supported && can_load_all && st.aux.packed_to_gpr64 != 0u32 && (row.result_byte_size != 16u32 || st.aux.packed_high_to_gpr64 != 0u32)

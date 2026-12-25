@@ -8,6 +8,7 @@ use auto_vectorize/model.omg as avmod;
 use auto_vectorize/legality/disjointness.omg as avd;
 use auto_vectorize/legality/unroll_cost.omg as avu;
 use auto_vectorize/idioms/abs_diff.omg as ava;
+use auto_vectorize/idioms/reduction.omg as red;
 use auto_vectorize/straight_line.omg as sl;
 use auto_vectorize/x86.omg;
 use auto_vectorize/unroll.omg;
@@ -585,4 +586,234 @@ public machine test_bc280661_f32_packed_store32_and_unroll_transform()
         50u32
     );
     require_true(sel_out.ok && sel_out.inst_len == 4u64 && sel_out.vreg_len == 4u64);
+}
+
+public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
+    satisfies AutoVectorizePipelineTests::run
+    crashes? Trap {
+    // 1. forwarded_slot_for_register: unique match vs ambiguous duplicate.
+    let slots_unique: [|red|::ForwardedBaseSlot; 2] = [
+        |red|::ForwardedBaseSlot { slot_id: 1u32, result_vreg: 10u32 },
+        |red|::ForwardedBaseSlot { slot_id: 2u32, result_vreg: 20u32 }
+    ];
+    let hit: |red|::ForwardedSlotLookup = |red|::forwarded_slot_for_register(@slots_unique[..], 2u64, 20u32);
+    require_true(hit.found && hit.slot_id == 2u32);
+    let miss: |red|::ForwardedSlotLookup = |red|::forwarded_slot_for_register(@slots_unique[..], 2u64, 99u32);
+    require_true(!miss.found);
+    let slots_dup: [|red|::ForwardedBaseSlot; 2] = [
+        |red|::ForwardedBaseSlot { slot_id: 1u32, result_vreg: 10u32 },
+        |red|::ForwardedBaseSlot { slot_id: 2u32, result_vreg: 10u32 }
+    ];
+    require_true(!|red|::forwarded_slot_for_register(@slots_dup[..], 2u64, 10u32).found);
+
+    // 2. forwarded_bases_preserves_invariant: Unused requires same place + empty path.
+    require_true(|red|::forwarded_bases_preserves_invariant(@slots_unique[..], 2u64, |red|::STRUCT_TRANSPORT_UNUSED, true, 5u64, 5u64, true, 0u32, 0u32));
+    require_true(!|red|::forwarded_bases_preserves_invariant(@slots_unique[..], 2u64, |red|::STRUCT_TRANSPORT_UNUSED, true, 5u64, 6u64, true, 0u32, 0u32));
+    require_true(!|red|::forwarded_bases_preserves_invariant(@slots_unique[..], 2u64, |red|::STRUCT_TRANSPORT_UNUSED, true, 5u64, 5u64, false, 0u32, 0u32));
+    require_true(|red|::forwarded_bases_preserves_invariant(@slots_unique[..], 2u64, |red|::STRUCT_TRANSPORT_REG_ADDR_ZERO, true, 5u64, 6u64, true, 2u32, 20u32));
+    require_true(!|red|::forwarded_bases_preserves_invariant(
+        @slots_unique[..],
+        2u64,
+        |red|::STRUCT_TRANSPORT_REG_ADDR_ZERO,
+        true,
+        5u64,
+        6u64,
+        true,
+        2u32,
+        10u32
+    ));
+
+    // 3. has_inlined_loop_storage requires both BlockParameter and owned local storage.
+    let places_both: [|avd|::ForwardedPlaceDecl; 3] = [
+        |avd|::ForwardedPlaceDecl {
+            place_id: 1u32,
+            kind: |avd|::PLACE_KIND_PARAMETER,
+            is_direct_owned_storage: true
+        },
+        |avd|::ForwardedPlaceDecl {
+            place_id: 2u32,
+            kind: |avd|::PLACE_KIND_BLOCK_PARAMETER,
+            is_direct_owned_storage: false
+        },
+        |avd|::ForwardedPlaceDecl {
+            place_id: 3u32,
+            kind: |avd|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL,
+            is_direct_owned_storage: true
+        }
+    ];
+    require_true(|avd|::has_inlined_loop_storage(@places_both[..]));
+    let places_no_bp: [|avd|::ForwardedPlaceDecl; 2] = [
+        |avd|::ForwardedPlaceDecl {
+            place_id: 1u32,
+            kind: |avd|::PLACE_KIND_PARAMETER,
+            is_direct_owned_storage: true
+        },
+        |avd|::ForwardedPlaceDecl {
+            place_id: 3u32,
+            kind: |avd|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL,
+            is_direct_owned_storage: true
+        }
+    ];
+    require_true(!|avd|::has_inlined_loop_storage(@places_no_bp[..]));
+    let places_no_local: [|avd|::ForwardedPlaceDecl; 2] = [
+        |avd|::ForwardedPlaceDecl {
+            place_id: 1u32,
+            kind: |avd|::PLACE_KIND_PARAMETER,
+            is_direct_owned_storage: true
+        },
+        |avd|::ForwardedPlaceDecl {
+            place_id: 2u32,
+            kind: |avd|::PLACE_KIND_BLOCK_PARAMETER,
+            is_direct_owned_storage: false
+        }
+    ];
+    require_true(!|avd|::has_inlined_loop_storage(@places_no_local[..]));
+
+    // 4. proves_forwarded_block_parameter_disjointness:
+    let params_excl: [|avd|::StructuralParamContract; 2] = [
+        |avd|::StructuralParamContract {
+            place_id: 1u32,
+            access: |avd|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+            has_type_decl: false,
+            type_shape: |avd|::SHAPE_OTHER,
+            has_view_access: false,
+            view_access: 0u8
+        },
+        |avd|::StructuralParamContract {
+            place_id: 9u32,
+            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            has_type_decl: false,
+            type_shape: |avd|::SHAPE_OTHER,
+            has_view_access: false,
+            view_access: 0u8
+        }
+    ];
+    let slot_maps: [|avd|::ForwardedSlotMap; 2] = [
+        |avd|::ForwardedSlotMap { slot_id: 1u32, loaded_vreg: 101u32 },
+        |avd|::ForwardedSlotMap { slot_id: 2u32, loaded_vreg: 102u32 }
+    ];
+    let bindings_disjoint: [|avd|::ForwardedEntryBinding; 2] = [
+        |avd|::ForwardedEntryBinding {
+            parameter_place: 10u32,
+            root_place: 1u32,
+            source_indices_empty: true,
+            is_address_transport: true,
+            addr_base_id: 77u64,
+            byte_offset: 64u32,
+            byte_count: 64u32,
+            destination_slot: 1u32,
+            access: |avd|::STRUCTURAL_ACCESS_MUTABLE_BORROW
+        },
+        |avd|::ForwardedEntryBinding {
+            parameter_place: 11u32,
+            root_place: 1u32,
+            source_indices_empty: true,
+            is_address_transport: true,
+            addr_base_id: 77u64,
+            byte_offset: 0u32,
+            byte_count: 64u32,
+            destination_slot: 2u32,
+            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW
+        }
+    ];
+    let spec: |avd|::ForwardedMapSpec = |avd|::ForwardedMapSpec {
+        has_structural: true,
+        has_const_limit: true,
+        const_limit: 16u64,
+        elem_size: 4u8,
+        dst_place: 10u32,
+        dst_base_kind: |avd|::BASE_PTR_DIRECT,
+        dst_base_vreg: 101u32,
+        store_is_write_indexed_prim: true,
+        store_place: 10u32,
+        store_offset: 0u32,
+        store_stride: 4u32,
+        store_byte_count: 4u32,
+        store_has_extent: true,
+        store_extent: 16u64
+    };
+    let load_same_root: [|avd|::ForwardedLoadNodeSpec; 1] = [|avd|::ForwardedLoadNodeSpec { place_id: 11u32, base_kind: |avd|::BASE_PTR_DIRECT, base_vreg: 102u32, is_read_indexed_prim: true, access_place: 11u32, access_offset: 0u32, access_stride: 4u32, access_byte_count: 4u32, has_extent: true, extent: 16u64, lane_bytes: 4u8, tap_elements: 0u32 }];
+    require_true(|avd|::proves_forwarded_block_parameter_disjointness(
+        spec,
+        @params_excl[..],
+        @places_both[..],
+        @slot_maps[..],
+        @bindings_disjoint[..],
+        @load_same_root[..]
+    ));
+
+    // Overlapping same-root slice refused.
+    let bindings_overlap: [|avd|::ForwardedEntryBinding; 2] = [
+        bindings_disjoint[0u64],
+        |avd|::ForwardedEntryBinding {
+            parameter_place: 11u32,
+            root_place: 1u32,
+            source_indices_empty: true,
+            is_address_transport: true,
+            addr_base_id: 77u64,
+            byte_offset: 32u32,
+            byte_count: 64u32,
+            destination_slot: 2u32,
+            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW
+        }
+    ];
+    require_true(!|avd|::proves_forwarded_block_parameter_disjointness(
+        spec,
+        @params_excl[..],
+        @places_both[..],
+        @slot_maps[..],
+        @bindings_overlap[..],
+        @load_same_root[..]
+    ));
+
+    // Distinct known root admitted.
+    let bindings_distinct: [|avd|::ForwardedEntryBinding; 2] = [
+        bindings_disjoint[0u64],
+        |avd|::ForwardedEntryBinding {
+            parameter_place: 11u32,
+            root_place: 9u32,
+            source_indices_empty: true,
+            is_address_transport: true,
+            addr_base_id: 88u64,
+            byte_offset: 0u32,
+            byte_count: 64u32,
+            destination_slot: 2u32,
+            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW
+        }
+    ];
+    require_true(|avd|::proves_forwarded_block_parameter_disjointness(
+        spec,
+        @params_excl[..],
+        @places_both[..],
+        @slot_maps[..],
+        @bindings_distinct[..],
+        @load_same_root[..]
+    ));
+
+    // Empty load slice refused.
+    let no_loads: [|avd|::ForwardedLoadNodeSpec; 0] = [];
+    require_true(!|avd|::proves_forwarded_block_parameter_disjointness(
+        spec,
+        @params_excl[..],
+        @places_both[..],
+        @slot_maps[..],
+        @bindings_disjoint[..],
+        @no_loads[..]
+    ));
+
+    // Non-exclusive destination root refused.
+    let params_shared: [|avd|::StructuralParamContract; 1] = [|avd|::StructuralParamContract { place_id: 1u32, access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW, has_type_decl: false, type_shape: |avd|::SHAPE_OTHER, has_view_access: false, view_access: 0u8 }];
+    require_true(!|avd|::proves_forwarded_block_parameter_disjointness(
+        spec,
+        @params_shared[..],
+        @places_both[..],
+        @slot_maps[..],
+        @bindings_disjoint[..],
+        @load_same_root[..]
+    ));
+
+    // 5. tr_effective_header_reloads keeps loop_reloads for store loops and max for reduce loops.
+    require_true(|transform|::tr_effective_header_reloads(false, 5u64, 2u64) == 2u64);
+    require_true(|transform|::tr_effective_header_reloads(true, 5u64, 2u64) == 5u64);
+    require_true(|transform|::tr_effective_header_reloads(true, 1u64, 3u64) == 3u64);
 }
