@@ -2455,18 +2455,20 @@ machine collect_expression_carried_lifetimes(
     ) -> u64 {
         let peeled_ret: |rel|::PageHandle = peel_constrained_type_ref(tables, sig.return_type, tables.type_references.count as u64);
         let ret_slot: u64 = (peeled_ret.arena_index -| 1u32) as u64;
-        mutable result_lifetimes: LifetimeScratch<|ids|::Identifier> = lifetime_list::<|ids|::Identifier>();
-        match peeled_ret.arena_index > 0u32 && ret_slot < tables.type_references.count && ret_slot < tables.type_references.nodes.length {
-            true -> collect_ret_node_lifetimes(source, tables, peeled_ret, ret_slot, on_outer_reference, @mutable result_lifetimes),
-            false -> {}
-        };
-        pending.failed = pending.failed || result_lifetimes.failed;
-        let next: u64 = match result_lifetimes.count > 0u64 {
-            true -> push_matching_call_args(source, tables, parameters, sig, call_arguments, @result_lifetimes, pending, len),
-            false -> len
-        };
-        release_lifetime_scratch::<|ids|::Identifier>(move result_lifetimes);
-        next
+        transition peeled_ret.arena_index > 0u32 && ret_slot < tables.type_references.count && ret_slot < tables.type_references.nodes.length {
+            false -> len,
+            true -> {
+                mutable result_lifetimes: LifetimeScratch<|ids|::Identifier> = lifetime_list::<|ids|::Identifier>();
+                collect_ret_node_lifetimes(source, tables, peeled_ret, ret_slot, on_outer_reference, @mutable result_lifetimes);
+                pending.failed = pending.failed || result_lifetimes.failed;
+                let next: u64 = match result_lifetimes.count > 0u64 {
+                    true -> push_matching_call_args(source, tables, parameters, sig, call_arguments, @result_lifetimes, pending, len),
+                    false -> len
+                };
+                release_lifetime_scratch::<|ids|::Identifier>(move result_lifetimes);
+                next
+            }
+        }
     }
 
     machine collect_ret_node_lifetimes(
@@ -2985,25 +2987,26 @@ machine check_shared_call_lifetimes(
                     distinct_lifetimes.count == 1u64 && explicit_count == 1u64 -> 0u64,
                     _ -> explicit_count
                 };
-                match explicit_pos < explicit_count && explicit_first > 0u64 && explicit_first - 1u64 <= tables.expressions.lifetimes.length && explicit_count <= tables.expressions.lifetimes.length - (explicit_first - 1u64) {
+                let explicit_ord: u32 = match explicit_pos < explicit_count && explicit_first > 0u64 && explicit_first - 1u64 <= tables.expressions.lifetimes.length
+                        && explicit_count <= tables.expressions.lifetimes.length - (explicit_first - 1u64) {
                     true -> {
                         let explicit_slot: u64 = (explicit_first - 1u64) + explicit_pos;
                         match explicit_slot < tables.expressions.lifetimes.length {
                             true -> {
-                                let explicit_ord: u32 = find_enclosing_lifetime_ordinal(
+                                find_enclosing_lifetime_ordinal(
                                     source,
                                     tables,
                                     local_ctx.machine_lifetime_parameters,
                                     |exprs|::expr_lifetimes_get(@tables.expressions, explicit_slot)
-                                );
-                                push_unique_ordinal(@mutable pinned_ordinals, explicit_ord);
-                                push_unique_ordinal(@mutable all_ordinals, explicit_ord);
+                                )
                             },
-                            false -> {}
-                        };
+                            false -> |sig_life|::NO_LIFETIME_ORDINAL
+                        }
                     },
-                    false -> {}
+                    false -> |sig_life|::NO_LIFETIME_ORDINAL
                 };
+                push_unique_ordinal(@mutable pinned_ordinals, explicit_ord);
+                push_unique_ordinal(@mutable all_ordinals, explicit_ord);
 
                 let any_pinned: bool8 = collect_for_params(
                     source,

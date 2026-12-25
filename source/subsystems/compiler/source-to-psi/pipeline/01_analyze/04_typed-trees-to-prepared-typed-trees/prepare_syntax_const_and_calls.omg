@@ -899,7 +899,7 @@ machine applied_operand(
                         false -> 0,
                         true -> {
                             let base: u64 = prepared.open_argument_count as u64;
-                            transition {
+                            match {
                                 !open -> {
                                     callback_instance(
                                         prepared,
@@ -917,7 +917,7 @@ machine applied_operand(
                                 },
                                 _ -> {
                                     let dst: @mutable [|pside|::OpenArgument] = |pside|::open_arguments_mut_slice(prepared);
-                                    transition base <= dst.length && count <= dst.length - base {
+                                    match base <= dst.length && count <= dst.length - base {
                                         false -> {
                                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
                                             0

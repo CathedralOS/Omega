@@ -79,6 +79,14 @@ public machine test_specialization_includes_seventeenth_type()
     crashes? Trap {
     mutable column: |static_args|::ArgumentColumn<u32> = |static_args|::column::<u32>(17u64);
     let types: @mutable [u32] = |static_args|::column_values::<u32>(@mutable column);
+    check_last_type(types);
+    |static_args|::release_column::<u32>(move column);
+}
+
+machine check_last_type(
+    types: @mutable [u32]
+)
+    crashes? Trap {
     let structures: [u32; 0] = [];
     let flags: [bool8; 0] = [];
     let constants: [u64; 0] = [];
@@ -89,5 +97,4 @@ public machine test_specialization_includes_seventeenth_type()
     types[16] = 8u32;
     let after: u64 = |ps_tpl|::application_hash_with_consts(1u32, @types[..], @structures[..], @flags[..], @constants[..]);
     require_ok(before != after && types[0] == 3u32);
-    |static_args|::release_column::<u32>(move column);
 }

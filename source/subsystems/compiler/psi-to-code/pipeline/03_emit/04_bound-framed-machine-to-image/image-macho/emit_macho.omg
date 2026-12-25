@@ -67,8 +67,8 @@ machine copy_slice_at(
     destination: @mutable [u8],
     position: u64
 ) -> u64
-    requires source.length <= destination.length && position <= destination.length - source.length
-    ensures embed(result) == embed(position) + embed(source.length)
+    requires position <= destination.length && embed(position) + embed(source.length) <= embed(destination.length)
+    ensures source.length <= destination.length && position <= destination.length - source.length && result == position + source.length
     reaches none {
     loop (source, destination, position, 0u64);
     position + source.length

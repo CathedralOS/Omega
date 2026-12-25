@@ -810,7 +810,7 @@ machine close_machine(
                                 @has_consts[..count],
                                 @const_vals[..count]
                             );
-                            transition spec != |pside|::SPEC_NONE {
+                            match spec != |pside|::SPEC_NONE {
                                 true -> |pside|::CallTarget::Machine { spec: spec },
                                 false -> |pside|::CallTarget::Missing
                             }

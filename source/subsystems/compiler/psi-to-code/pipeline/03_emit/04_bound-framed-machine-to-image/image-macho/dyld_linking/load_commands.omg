@@ -96,8 +96,8 @@ machine write_zero_bytes(
     position: u64,
     count: u64
 ) -> u64
-    requires count <= out.length && position <= out.length - count
-    ensures embed(result) == embed(position) + embed(count)
+    requires position <= out.length && embed(position) + embed(count) <= embed(out.length)
+    ensures result == position + count
     reaches none {
     loop (out, position, 0u64, count);
     position + count
@@ -167,8 +167,8 @@ machine copy_bytes_at(
     position: u64,
     source: @[u8]
 ) -> u64
-    requires source.length <= out.length && position <= out.length - source.length
-    ensures embed(result) == embed(position) + embed(source.length)
+    requires position <= out.length && embed(position) + embed(source.length) <= embed(out.length)
+    ensures source.length <= out.length && position <= out.length - source.length && result == position + source.length
     reaches none {
     loop (out, position, source, 0u64);
     position + source.length
