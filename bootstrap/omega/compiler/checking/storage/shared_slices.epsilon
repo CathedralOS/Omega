@@ -159,8 +159,14 @@ machine OmegaScalarCompiler::byte_domain_type(@mutable self, source: @[u8], name
     }
     machine definition(index: i32) {
         transition self.construction.active {
-            1 -> validated(index, self.construction.no_nul_domains[index])
-            _ -> validated(index, self.no_nul_domain(source, index))
+            1 -> carrier_check(index, self.construction.domain_carriers[index])
+            _ -> validated(index, self.shared_byte_domain(source, index))
+        }
+    }
+    machine carrier_check(index: i32, carrier: OmegaDomainCarrier) {
+        transition carrier {
+            OmegaDomainCarrier::ByteSlice -> 4920000 + index
+            _ -> 0
         }
     }
     machine validated(index: i32, valid: i32) {

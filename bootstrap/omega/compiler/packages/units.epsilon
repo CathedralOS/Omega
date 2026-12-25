@@ -2,6 +2,7 @@
 // Knowing the owner does not make a predicate or a policy a marker.
 data OmegaDomainCarrier {
     case Absent;
+    case ByteSlice;
     case Named(name: OmegaRelativeSpan, marker: i32);
 }
 
@@ -119,7 +120,6 @@ data OmegaConstructionDirectory {
     services: [OmegaConstructionDeclaration; 4096];
     traits: [OmegaConstructionDeclaration; 4096];
     domains: [OmegaConstructionDeclaration; 4096];
-    no_nul_domains: [i32; 4096];
     carrier_families: [i32; 4096];
     domain_carriers: [OmegaDomainCarrier; 4096];
     // One satisfaction at a time. The requirement and its implementation
@@ -422,13 +422,23 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         }
     }
     machine domain_header(unit: i32, index: i32, slot: i32, row: OmegaDomainSyntax) {
+        let is_byte_domain: i32 = self.shared_byte_domain(source, index);
         self.construction.domains[slot].name = row.name;
         self.construction.domains[slot].unit = unit;
         self.construction.domains[slot].is_public = row.is_public;
-        self.construction.no_nul_domains[slot] = self.no_nul_domain(source, index);
         self.construction.carrier_families[slot] = self.carrier_family(source, index);
+        transition is_byte_domain {
+            1 -> byte_domain_header(unit, index, slot)
+            _ -> other_domain_header(unit, index, slot, row)
+        }
+    }
+    machine byte_domain_header(unit: i32, index: i32, slot: i32) {
+        self.construction.domain_carriers[slot] = OmegaDomainCarrier::ByteSlice;
+        transition true { true -> domain_item(unit, index + 1) }
+    }
+    machine other_domain_header(unit: i32, index: i32, slot: i32, row: OmegaDomainSyntax) {
         self.construction.domain_carriers[slot] = self.domain_carrier(row);
-        transition (self.construction.no_nul_domains[slot] == 1) || (self.construction.carrier_families[slot] == 1) ||
+        transition (self.construction.carrier_families[slot] == 1) ||
             (self.record_domain_candidate(row) == 1) ||
             (self.core_policy_domain(source, index) == 1) || (self.is_subject_unit(unit) == 0) {
             true -> domain_item(unit, index + 1)
