@@ -9,8 +9,6 @@ signature lowering from:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-public const MAX_FLAT_ENTRIES: u64 = 32u64;
-
 public const VAL_TYPE_I32: u64 = 0u64;
 public const VAL_TYPE_I64: u64 = 1u64;
 public const VAL_TYPE_F32: u64 = 2u64;
@@ -32,11 +30,6 @@ public data FlatIdEntry [copy] {
     value: u64;
 }
 
-public data FlatIdMapTable [copy] {
-    entries: [FlatIdEntry; MAX_FLAT_ENTRIES];
-    entry_count: u64;
-}
-
 public data WasmImportKeyEntry [copy] {
     module_id: u64;
     name_id: u64;
@@ -53,13 +46,6 @@ public data LoweredBoundarySignatureHeader [copy] {
     param_count: u64;
     has_result: bool8;
     result_val_type: u64;
-}
-
-public machine flat_id_map_reset(
-    table: @mutable FlatIdMapTable
-)
-    reaches none {
-    table.entry_count = 0u64;
 }
 
 // Only the occupied prefix participates in lookup. Different owners can
@@ -153,22 +139,23 @@ public machine insert_id(
     }
 }
 
-public machine flat_id_map_get(
-    table: @FlatIdMapTable,
+public machine flat_id_map_get_slice(
+    entries: @[FlatIdEntry],
+    entry_count: u64,
     target_key: u64,
     found_ref: @mutable bool8,
     value_ref: @mutable u64
 )
     reaches none {
-    let count: u64 = match table.entry_count <= table.entries.length {
-        true -> table.entry_count,
-        false -> table.entries.length
+    let count: u64 = match entry_count <= entries.length {
+        true -> entry_count,
+        false -> entries.length
     };
-    let at: u64 = flat_id_position(@table.entries[..count], target_key);
-    transition at < count && table.entries[at].key == target_key {
+    let at: u64 = flat_id_position(@entries[..count], target_key);
+    transition at < count && entries[at].key == target_key {
         true -> {
             $found_ref = true;
-            $value_ref = table.entries[at].value;
+            $value_ref = entries[at].value;
         },
         false -> {
             $found_ref = false;
@@ -177,29 +164,36 @@ public machine flat_id_map_get(
     }
 }
 
-public machine flat_id_map_insert(
-    table: @mutable FlatIdMapTable,
+public machine flat_id_map_insert_slice(
+    entries: @mutable [FlatIdEntry],
+    entry_count_ref: @mutable u64,
     key: u64,
     value: u64,
     replaced_ref: @mutable bool8,
     previous_value_ref: @mutable u64
-)
+) -> bool8
     reaches none {
-    let count: u64 = match table.entry_count <= table.entries.length {
-        true -> table.entry_count,
-        false -> table.entries.length
+    let count: u64 = match $entry_count_ref <= entries.length {
+        true -> $entry_count_ref,
+        false -> entries.length
     };
     $replaced_ref = false;
     $previous_value_ref = 0;
-    match insert_id(@mutable table.entries[..], count, key, value) {
-        IdInsertion::Inserted -> {
-            table.entry_count = count + 1;
-        },
+    match insert_id(entries, count, key, value) {
+        IdInsertion::Inserted ->
+            match count < entries.length {
+                true -> {
+                    $entry_count_ref = count + 1;
+                    true
+                },
+                false -> false
+            },
         IdInsertion::Replaced { previous } -> {
             $replaced_ref = true;
             $previous_value_ref = previous;
+            true
         },
-        IdInsertion::Full -> {}
+        IdInsertion::Full -> false
     }
 }
 
