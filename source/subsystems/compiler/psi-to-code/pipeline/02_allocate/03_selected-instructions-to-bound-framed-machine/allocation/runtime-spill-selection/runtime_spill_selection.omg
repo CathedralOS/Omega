@@ -117,42 +117,18 @@ public machine spill_candidate_precedes(
 ) -> bool8 {
     let a_indirect: bool8 = a.direct_relief == 0u64;
     let b_indirect: bool8 = b.direct_relief == 0u64;
-    match a_indirect != b_indirect {
-        true -> !a_indirect,
-        false -> {
-            match a.zero_relief != b.zero_relief {
-                true -> !a.zero_relief,
-                false -> {
-                    let a_span: u64 = clamp_relief_span(a.live_points);
-                    let b_span: u64 = clamp_relief_span(b.live_points);
-                    let density_cmp: u8 = compare_capped_density(a.loop_uses, a_span, b.loop_uses, b_span);
-                    match density_cmp != 0u8 {
-                        true -> density_cmp == 1u8,
-                        false -> {
-                            match a.occurrences != b.occurrences {
-                                true -> a.occurrences < b.occurrences,
-                                false -> {
-                                    match a.is_member != b.is_member {
-                                        true -> a.is_member,
-                                        false -> {
-                                            match a.direct_relief != b.direct_relief {
-                                                true -> a.direct_relief > b.direct_relief,
-                                                false -> {
-                                                    match a.live_points != b.live_points {
-                                                        true -> a.live_points > b.live_points,
-                                                        false -> a.reg_id < b.reg_id
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let a_span: u64 = clamp_relief_span(a.live_points);
+    let b_span: u64 = clamp_relief_span(b.live_points);
+    let density_cmp: u8 = compare_capped_density(a.loop_uses, a_span, b.loop_uses, b_span);
+    match {
+        a_indirect != b_indirect -> !a_indirect,
+        a.zero_relief != b.zero_relief -> !a.zero_relief,
+        density_cmp != 0u8 -> density_cmp == 1u8,
+        a.occurrences != b.occurrences -> a.occurrences < b.occurrences,
+        a.is_member != b.is_member -> a.is_member,
+        a.direct_relief != b.direct_relief -> a.direct_relief > b.direct_relief,
+        a.live_points != b.live_points -> a.live_points > b.live_points,
+        _ -> a.reg_id < b.reg_id
     }
 }
 
