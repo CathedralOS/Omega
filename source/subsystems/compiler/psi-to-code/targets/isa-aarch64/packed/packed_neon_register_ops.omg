@@ -563,6 +563,40 @@ public machine encode_mul_add_bytes_u8_i8_sat_reg(
     }
 }
 
+machine pick_clmul_scratch_loop(
+    base_offset: u8,
+    step: u8,
+    forbidden_0: u8,
+    forbidden_1: u8,
+    forbidden_2: u8,
+    forbidden_3: u8
+) -> u8
+    requires base_offset < 8u8 && step <= 8u8
+    ensures result <= 32u8
+    terminates by 8u8 - step {
+    transition step < 8u8 {
+        false -> 32u8,
+        true -> {
+            let candidate: u8 = 16u8 + ((base_offset + step) & 7u8);
+            match candidate != forbidden_0 && candidate != forbidden_1 && candidate != forbidden_2 && candidate != forbidden_3 {
+                true -> candidate,
+                false -> pick_clmul_scratch_loop(base_offset, step + 1u8, forbidden_0, forbidden_1, forbidden_2, forbidden_3)
+            }
+        }
+    }
+}
+
+machine pick_clmul_scratch_register(
+    preferred_seed: u8,
+    forbidden_0: u8,
+    forbidden_1: u8,
+    forbidden_2: u8,
+    forbidden_3: u8
+) -> u8
+    ensures result <= 32u8 {
+    pick_clmul_scratch_loop(preferred_seed & 7u8, 0u8, forbidden_0, forbidden_1, forbidden_2, forbidden_3)
+}
+
 public machine encode_clmul_reg(
     with_xor: bool8,
     left_vec: u8,
@@ -575,19 +609,203 @@ public machine encode_clmul_reg(
     transition left_vec < 32u8 && right_vec < 32u8 && xor_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
-            let temp_vec: u8 = 16u8 + (left_vec & 7u8);
-            let final_word: u32 = match with_xor {
-                true ->
-                    3456106496u32 | ((temp_vec as u32) << 16u32) | ((xor_vec as u32) << 10u32) | ((destination_vec as u32) << 5u32) | (destination_vec as u32), // 0xce00_0000 eor3.16b
-                false -> |pn|::word_neon_rrr(1847598080u32, destination_vec, destination_vec, temp_vec) // 0x6e20_1c00 eor.16b
+            let forbidden_xor: u8 = match with_xor {
+                true -> xor_vec,
+                false -> 255u8
             };
-            let words: [u32; 3] = [
-                |pn|::word_neon_rrr(249618432u32, temp_vec, left_vec, right_vec), // 0x0ee0_e000 pmull.1q
-                |pn|::word_neon_rrr(1323360256u32, destination_vec, left_vec, right_vec), // 0x4ee0_e000 pmull2.1q
-                final_word
-            ];
-            append_words(output, 0u64, @words[..], 0u64, 3u64)
+            let low_product_vec: u8 = pick_clmul_scratch_register(left_vec, left_vec, right_vec, destination_vec, forbidden_xor);
+            transition low_product_vec < 32u8 {
+                false -> fail_at(0u64),
+                true -> {
+                    let high_product_vec: u8 = match with_xor && destination_vec == xor_vec {
+                        true -> pick_clmul_scratch_register(low_product_vec + 1u8, left_vec, right_vec, xor_vec, low_product_vec),
+                        false -> destination_vec
+                    };
+                    transition high_product_vec < 32u8 {
+                        false -> fail_at(0u64),
+                        true -> {
+                            let final_word: u32 = match with_xor {
+                                true ->
+                                    0xce000000u32 | ((low_product_vec as u32) << 16u32) | ((xor_vec as u32) << 10u32) | ((high_product_vec as u32) << 5u32) | (destination_vec as u32), // eor3.16b
+                                false -> |pn|::word_neon_rrr(0x6e201c00u32, destination_vec, destination_vec, low_product_vec) // eor.16b
+                            };
+                            let words: [u32; 3] = [
+                                |pn|::word_neon_rrr(0x0ee0e000u32, low_product_vec, left_vec, right_vec), // pmull.1q
+                                |pn|::word_neon_rrr(0x4ee0e000u32, high_product_vec, left_vec, right_vec), // pmull2.1q
+                                final_word
+                            ];
+                            append_words(output, 0u64, @words[..], 0u64, 3u64)
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+machine pick_scratch_from(
+    candidate: u8,
+    excluded_0: u8,
+    excluded_1: u8,
+    excluded_2: u8
+) -> u8
+    requires candidate <= 32u8
+    ensures result <= 32u8
+    terminates by 32u8 - candidate {
+    transition candidate < 32u8 {
+        false -> 32u8,
+        true ->
+            match candidate != excluded_0 && candidate != excluded_1 && candidate != excluded_2 {
+                true -> candidate,
+                false -> pick_scratch_from(candidate + 1u8, excluded_0, excluded_1, excluded_2)
+            }
+    }
+}
+
+// Mirrors `PackedUsdotAddU8I8x16ToI32x4Reg` (`mixed_dot_words` with 3 free scratches in `v26..=v31`).
+public machine encode_packed_usdot_add_reg(
+    left_vec: u8,
+    right_vec: u8,
+    accumulator_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    transition left_vec < 32u8 && right_vec < 32u8 && accumulator_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let low_part: u8 = pick_scratch_from(26u8, left_vec, right_vec, accumulator_vec);
+            transition low_part < 32u8 {
+                false -> fail_at(0u64),
+                true -> {
+                    let high_part: u8 = pick_scratch_from(low_part + 1u8, left_vec, right_vec, accumulator_vec);
+                    transition high_part < 32u8 {
+                        false -> fail_at(0u64),
+                        true -> {
+                            let signed_scratch: u8 = pick_scratch_from(high_part + 1u8, left_vec, right_vec, accumulator_vec);
+                            transition signed_scratch < 32u8 {
+                                false -> fail_at(0u64),
+                                true -> {
+                                    let words: [u32; 10] = [
+                                        |pn|::word_neon_rr(0x2f08a400u32, low_part, left_vec), // uxtl vLo.8h, va.8b
+                                        |pn|::word_neon_rr(0x0f08a400u32, signed_scratch, right_vec), // sxtl vSigned.8h, vb.8b
+                                        |pn|::word_neon_rrr(0x4e609c00u32, low_part, low_part, signed_scratch), // mul vLo.8h, vLo.8h, vSigned.8h
+                                        |pn|::word_neon_rr(0x6f08a400u32, high_part, left_vec), // uxtl2 vHi.8h, va.16b
+                                        |pn|::word_neon_rr(0x4f08a400u32, signed_scratch, right_vec), // sxtl2 vSigned.8h, vb.16b
+                                        |pn|::word_neon_rrr(0x4e609c00u32, high_part, high_part, signed_scratch), // mul vHi.8h, vHi.8h, vSigned.8h
+                                        |pn|::word_neon_rr(0x4e602800u32, low_part, low_part), // saddlp vLo.4s, vLo.8h
+                                        |pn|::word_neon_rr(0x4e602800u32, high_part, high_part), // saddlp vHi.4s, vHi.8h
+                                        |pn|::word_neon_rrr(0x4ea0bc00u32, low_part, low_part, high_part), // addp vLo.4s, vLo.4s, vHi.4s
+                                        |pn|::word_neon_rrr(0x4ea08400u32, destination_vec, accumulator_vec, low_part) // add vDst.4s, vAcc.4s, vLo.4s
+                                    ];
+                                    append_words(output, 0u64, @words[..], 0u64, 10u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PackedUdotU8x16ToU32x4Reg`: `movi.4s vd, #0; udot.4s vd, vl, vr`.
+public machine encode_packed_udot_u8x16_reg(
+    left_vec: u8,
+    right_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    transition left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let words: [u32; 2] = [
+                0x4f000400u32 | (destination_vec as u32), // movi.4s vd, #0
+                |pn|::word_neon_rrr(0x6e809400u32, destination_vec, left_vec, right_vec) // udot.4s vd, vl, vr
+            ];
+            append_words(output, 0u64, @words[..], 0u64, 2u64)
+        }
+    }
+}
+
+// Mirrors `PackedWidenDupU8x4ToI16x8Reg`: `zip1.8b vd, vs, vs; ushll.8h vd, vd, #0`.
+public machine encode_packed_widen_dup_u8x4_reg(
+    source_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    transition source_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let words: [u32; 2] = [
+                |pn|::word_neon_rrr(0x0e003800u32, destination_vec, source_vec, source_vec), // zip1.8b vd, vs, vs
+                |pn|::word_neon_rr(0x2f08a400u32, destination_vec, destination_vec) // ushll.8h vd, vd, #0
+            ];
+            append_words(output, 0u64, @words[..], 0u64, 2u64)
+        }
+    }
+}
+
+// ---- All 7 difference & pairwise-accumulate ops (`PackedDifferenceReg`) ----
+
+public data NeonDifferenceKind [copy] {
+    case AbsDiffU8x16;
+    case AbsDiffU16x8;
+    case AbsDiffI32x4;
+    case AbsDiffU32x4;
+    case AccumulatePairsU8x16;
+    case AccumulatePairsU16x8;
+    case AccumulatePairsI16x8;
+}
+
+machine encode_accumulate_pairs_reg(
+    accumulate_base: u32,
+    pair_sum_base: u32,
+    add_base: u32,
+    left_vec: u8,
+    right_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    requires left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8
+    ensures result.next_len <= output.length {
+    transition destination_vec == right_vec {
+        true -> append_word(output, 0u64, |pn|::word_neon_rr(accumulate_base, destination_vec, left_vec)),
+        false -> {
+            let words: [u32; 2] = [
+                |pn|::word_neon_rr(pair_sum_base, destination_vec, left_vec),
+                |pn|::word_neon_rrr(add_base, destination_vec, destination_vec, right_vec)
+            ];
+            append_words(output, 0u64, @words[..], 0u64, 2u64)
+        }
+    }
+}
+
+public machine encode_packed_difference_reg(
+    kind: NeonDifferenceKind,
+    left_vec: u8,
+    right_vec: u8,
+    destination_vec: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    transition left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+        false -> fail_at(0u64),
+        true ->
+            match kind {
+                NeonDifferenceKind::AbsDiffU8x16 -> append_word(output, 0u64, |pn|::word_neon_rrr(0x6e207400u32, destination_vec, left_vec, right_vec)),
+                NeonDifferenceKind::AbsDiffU16x8 -> append_word(output, 0u64, |pn|::word_neon_rrr(0x6e607400u32, destination_vec, left_vec, right_vec)),
+                NeonDifferenceKind::AbsDiffI32x4 -> append_word(output, 0u64, |pn|::word_neon_rrr(0x4ea07400u32, destination_vec, left_vec, right_vec)),
+                NeonDifferenceKind::AbsDiffU32x4 -> append_word(output, 0u64, |pn|::word_neon_rrr(0x6ea07400u32, destination_vec, left_vec, right_vec)),
+                NeonDifferenceKind::AccumulatePairsU8x16 ->
+                    encode_accumulate_pairs_reg(0x6e206800u32, 0x6e202800u32, 0x4e608400u32, left_vec, right_vec, destination_vec, output),
+                NeonDifferenceKind::AccumulatePairsU16x8 ->
+                    encode_accumulate_pairs_reg(0x6e606800u32, 0x6e602800u32, 0x4ea08400u32, left_vec, right_vec, destination_vec, output),
+                NeonDifferenceKind::AccumulatePairsI16x8 ->
+                    encode_accumulate_pairs_reg(0x4e606800u32, 0x4e602800u32, 0x4ea08400u32, left_vec, right_vec, destination_vec, output)
+            }
     }
 }
 
@@ -610,7 +828,7 @@ public machine encode_concat_u8x8_reg(
     }
 }
 
-// ---- All 13 integer horizontal reductions (`PackedReduceIntReg`) ----
+// ---- All 14 integer horizontal reductions (`PackedReduceIntReg`) ----
 
 public data NeonIntReduceKind [copy] {
     case AddU8x16;
@@ -621,6 +839,7 @@ public data NeonIntReduceKind [copy] {
     case MaxI16x8;
     case MinU16x8;
     case MaxU16x8;
+    case WidenAddU16x8;
     case AddI32x4;
     case MinI32x4;
     case MaxI32x4;
@@ -639,30 +858,36 @@ public machine encode_packed_reduce_int_reg(
         false -> fail_at(0u64),
         true -> {
             let reduce_base: u32 = match kind {
-                NeonIntReduceKind::AddU8x16 -> 1311881216u32, // 0x4e31_b800
-                NeonIntReduceKind::MinU8x16 -> 1848748032u32, // 0x6e31_a800
-                NeonIntReduceKind::MaxU8x16 -> 1848682496u32, // 0x6e30_a800
-                NeonIntReduceKind::AddI16x8 -> 1316075520u32, // 0x4e71_b800
-                NeonIntReduceKind::MinI16x8 -> 1316071424u32, // 0x4e71_a800
-                NeonIntReduceKind::MaxI16x8 -> 1316005888u32, // 0x4e70_a800
-                NeonIntReduceKind::MinU16x8 -> 1852942336u32, // 0x6e71_a800
-                NeonIntReduceKind::MaxU16x8 -> 1852876800u32, // 0x6e70_a800
-                NeonIntReduceKind::AddI32x4 -> 1320269824u32, // 0x4eb1_b800
-                NeonIntReduceKind::MinI32x4 -> 1320265728u32, // 0x4eb1_a800
-                NeonIntReduceKind::MaxI32x4 -> 1320200192u32, // 0x4eb0_a800
-                NeonIntReduceKind::MinU32x4 -> 1857136640u32, // 0x6eb1_a800
-                NeonIntReduceKind::MaxU32x4 -> 1857071104u32 // 0x6eb0_a800
+                NeonIntReduceKind::AddU8x16 -> 0x4e31b800u32,
+                NeonIntReduceKind::MinU8x16 -> 0x6e31a800u32,
+                NeonIntReduceKind::MaxU8x16 -> 0x6e30a800u32,
+                NeonIntReduceKind::AddI16x8 -> 0x4e71b800u32,
+                NeonIntReduceKind::MinI16x8 -> 0x4e71a800u32,
+                NeonIntReduceKind::MaxI16x8 -> 0x4e70a800u32,
+                NeonIntReduceKind::MinU16x8 -> 0x6e71a800u32,
+                NeonIntReduceKind::MaxU16x8 -> 0x6e70a800u32,
+                NeonIntReduceKind::WidenAddU16x8 -> 0x6e703800u32,
+                NeonIntReduceKind::AddI32x4 -> 0x4eb1b800u32,
+                NeonIntReduceKind::MinI32x4 -> 0x4eb1a800u32,
+                NeonIntReduceKind::MaxI32x4 -> 0x4eb0a800u32,
+                NeonIntReduceKind::MinU32x4 -> 0x6eb1a800u32,
+                NeonIntReduceKind::MaxU32x4 -> 0x6eb0a800u32
             };
             let extract_base: u32 = match kind {
-                NeonIntReduceKind::AddU8x16 -> 234961920u32, // 0x0e01_3c00
-                NeonIntReduceKind::MinU8x16 -> 234961920u32,
-                NeonIntReduceKind::MaxU8x16 -> 234961920u32,
-                NeonIntReduceKind::AddI16x8 -> 235027456u32, // 0x0e02_3c00
-                NeonIntReduceKind::MinI16x8 -> 235027456u32,
-                NeonIntReduceKind::MaxI16x8 -> 235027456u32,
-                NeonIntReduceKind::MinU16x8 -> 235027456u32,
-                NeonIntReduceKind::MaxU16x8 -> 235027456u32,
-                _ -> 505806848u32 // 0x1e26_0000 fmov wd, s31
+                NeonIntReduceKind::AddU8x16 -> 0x0e013c00u32,
+                NeonIntReduceKind::MinU8x16 -> 0x0e013c00u32,
+                NeonIntReduceKind::MaxU8x16 -> 0x0e013c00u32,
+                NeonIntReduceKind::AddI16x8 -> 0x0e023c00u32,
+                NeonIntReduceKind::MinI16x8 -> 0x0e023c00u32,
+                NeonIntReduceKind::MaxI16x8 -> 0x0e023c00u32,
+                NeonIntReduceKind::MinU16x8 -> 0x0e023c00u32,
+                NeonIntReduceKind::MaxU16x8 -> 0x0e023c00u32,
+                NeonIntReduceKind::WidenAddU16x8 -> 0x1e260000u32,
+                NeonIntReduceKind::AddI32x4 -> 0x1e260000u32,
+                NeonIntReduceKind::MinI32x4 -> 0x1e260000u32,
+                NeonIntReduceKind::MaxI32x4 -> 0x1e260000u32,
+                NeonIntReduceKind::MinU32x4 -> 0x1e260000u32,
+                NeonIntReduceKind::MaxU32x4 -> 0x1e260000u32
             };
             let words: [u32; 2] = [
                 |pn|::word_neon_rr(reduce_base, 31u8, source_vec),
@@ -673,7 +898,7 @@ public machine encode_packed_reduce_int_reg(
     }
 }
 
-// ---- All 30 unary NEON register ops (abs, sqrt, neg, converts, shifts, widens, narrows) ----
+// ---- All 31 unary NEON register ops (abs, sqrt, neg, converts, shifts, widens, narrows) ----
 
 public data NeonUnaryRegKind [copy] {
     case AbsI8x16;
@@ -697,10 +922,13 @@ public data NeonUnaryRegKind [copy] {
     case ShiftLeftU64x2;
     case ShiftRightLogicalU64x2;
     case WidenU8x8ToI16x8;
+    case WidenHighU8x16ToI16x8;
     case WidenI16x4ToI32x4;
+    case WidenLowI16x8ToI32x4;
     case WidenHighI16x8ToI32x4;
     case NarrowI16x8ToU8x8Saturating;
     case NarrowI32x4ToI16x4Saturating;
+    case NarrowI32x4ToI16x4Wrapping;
     case ShiftRightNarrowI16x8ToU8x8UnsignedSat;
     case RoundingShiftRightNarrowU16x8ToU8x8UnsignedSat;
     case RoundingShiftRightNarrowI16x8ToU8x8UnsignedSat;
@@ -896,11 +1124,14 @@ public machine encode_packed_unary_neon_reg(
                         NeonUnaryRegKind::AbsF64x2 -> 1323366400u32, // 0x4ee0_f800
                         NeonUnaryRegKind::ConvertI32x4ToF32x4 -> 1310840832u32, // 0x4e21_d800
                         NeonUnaryRegKind::ConvertF32x4ToI32x4Saturating -> 1319221248u32, // 0x4ea1_b800
-                        NeonUnaryRegKind::WidenU8x8ToI16x8 -> 789095424u32, // 0x2f08_a400
-                        NeonUnaryRegKind::WidenI16x4ToI32x4 -> 252748800u32, // 0x0f10_a400
-                        NeonUnaryRegKind::WidenHighI16x8ToI32x4 -> 1326490624u32, // 0x4f10_a400
-                        NeonUnaryRegKind::NarrowI16x8ToU8x8Saturating -> 773924864u32, // 0x2e21_2800
-                        _ -> 241256448u32 // 0x0e61_4800 sqxtn
+                        NeonUnaryRegKind::WidenU8x8ToI16x8 -> 0x2f08a400u32,
+                        NeonUnaryRegKind::WidenHighU8x16ToI16x8 -> 0x6f08a400u32,
+                        NeonUnaryRegKind::WidenI16x4ToI32x4 -> 0x0f10a400u32,
+                        NeonUnaryRegKind::WidenLowI16x8ToI32x4 -> 0x0f10a400u32,
+                        NeonUnaryRegKind::WidenHighI16x8ToI32x4 -> 0x4f10a400u32,
+                        NeonUnaryRegKind::NarrowI16x8ToU8x8Saturating -> 0x2e212800u32,
+                        NeonUnaryRegKind::NarrowI32x4ToI16x4Wrapping -> 0x0e612800u32,
+                        _ -> 0x0e614800u32 // sqxtn
                     };
                     append_word(output, 0u64, |pn|::word_neon_rr(base_op, destination_vec, source_vec))
                 }
