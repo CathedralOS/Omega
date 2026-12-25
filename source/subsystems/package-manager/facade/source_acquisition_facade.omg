@@ -422,6 +422,54 @@ machine parse_decimal_u64(
     }
 }
 
+machine availability_error(
+    status: u8
+) -> ExactObjectAvailabilityResult
+    reaches none {
+    ExactObjectAvailabilityResult {
+        status: status,
+        availability_kind: 0u8,
+        object_kind: 0u8,
+        object_size: 0u64
+    }
+}
+
+machine availability_present(
+    object_kind: u8,
+    object_size: u64
+) -> ExactObjectAvailabilityResult
+    reaches none {
+    ExactObjectAvailabilityResult {
+        status: ACQ_OK,
+        availability_kind: GIT_AVAIL_PRESENT,
+        object_kind: object_kind,
+        object_size: object_size
+    }
+}
+
+machine parse_present_batch_check_tail(
+    tail_slice: @[u8]
+) -> ExactObjectAvailabilityResult
+    reaches none {
+    let space_pos: u64 = find_byte(tail_slice, 0u64, 32u8);
+    match space_pos < tail_slice.length && space_pos + 1u64 < tail_slice.length {
+        false -> availability_error(ACQ_ERR_OBJECT_INVALID),
+        true -> {
+            let kind_slice: @[u8] = @tail_slice[0u64..space_pos];
+            let size_slice: @[u8] = @tail_slice[space_pos + 1u64..tail_slice.length];
+            let parsed_size: DecimalParseResult = parse_decimal_u64(size_slice);
+            match {
+                !parsed_size.ok -> availability_error(ACQ_ERR_OBJECT_INVALID),
+                slice_matches(kind_slice, "commit") -> availability_present(GIT_OBJ_COMMIT, parsed_size.value),
+                slice_matches(kind_slice, "tree") -> availability_present(GIT_OBJ_TREE, parsed_size.value),
+                slice_matches(kind_slice, "blob") -> availability_present(GIT_OBJ_BLOB, parsed_size.value),
+                slice_matches(kind_slice, "tag") -> availability_present(GIT_OBJ_TAG, parsed_size.value),
+                _ -> availability_error(ACQ_ERR_OBJECT_INVALID)
+            }
+        }
+    }
+}
+
 // Parses exact `git cat-file --batch-check` stdout line:
 //   `<oid> missing\n` -> Missing (only on zero exit status!)
 //   `<oid> <commit|tree|blob|tag> <decimal-size>\n` -> Present { kind, size }
@@ -432,140 +480,28 @@ public machine parse_batch_check_response(
 ) -> ExactObjectAvailabilityResult
     reaches none {
     let oid_status: u8 = validate_requested_git_oid(expected_oid);
-    match oid_status != ACQ_OK {
-        true -> ExactObjectAvailabilityResult {
-                status: oid_status,
-                availability_kind: 0u8,
-                object_kind: 0u8,
-                object_size: 0u64
-            },
-        false ->
-            match !exit_success {
+    match {
+        oid_status != ACQ_OK -> availability_error(oid_status),
+        !exit_success -> availability_error(ACQ_ERR_GIT_COMMAND),
+        expected_oid.length > 64u64 || stdout_bytes.length < expected_oid.length + 2u64 || stdout_bytes.length > MAXIMUM_BATCH_CHECK_RESPONSE_BYTES ->
+            availability_error(ACQ_ERR_OBJECT_INVALID),
+        stdout_bytes[stdout_bytes.length - 1u64] != 10u8 -> availability_error(ACQ_ERR_OBJECT_INVALID),
+        !slice_matches(@stdout_bytes[0u64..expected_oid.length], expected_oid) || stdout_bytes[expected_oid.length] != 32u8 ->
+            availability_error(ACQ_ERR_OBJECT_INVALID),
+        _ -> {
+            let tail_start: u64 = expected_oid.length + 1u64;
+            let line_end: u64 = stdout_bytes.length - 1u64;
+            let tail_slice: @[u8] = @stdout_bytes[tail_start..line_end];
+            match slice_matches(tail_slice, "missing") {
                 true -> ExactObjectAvailabilityResult {
-                        status: ACQ_ERR_GIT_COMMAND,
-                        availability_kind: 0u8,
+                        status: ACQ_OK,
+                        availability_kind: GIT_AVAIL_MISSING,
                         object_kind: 0u8,
                         object_size: 0u64
                     },
-                false ->
-                    match expected_oid.length <= 64u64 && stdout_bytes.length >= expected_oid.length + 2u64 && stdout_bytes.length <= MAXIMUM_BATCH_CHECK_RESPONSE_BYTES {
-                        false -> ExactObjectAvailabilityResult {
-                                status: ACQ_ERR_OBJECT_INVALID,
-                                availability_kind: 0u8,
-                                object_kind: 0u8,
-                                object_size: 0u64
-                            },
-                        true ->
-                            match stdout_bytes[stdout_bytes.length - 1u64] != 10u8 {
-                                true ->
-                                    ExactObjectAvailabilityResult {
-                                        status: ACQ_ERR_OBJECT_INVALID,
-                                        availability_kind: 0u8,
-                                        object_kind: 0u8,
-                                        object_size: 0u64
-                                    },
-                                false -> {
-                                    let oid_matches: bool8 = slice_matches(@stdout_bytes[0u64..expected_oid.length], expected_oid);
-                                    match !oid_matches || stdout_bytes[expected_oid.length] != 32u8 {
-                                        true ->
-                                            ExactObjectAvailabilityResult {
-                                                status: ACQ_ERR_OBJECT_INVALID,
-                                                availability_kind: 0u8,
-                                                object_kind: 0u8,
-                                                object_size: 0u64
-                                            },
-                                        false -> {
-                                            let tail_start: u64 = expected_oid.length + 1u64;
-                                            let line_end: u64 = stdout_bytes.length - 1u64;
-                                            let tail_slice: @[u8] = @stdout_bytes[tail_start..line_end];
-                                            match slice_matches(tail_slice, "missing") {
-                                                true ->
-                                                    ExactObjectAvailabilityResult {
-                                                        status: ACQ_OK,
-                                                        availability_kind: GIT_AVAIL_MISSING,
-                                                        object_kind: 0u8,
-                                                        object_size: 0u64
-                                                    },
-                                                false -> {
-                                                    let space_pos: u64 = find_byte(tail_slice, 0u64, 32u8);
-                                                    match space_pos < tail_slice.length && space_pos + 1u64 < tail_slice.length {
-                                                        false ->
-                                                            ExactObjectAvailabilityResult {
-                                                                status: ACQ_ERR_OBJECT_INVALID,
-                                                                availability_kind: 0u8,
-                                                                object_kind: 0u8,
-                                                                object_size: 0u64
-                                                            },
-                                                        true -> {
-                                                            let kind_slice: @[u8] = @tail_slice[0u64..space_pos];
-                                                            let size_slice: @[u8] = @tail_slice[space_pos + 1u64..tail_slice.length];
-                                                            let parsed_size: DecimalParseResult = parse_decimal_u64(size_slice);
-                                                            match !parsed_size.ok {
-                                                                true ->
-                                                                    ExactObjectAvailabilityResult {
-                                                                        status: ACQ_ERR_OBJECT_INVALID,
-                                                                        availability_kind: 0u8,
-                                                                        object_kind: 0u8,
-                                                                        object_size: 0u64
-                                                                    },
-                                                                false ->
-                                                                    match slice_matches(kind_slice, "commit") {
-                                                                        true ->
-                                                                            ExactObjectAvailabilityResult {
-                                                                                status: ACQ_OK,
-                                                                                availability_kind: GIT_AVAIL_PRESENT,
-                                                                                object_kind: GIT_OBJ_COMMIT,
-                                                                                object_size: parsed_size.value
-                                                                            },
-                                                                        false ->
-                                                                            match slice_matches(kind_slice, "tree") {
-                                                                                true ->
-                                                                                    ExactObjectAvailabilityResult {
-                                                                                        status: ACQ_OK,
-                                                                                        availability_kind: GIT_AVAIL_PRESENT,
-                                                                                        object_kind: GIT_OBJ_TREE,
-                                                                                        object_size: parsed_size.value
-                                                                                    },
-                                                                                false ->
-                                                                                    match slice_matches(kind_slice, "blob") {
-                                                                                        true ->
-                                                                                            ExactObjectAvailabilityResult {
-                                                                                                status: ACQ_OK,
-                                                                                                availability_kind: GIT_AVAIL_PRESENT,
-                                                                                                object_kind: GIT_OBJ_BLOB,
-                                                                                                object_size: parsed_size.value
-                                                                                            },
-                                                                                        false ->
-                                                                                            match slice_matches(kind_slice, "tag") {
-                                                                                                true ->
-                                                                                                    ExactObjectAvailabilityResult {
-                                                                                                        status: ACQ_OK,
-                                                                                                        availability_kind: GIT_AVAIL_PRESENT,
-                                                                                                        object_kind: GIT_OBJ_TAG,
-                                                                                                        object_size: parsed_size.value
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    ExactObjectAvailabilityResult {
-                                                                                                        status: ACQ_ERR_OBJECT_INVALID,
-                                                                                                        availability_kind: 0u8,
-                                                                                                        object_kind: 0u8,
-                                                                                                        object_size: 0u64
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
+                false -> parse_present_batch_check_tail(tail_slice)
             }
+        }
     }
 }
 

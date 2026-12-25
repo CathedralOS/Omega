@@ -1349,8 +1349,6 @@
 60 source/subsystems/package-manager/facade/git_recorded_and_workspace.omg
 52 source/subsystems/package-manager/facade/graph_subject_facade.omg
 60 source/subsystems/package-manager/facade/package_manager_facade.omg
-104 source/subsystems/package-manager/facade/source_acquisition_facade.omg
-104 source/subsystems/package-manager/lockfile/compilation-text/compilation_text.omg
 80 source/subsystems/package-manager/lockfile/compilation-text/lockfile_reader.omg
 72 source/subsystems/package-manager/lockfile/decisions/historical_decisions.omg
 56 source/subsystems/package-manager/lockfile/lockfile.omg
@@ -1395,7 +1393,6 @@
 92 source/subsystems/package-manager/review/evidence/recovery/text_recovery_and_external_validation/text_framing_scanner.omg
 60 source/subsystems/package-manager/review/evidence/validation/baseline-and-external-checks/baseline_and_external_checks.omg
 84 source/subsystems/package-manager/review/evidence/validation/baseline_validation.omg
-104 source/subsystems/package-manager/review/evidence/validation/permission_acceptance.omg
 52 source/subsystems/package-manager/review/evidence/validation/provider_and_boundary_validation.omg
 56 source/subsystems/package-manager/review/evidence/validation/public-and-signature-checks/public_and_signature_checks.omg
 52 source/subsystems/package-manager/review/evidence/validation/representation-and-terminal-checks/representation_and_terminal_checks.omg
