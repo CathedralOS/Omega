@@ -19,7 +19,7 @@ use {stage06_calls_and_storage_check}/machine_inputs.omg as s6_calls_min;
 use {stage06_calls_and_storage_check}/nominal_calls.omg as s6_calls_nom;
 use {stage06_control_flow_check}/control_flow.omg as s6_cf_entry;
 use {stage06_discharge_knowledge_index}/knowledge_index.omg as s6_discharge;
-use {stage06_effects_check}/ceilings_and_crashes.omg as s6_eff_cc;
+use {stage06_effects_check}/ceilings.omg as s6_eff_cc;
 use {stage06_effects_check}/fx_control.omg as s6_eff_fx;
 use {stage06_effects_check}/gs_regime.omg as s6_eff_gs;
 use {stage06_effects_check}/operational.omg as s6_eff_op;

@@ -1,12 +1,12 @@
 // Unified entrypoints for all 4 `stage06_effects_check` modules:
 // `ceilings_and_crashes`, `fx_control`, `gs_regime`, and `operational`.
 
-use ceilings_and_crashes.omg as cc;
+use ceilings.omg as cc;
 use fx_control.omg as fx;
 use gs_regime.omg as gs;
 use operational.omg as op;
 
-// 1. ceilings_and_crashes.omg
+// 1. ceilings.omg
 public machine ec_make_ok_refusal(
 ) -> |cc|::CeilingRefusal {
     |cc|::make_ok_refusal()

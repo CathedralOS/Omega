@@ -1,10 +1,10 @@
-// Positive/negative twin unit tests for Stage 06 `effects/ceilings_and_crashes.omg`:
+// Positive/negative twin unit tests for Stage 06 `effects/ceilings.omg`:
 // effect ceilings, operational bounds, selected/higher-order calls, installation
 // refinement & forwarding helper closures, crash coverage goals, undeclared crash
 // route narrowing, and static reachability validation & call-graph closure.
 
 use operational.omg;
-use ceilings_and_crashes.omg as cc;
+use ceilings.omg as cc;
 use crashes.omg as cr;
 use static_reach.omg as sr;
 
