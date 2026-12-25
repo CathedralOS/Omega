@@ -4935,12 +4935,51 @@ machine is_single_block_linear_op(
     }
 }
 
-machine linear_x64_pool_preg(
+machine linear_supported_target(
+    target_arch: u8,
+    abi: u8
+) -> bool8 {
+    (target_arch == |selected_ir|::SEL_ARCH_X86_64 && (abi == |frame_proto|::ABI_SYSV_AMD64 || abi == |frame_proto|::ABI_MICROSOFT_X64)) || (target_arch == |selected_ir|::SEL_ARCH_AARCH64
+        && (abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64))
+}
+
+machine linear_pool_len(
+    abi: u8
+) -> u64 {
+    match abi {
+        |frame_proto|::ABI_SYSV_AMD64 -> 14u64,
+        |frame_proto|::ABI_MICROSOFT_X64 -> 14u64,
+        |frame_proto|::ABI_AAPCS64 -> 16u64,
+        |frame_proto|::ABI_DARWIN_AAPCS64 -> 16u64,
+        _ -> 0u64
+    }
+}
+
+machine linear_initial_free_mask(
+    pool_len: u64
+) -> u32 {
+    match pool_len {
+        14u64 -> 16383u32,
+        16u64 -> 65535u32,
+        _ -> 0u32
+    }
+}
+
+machine linear_return_custody(
+    target_arch: u8
+) -> u8 {
+    match target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+        true -> |frame_proto|::CUSTODY_LIVE_LINK_REGISTER,
+        false -> |frame_proto|::CUSTODY_CALLER_STACK_SLOT
+    }
+}
+
+machine linear_pool_preg(
     abi: u8,
     slot: u64
 ) -> u8 {
-    match abi == |frame_proto|::ABI_SYSV_AMD64 {
-        true ->
+    match abi {
+        |frame_proto|::ABI_SYSV_AMD64 ->
             match slot {
                 0u64 -> 0u8,
                 1u64 -> 1u8,
@@ -4958,7 +4997,7 @@ machine linear_x64_pool_preg(
                 13u64 -> 15u8,
                 _ -> |bound_ir|::PHYS_REG_NONE
             },
-        false ->
+        |frame_proto|::ABI_MICROSOFT_X64 ->
             match slot {
                 0u64 -> 0u8,
                 1u64 -> 1u8,
@@ -4975,38 +5014,91 @@ machine linear_x64_pool_preg(
                 12u64 -> 14u8,
                 13u64 -> 15u8,
                 _ -> |bound_ir|::PHYS_REG_NONE
-            }
+            },
+        |frame_proto|::ABI_AAPCS64 ->
+            match slot {
+                0u64 -> 0u8,
+                1u64 -> 1u8,
+                2u64 -> 2u8,
+                3u64 -> 3u8,
+                4u64 -> 4u8,
+                5u64 -> 5u8,
+                6u64 -> 6u8,
+                7u64 -> 7u8,
+                8u64 -> 9u8,
+                9u64 -> 10u8,
+                10u64 -> 11u8,
+                11u64 -> 12u8,
+                12u64 -> 19u8,
+                13u64 -> 20u8,
+                14u64 -> 21u8,
+                15u64 -> 22u8,
+                _ -> |bound_ir|::PHYS_REG_NONE
+            },
+        |frame_proto|::ABI_DARWIN_AAPCS64 ->
+            match slot {
+                0u64 -> 0u8,
+                1u64 -> 1u8,
+                2u64 -> 2u8,
+                3u64 -> 3u8,
+                4u64 -> 4u8,
+                5u64 -> 5u8,
+                6u64 -> 6u8,
+                7u64 -> 7u8,
+                8u64 -> 9u8,
+                9u64 -> 10u8,
+                10u64 -> 11u8,
+                11u64 -> 12u8,
+                12u64 -> 19u8,
+                13u64 -> 20u8,
+                14u64 -> 21u8,
+                15u64 -> 22u8,
+                _ -> |bound_ir|::PHYS_REG_NONE
+            },
+        _ -> |bound_ir|::PHYS_REG_NONE
     }
 }
 
-machine linear_x64_is_callee_saved(
+machine linear_is_callee_saved(
     abi: u8,
     slot: u64
 ) -> bool8 {
-    match abi == |frame_proto|::ABI_SYSV_AMD64 {
-        true -> slot >= 9u64 && slot < 14u64,
-        false -> slot >= 7u64 && slot < 14u64
+    match abi {
+        |frame_proto|::ABI_SYSV_AMD64 -> slot >= 9u64 && slot < 14u64,
+        |frame_proto|::ABI_MICROSOFT_X64 -> slot >= 7u64 && slot < 14u64,
+        |frame_proto|::ABI_AAPCS64 -> slot >= 12u64 && slot < 16u64,
+        |frame_proto|::ABI_DARWIN_AAPCS64 -> slot >= 12u64 && slot < 16u64,
+        _ -> false
     }
 }
 
-machine linear_find_free_slot(
-    abi: u8,
-    pool_owner: @[u16],
-    prefer_preg: u8,
-    skip_preg: u8,
-    cursor: u64
-) -> u64
-    requires pool_owner.length == 16u64 && cursor <= 14u64
-    terminates by 14u64 - cursor {
-    transition cursor >= 14u64 {
-        true -> 14u64,
+machine linear_pick_slot(
+    free_mask: u32,
+    pool_len: u64,
+    want_slot: u64,
+    skip_slot: u64
+) -> u64 {
+    match free_mask == 0u32 || pool_len > 16u64 {
+        true -> 16u64,
         false -> {
-            let preg: u8 = linear_x64_pool_preg(abi, cursor);
-            let want_ok: bool8 = prefer_preg == |bound_ir|::PHYS_REG_NONE || preg == prefer_preg;
-            let skip_ok: bool8 = skip_preg == |bound_ir|::PHYS_REG_NONE || preg != skip_preg;
-            match pool_owner[cursor] == 0u16 && want_ok && skip_ok {
-                true -> cursor,
-                false -> linear_find_free_slot(abi, pool_owner, prefer_preg, skip_preg, cursor + 1u64)
+            let want_free: bool8 = want_slot < pool_len && want_slot < 16u64 && (free_mask & (1u32 << (want_slot as u32))) != 0u32;
+            match want_free {
+                true -> want_slot,
+                false -> {
+                    let masked: u32 = match skip_slot < pool_len && skip_slot < 16u64 {
+                        true -> free_mask & (~(1u32 << (skip_slot as u32))),
+                        false -> free_mask
+                    };
+                    let cand: u32 = match masked != 0u32 {
+                        true -> masked,
+                        false -> free_mask
+                    };
+                    let slot: u64 = trailing_zeros_u64(cand as u64);
+                    match slot < pool_len {
+                        true -> slot,
+                        false -> 16u64
+                    }
+                }
             }
         }
     }
@@ -5014,36 +5106,38 @@ machine linear_find_free_slot(
 
 machine linear_find_slot_for_preg(
     abi: u8,
+    pool_len: u64,
     preg: u8,
     cursor: u64
 ) -> u64
-    requires cursor <= 14u64
-    terminates by 14u64 - cursor {
-    transition cursor >= 14u64 {
-        true -> 14u64,
+    requires pool_len <= 16u64 && cursor <= pool_len
+    terminates by pool_len - cursor {
+    transition cursor >= pool_len {
+        true -> 16u64,
         false ->
-            match linear_x64_pool_preg(abi, cursor) == preg {
+            match linear_pool_preg(abi, cursor) == preg {
                 true -> cursor,
-                false -> linear_find_slot_for_preg(abi, preg, cursor + 1u64)
+                false -> linear_find_slot_for_preg(abi, pool_len, preg, cursor + 1u64)
             }
     }
 }
 
 machine linear_release_if_dead(
-    abi: u8,
+    pool_len: u64,
     last_use: @[u16],
-    assigned_preg: @[u8],
-    pool_owner: @mutable [u16],
+    vreg_slot: @mutable [u8],
+    free_mask: @mutable u32,
     vreg: u64,
     step_tag: u16
 )
-    requires last_use.length == MAX_TRACKED_VREGS && assigned_preg.length == MAX_TRACKED_VREGS && pool_owner.length == 16u64 {
+    requires pool_len <= 16u64 && last_use.length == MAX_TRACKED_VREGS && vreg_slot.length == MAX_TRACKED_VREGS {
     match vreg != 0u64 && vreg < MAX_TRACKED_VREGS && last_use[vreg] == step_tag {
         true -> {
-            let slot: u64 = linear_find_slot_for_preg(abi, assigned_preg[vreg], 0u64);
-            match slot < 14u64 && (pool_owner[slot] as u64) == vreg {
+            let slot: u64 = vreg_slot[vreg] as u64;
+            match slot < pool_len && slot < 16u64 {
                 true -> {
-                    pool_owner[slot] = 0u16;
+                    vreg_slot[vreg] = 255u8;
+                    $free_mask = $free_mask | (1u32 << (slot as u32));
                 },
                 false -> {}
             };
@@ -5054,17 +5148,20 @@ machine linear_release_if_dead(
 
 machine linear_seed_params(
     abi: u8,
+    pool_len: u64,
     incoming_rows: @[|bound_ir|::ScalarInput],
     param_index: u64,
     param_count: u64,
     defined: @mutable [bool8],
     assigned_preg: @mutable [u8],
-    pool_owner: @mutable [u16]
+    vreg_slot: @mutable [u8],
+    free_mask: @mutable u32
 ) -> bool8
-    requires incoming_rows.length == |bound_ir|::MAX_PARAMETERS
+    requires pool_len <= 16u64
+        && incoming_rows.length == |bound_ir|::MAX_PARAMETERS
         && defined.length == MAX_TRACKED_VREGS
         && assigned_preg.length == MAX_TRACKED_VREGS
-        && pool_owner.length == 16u64
+        && vreg_slot.length == MAX_TRACKED_VREGS
         && param_index <= param_count
         && param_count <= 8u64
     terminates by param_count - param_index {
@@ -5073,14 +5170,19 @@ machine linear_seed_params(
         false -> {
             let vreg: u64 = param_index + 1u64;
             let preg: u8 = incoming_rows[param_index].register;
-            let slot: u64 = linear_find_slot_for_preg(abi, preg, 0u64);
-            transition preg == |bound_ir|::PHYS_REG_NONE || preg >= 32u8 || slot >= 14u64 || pool_owner[slot] != 0u16 || vreg >= MAX_TRACKED_VREGS {
+            let slot: u64 = linear_find_slot_for_preg(abi, pool_len, preg, 0u64);
+            let slot_bit: u32 = match slot < 16u64 {
+                true -> 1u32 << (slot as u32),
+                false -> 0u32
+            };
+            transition preg == |bound_ir|::PHYS_REG_NONE || preg >= 32u8 || slot >= pool_len || ($free_mask & slot_bit) == 0u32 || vreg >= MAX_TRACKED_VREGS {
                 true -> false,
                 false -> {
                     defined[vreg] = true;
                     assigned_preg[vreg] = preg;
-                    pool_owner[slot] = vreg as u16;
-                    linear_seed_params(abi, incoming_rows, param_index + 1u64, param_count, defined, assigned_preg, pool_owner)
+                    vreg_slot[vreg] = slot as u8;
+                    $free_mask = $free_mask & (~slot_bit);
+                    linear_seed_params(abi, pool_len, incoming_rows, param_index + 1u64, param_count, defined, assigned_preg, vreg_slot, free_mask)
                 }
             }
         }
@@ -5150,7 +5252,7 @@ machine linear_record_callee_saved(
     callee_saved_mask: @mutable u32,
     callee_saved_count: @mutable u64
 ) {
-    match linear_x64_is_callee_saved(abi, slot) && preg < 32u8 {
+    match linear_is_callee_saved(abi, slot) && preg < 32u8 {
         false -> {},
         true -> {
             let bit: u32 = 1u32 << (preg as u32);
@@ -5172,27 +5274,31 @@ machine linear_record_callee_saved(
 
 machine linear_emit_insts(
     abi: u8,
+    pool_len: u64,
     return_vreg: u64,
-    return_preg: u8,
-    outgoing_bytes: u16,
+    base_step: u64,
     si_instructions: @[|selected_ir|::SelectedInstructionEntry],
     istart: u64,
     ioffset: u64,
     ilen: u64,
     last_use: @[u16],
     assigned_preg: @mutable [u8],
-    pool_owner: @mutable [u16],
+    vreg_slot: @mutable [u8],
+    free_mask: @mutable u32,
     callee_saved_mask: @mutable u32,
     callee_saved_count: @mutable u64,
     allocated_count: @mutable u64,
     bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry]
 ) -> bool8
-    requires last_use.length == MAX_TRACKED_VREGS
+    requires pool_len <= 16u64
+        && last_use.length == MAX_TRACKED_VREGS
         && assigned_preg.length == MAX_TRACKED_VREGS
+        && vreg_slot.length == MAX_TRACKED_VREGS
         && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && pool_owner.length == 16u64
         && ioffset <= ilen
         && ilen <= 65534u64
+        && base_step <= 65534u64
+        && base_step <= 65534u64 - ilen
         && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
         && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
@@ -5200,12 +5306,13 @@ machine linear_emit_insts(
     transition ioffset >= ilen {
         true -> true,
         false -> {
+            let step_u64: u64 = base_step + ioffset;
+            let step_tag: u16 = ((step_u64 + 1u64) & 65535u64) as u16;
             let islot: u64 = istart + ioffset;
             let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[islot];
             let left: u64 = inst.source_left_vreg as u64;
             let right: u64 = inst.source_right_vreg as u64;
             let dst: u64 = inst.destination_vreg as u64;
-            let step_tag: u16 = (ioffset + 1u64) as u16;
             let left_preg: u8 = match left == 0u64 || left >= MAX_TRACKED_VREGS {
                 true -> |bound_ir|::PHYS_REG_NONE,
                 false -> assigned_preg[left]
@@ -5218,37 +5325,34 @@ machine linear_emit_insts(
             mutable alloc_ok: bool8 = true;
             match dst != 0u64 && dst < MAX_TRACKED_VREGS {
                 true -> {
-                    let can_coalesce_copy: bool8 = inst.opcode == |selected_ir|::SEL_OP_COPY_I64 && left != 0u64 && left < MAX_TRACKED_VREGS && left_preg != |bound_ir|::PHYS_REG_NONE
-                        && last_use[left] == step_tag;
-                    let coalesce_slot: u64 = match can_coalesce_copy {
-                        true -> linear_find_slot_for_preg(abi, left_preg, 0u64),
-                        false -> 14u64
+                    let can_coalesce: bool8 = inst.opcode == |selected_ir|::SEL_OP_COPY_I64 && left != 0u64 && left < MAX_TRACKED_VREGS && last_use[left] == step_tag
+                        && (vreg_slot[left] as u64) < pool_len;
+                    let want_slot: u64 = match dst == return_vreg {
+                        true -> 0u64,
+                        false -> 16u64
                     };
-                    let want_preg: u8 = match dst == return_vreg {
-                        true -> return_preg,
-                        false -> |bound_ir|::PHYS_REG_NONE
+                    let skip_slot: u64 = match dst != return_vreg && return_vreg != 0u64 {
+                        true -> 0u64,
+                        false -> 16u64
                     };
-                    let skip_preg: u8 = match dst != return_vreg && return_vreg != 0u64 {
-                        true -> return_preg,
-                        false -> |bound_ir|::PHYS_REG_NONE
+                    let chosen_slot: u64 = match can_coalesce {
+                        true -> {
+                            let reused: u64 = vreg_slot[left] as u64;
+                            vreg_slot[left] = 255u8;
+                            reused
+                        },
+                        false -> linear_pick_slot($free_mask, pool_len, want_slot, skip_slot)
                     };
-                    let pref_slot: u64 = match coalesce_slot < 14u64 && (pool_owner[coalesce_slot] as u64) == left {
-                        true -> coalesce_slot,
-                        false -> linear_find_free_slot(abi, @pool_owner[..], want_preg, skip_preg, 0u64)
-                    };
-                    let chosen_slot: u64 = match pref_slot < 14u64 {
-                        true -> pref_slot,
-                        false -> linear_find_free_slot(abi, @pool_owner[..], |bound_ir|::PHYS_REG_NONE, |bound_ir|::PHYS_REG_NONE, 0u64)
-                    };
-                    match chosen_slot < 14u64 {
+                    match chosen_slot < pool_len && chosen_slot < 16u64 {
                         false -> {
                             alloc_ok = false;
                         },
                         true -> {
-                            let preg: u8 = linear_x64_pool_preg(abi, chosen_slot);
+                            let preg: u8 = linear_pool_preg(abi, chosen_slot);
                             dst_preg = preg;
                             assigned_preg[dst] = preg;
-                            pool_owner[chosen_slot] = dst as u16;
+                            vreg_slot[dst] = chosen_slot as u8;
+                            $free_mask = $free_mask & (~(1u32 << (chosen_slot as u32)));
                             match $allocated_count < 18446744073709551615u64 {
                                 true -> {
                                     $allocated_count = $allocated_count + 1u64;
@@ -5286,32 +5390,33 @@ machine linear_emit_insts(
                         immediate_value: inst.immediate_value,
                         auxiliary_kind: inst.auxiliary_kind,
                         shift_amount: inst.shift_amount,
-                        memory_offset: 0u32,
+                        memory_offset: inst.memory_offset,
                         memory_width_bytes: inst.memory_width_bytes,
                         logical_imm_encoded: inst.logical_imm_encoded,
                         logical_imm_bits: inst.logical_imm_bits,
                         call_target_id: inst.call_target_id,
-                        outgoing_bytes: outgoing_bytes,
+                        outgoing_bytes: 0u16,
                         call_arg_start: 0u16,
                         call_arg_count: 0u16,
                         reads_flags: inst.reads_flags,
                         writes_flags: inst.writes_flags
                     };
-                    linear_release_if_dead(abi, last_use, @assigned_preg[..], pool_owner, left, step_tag);
-                    linear_release_if_dead(abi, last_use, @assigned_preg[..], pool_owner, right, step_tag);
-                    linear_release_if_dead(abi, last_use, @assigned_preg[..], pool_owner, dst, 0u16);
+                    linear_release_if_dead(pool_len, last_use, vreg_slot, free_mask, left, step_tag);
+                    linear_release_if_dead(pool_len, last_use, vreg_slot, free_mask, right, step_tag);
+                    linear_release_if_dead(pool_len, last_use, vreg_slot, free_mask, dst, 0u16);
                     linear_emit_insts(
                         abi,
+                        pool_len,
                         return_vreg,
-                        return_preg,
-                        outgoing_bytes,
+                        base_step,
                         si_instructions,
                         istart,
                         ioffset + 1u64,
                         ilen,
                         last_use,
                         assigned_preg,
-                        pool_owner,
+                        vreg_slot,
+                        free_mask,
                         callee_saved_mask,
                         callee_saved_count,
                         allocated_count,
@@ -5323,10 +5428,10 @@ machine linear_emit_insts(
     }
 }
 
-// Fast-path register allocator for a single-block, call-free x86-64 function
-// that needs zero spill slots. Uses ~8 KiB of stack storage instead of the
-// ~950 KiB full conflict-matrix scratch frame; returns `false` to fall back
-// cleanly to the full allocator whenever any precondition is not met.
+// Fast-path register allocator for single-block and small call-free x86-64 /
+// AArch64 functions needing zero spill slots. Uses ~10 KiB of stack storage
+// and an O(1) bitmask free-pool instead of the ~950 KiB conflict-matrix frame;
+// returns `false` to fall back cleanly whenever any precondition is not met.
 machine linear_publish_single_block(
     selected: @|selected_ir|::SelectedInstructionProgram,
     func: @|selected_ir|::SelectedFunctionEntry,
@@ -5393,7 +5498,7 @@ machine linear_publish_single_block(
                 callee_saved_count: callee_saved_count,
                 has_calls: false,
                 frame_protocol_codec: codec,
-                return_custody_kind: |frame_proto|::CUSTODY_CALLER_STACK_SLOT
+                return_custody_kind: linear_return_custody(selected.target_arch)
             };
             out_program.allocated_vreg_count = allocated_count;
             out_program.spilled_vreg_count = 0u64;
@@ -5404,6 +5509,611 @@ machine linear_publish_single_block(
             out_program.instruction_count = selected.instruction_count;
             out_program.admitted = true;
             true
+        }
+    }
+}
+
+machine linear_term_reads_condition(
+    term_kind: u8
+) -> bool8 {
+    term_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term_kind == |selected_ir|::SEL_TERM_COND_BRANCH || term_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
+        || term_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH
+}
+
+machine linear_term_supported(
+    term_kind: u8
+) -> bool8 {
+    linear_term_reads_condition(term_kind) || term_kind == |selected_ir|::SEL_TERM_RETURN_UNIT || term_kind == |selected_ir|::SEL_TERM_JUMP || term_kind == |selected_ir|::SEL_TERM_CRASH
+}
+
+machine linear_mark_use_in_block(
+    blk_tag: u8,
+    step_tag: u16,
+    vreg: u64,
+    last_use: @mutable [u16],
+    def_block: @[u8]
+)
+    requires last_use.length == MAX_TRACKED_VREGS && def_block.length == MAX_TRACKED_VREGS {
+    match vreg != 0u64 && vreg < MAX_TRACKED_VREGS {
+        false -> {},
+        true ->
+            match def_block[vreg] != blk_tag {
+                true -> {
+                    last_use[vreg] = 65535u16;
+                },
+                false ->
+                    match last_use[vreg] != 65535u16 {
+                        true -> {
+                            last_use[vreg] = step_tag;
+                        },
+                        false -> {}
+                    }
+            }
+    }
+}
+
+machine linear_scan_multiblock_insts(
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    blk_tag: u8,
+    istart: u64,
+    ioffset: u64,
+    ilen: u64,
+    base_step: u64,
+    last_use: @mutable [u16],
+    defined_check: @mutable [bool8],
+    def_block: @mutable [u8]
+) -> bool8
+    requires last_use.length == MAX_TRACKED_VREGS
+        && defined_check.length == MAX_TRACKED_VREGS
+        && def_block.length == MAX_TRACKED_VREGS
+        && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && ioffset <= ilen
+        && ilen <= 512u64
+        && base_step <= 512u64
+        && base_step <= 512u64 - ilen
+        && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
+    terminates by ilen - ioffset {
+    transition ioffset >= ilen {
+        true -> true,
+        false -> {
+            let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[istart + ioffset];
+            let left: u64 = inst.source_left_vreg as u64;
+            let right: u64 = inst.source_right_vreg as u64;
+            let dst: u64 = inst.destination_vreg as u64;
+            let ok_meta: bool8 = is_single_block_linear_op(inst.opcode) && inst.high_result_vreg == 0u16 && inst.result_storage_bytes == 0u16
+                && inst.local_storage_bytes == 0u16 && inst.trapping_index == 0u16 && inst.arguments.count == 0u16 && inst.register_class == |selected_ir|::SEL_REG_CLASS_GPR64;
+            let ok_vregs: bool8 = left < MAX_TRACKED_VREGS && right < MAX_TRACKED_VREGS && dst < MAX_TRACKED_VREGS && (left == 0u64 || defined_check[left])
+                && (right == 0u64 || defined_check[right]) && (dst == 0u64 || !defined_check[dst]);
+            transition !ok_meta || !ok_vregs {
+                true -> false,
+                false -> {
+                    let step_u64: u64 = base_step + ioffset;
+                    let step_tag: u16 = (step_u64 + 1u64) as u16;
+                    linear_mark_use_in_block(blk_tag, step_tag, left, last_use, @def_block[..]);
+                    linear_mark_use_in_block(blk_tag, step_tag, right, last_use, @def_block[..]);
+                    match dst != 0u64 {
+                        true -> {
+                            defined_check[dst] = true;
+                            def_block[dst] = blk_tag;
+                        },
+                        false -> {}
+                    };
+                    linear_scan_multiblock_insts(si_instructions, blk_tag, istart, ioffset + 1u64, ilen, base_step, last_use, defined_check, def_block)
+                }
+            }
+        }
+    }
+}
+
+machine linear_term_targets_valid(
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    blk_count: u64,
+    term: @|selected_ir|::SelectedTerminatorEntry
+) -> bool8
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS && blk_count <= 8u64 {
+    match term.terminator_kind {
+        |selected_ir|::SEL_TERM_JUMP -> linear_block_id_occurs(si_blocks, blk_count, term.taken_target_block, 0u64),
+        |selected_ir|::SEL_TERM_COND_BRANCH ->
+            linear_block_id_occurs(si_blocks, blk_count, term.taken_target_block, 0u64) && linear_block_id_occurs(
+                si_blocks,
+                blk_count,
+                term.fallthrough_target_block,
+                0u64
+            ),
+        |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH ->
+            linear_block_id_occurs(si_blocks, blk_count, term.taken_target_block, 0u64) && linear_block_id_occurs(
+                si_blocks,
+                blk_count,
+                term.fallthrough_target_block,
+                0u64
+            ),
+        |selected_ir|::SEL_TERM_TEST_BIT_BRANCH ->
+            linear_block_id_occurs(si_blocks, blk_count, term.taken_target_block, 0u64) && linear_block_id_occurs(
+                si_blocks,
+                blk_count,
+                term.fallthrough_target_block,
+                0u64
+            ),
+        |selected_ir|::SEL_TERM_RETURN_VALUE -> true,
+        |selected_ir|::SEL_TERM_RETURN_UNIT -> true,
+        |selected_ir|::SEL_TERM_CRASH -> true,
+        _ -> false
+    }
+}
+
+machine linear_scan_multiblock(
+    selected: @|selected_ir|::SelectedInstructionProgram,
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    blk_idx: u64,
+    blk_count: u64,
+    global_step: u64,
+    last_use: @mutable [u16],
+    defined_check: @mutable [bool8],
+    def_block: @mutable [u8]
+) -> bool8
+    requires last_use.length == MAX_TRACKED_VREGS
+        && defined_check.length == MAX_TRACKED_VREGS
+        && def_block.length == MAX_TRACKED_VREGS
+        && si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && blk_idx <= blk_count
+        && blk_count <= 8u64
+        && global_step <= 512u64
+    terminates by blk_count - blk_idx {
+    transition blk_idx >= blk_count {
+        true -> true,
+        false -> {
+            let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[blk_idx];
+            let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[blk_idx];
+            let istart: u64 = blk.instructions_start;
+            let ilen: u64 = blk.instructions_len;
+            let span_ok: bool8 = istart <= selected.instruction_count && ilen <= selected.instruction_count - istart && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart && ilen <= 512u64 - global_step;
+            let term_ok: bool8 = linear_term_supported(term.terminator_kind) && linear_term_targets_valid(si_blocks, blk_count, term) && term.high_result_vreg == 0u64
+                && term.condition_vreg < MAX_TRACKED_VREGS;
+            transition !span_ok || !term_ok {
+                true -> false,
+                false -> {
+                    let blk_tag: u8 = (blk_idx + 1u64) as u8;
+                    let scanned: bool8 = linear_scan_multiblock_insts(
+                        si_instructions,
+                        blk_tag,
+                        istart,
+                        0u64,
+                        ilen,
+                        global_step,
+                        last_use,
+                        defined_check,
+                        def_block
+                    );
+                    let cond: u64 = term.condition_vreg;
+                    let reads_cond: bool8 = linear_term_reads_condition(term.terminator_kind);
+                    let cond_ok: bool8 = !reads_cond || cond == 0u64 || (cond < MAX_TRACKED_VREGS && defined_check[cond]);
+                    transition !scanned || !cond_ok {
+                        true -> false,
+                        false -> {
+                            match reads_cond && cond != 0u64 && cond < MAX_TRACKED_VREGS {
+                                true -> {
+                                    last_use[cond] = 65535u16;
+                                },
+                                false -> {}
+                            };
+                            linear_scan_multiblock(
+                                selected,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                blk_idx + 1u64,
+                                blk_count,
+                                global_step + ilen,
+                                last_use,
+                                defined_check,
+                                def_block
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine linear_emit_multiblock(
+    abi: u8,
+    pool_len: u64,
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    blk_idx: u64,
+    blk_count: u64,
+    global_step: u64,
+    last_use: @[u16],
+    assigned_preg: @mutable [u8],
+    vreg_slot: @mutable [u8],
+    free_mask: @mutable u32,
+    callee_saved_mask: @mutable u32,
+    callee_saved_count: @mutable u64,
+    allocated_count: @mutable u64,
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry]
+) -> bool8
+    requires pool_len <= 16u64
+        && last_use.length == MAX_TRACKED_VREGS
+        && assigned_preg.length == MAX_TRACKED_VREGS
+        && vreg_slot.length == MAX_TRACKED_VREGS
+        && si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        && blk_idx <= blk_count
+        && blk_count <= 8u64
+        && global_step <= 512u64
+    terminates by blk_count - blk_idx {
+    transition blk_idx >= blk_count {
+        true -> true,
+        false -> {
+            let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[blk_idx];
+            let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[blk_idx];
+            let istart: u64 = blk.instructions_start;
+            let ilen: u64 = blk.instructions_len;
+            transition istart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || ilen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart || ilen > 512u64 - global_step {
+                true -> false,
+                false -> {
+                    let ret_vreg: u64 = match term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
+                        true -> term.condition_vreg,
+                        false -> 0u64
+                    };
+                    let emitted: bool8 = linear_emit_insts(
+                        abi,
+                        pool_len,
+                        ret_vreg,
+                        global_step,
+                        si_instructions,
+                        istart,
+                        0u64,
+                        ilen,
+                        last_use,
+                        assigned_preg,
+                        vreg_slot,
+                        free_mask,
+                        callee_saved_mask,
+                        callee_saved_count,
+                        allocated_count,
+                        bf_instructions
+                    );
+                    transition !emitted {
+                        true -> false,
+                        false -> {
+                            let cond_preg: u8 = match linear_term_reads_condition(term.terminator_kind) && term.condition_vreg != 0u64 && term.condition_vreg < MAX_TRACKED_VREGS {
+                                true -> assigned_preg[term.condition_vreg],
+                                false -> |bound_ir|::PHYS_REG_NONE
+                            };
+                            bf_blocks[blk_idx] = |bound_ir|::BoundBlockEntry {
+                                block_id: blk.block_id,
+                                instructions_start: istart,
+                                instructions_len: ilen
+                            };
+                            bf_terminators[blk_idx] = |bound_ir|::BoundTerminatorEntry {
+                                terminator_kind: term.terminator_kind,
+                                condition_preg: cond_preg,
+                                high_result: |bound_ir|::ResultHome {
+                                    present: false,
+                                    preg: |bound_ir|::PHYS_REG_NONE,
+                                    spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                },
+                                condition_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+                                branch_condition_kind: term.branch_condition_kind,
+                                taken_target_block: term.taken_target_block,
+                                fallthrough_target_block: term.fallthrough_target_block,
+                                inverted_condition_code: term.inverted_condition_code
+                            };
+                            linear_emit_multiblock(
+                                abi,
+                                pool_len,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                blk_idx + 1u64,
+                                blk_count,
+                                global_step + ilen,
+                                last_use,
+                                assigned_preg,
+                                vreg_slot,
+                                free_mask,
+                                callee_saved_mask,
+                                callee_saved_count,
+                                allocated_count,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine linear_mark_params_global(
+    param_index: u64,
+    param_count: u64,
+    last_use: @mutable [u16],
+    def_block: @mutable [u8]
+)
+    requires last_use.length == MAX_TRACKED_VREGS && def_block.length == MAX_TRACKED_VREGS && param_index <= param_count && param_count <= 8u64
+    terminates by param_count - param_index {
+    transition param_index >= param_count {
+        true -> {},
+        false -> {
+            let vreg: u64 = param_index + 1u64;
+            last_use[vreg] = 65535u16;
+            def_block[vreg] = 255u8;
+            linear_mark_params_global(param_index + 1u64, param_count, last_use, def_block)
+        }
+    }
+}
+
+machine linear_publish_multiblock(
+    selected: @|selected_ir|::SelectedInstructionProgram,
+    func: @|selected_ir|::SelectedFunctionEntry,
+    codec: u8,
+    blk_count: u64,
+    param_count: u64,
+    allocated_count: u64,
+    callee_saved_mask: u32,
+    callee_saved_count: u64,
+    out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry]
+) -> bool8
+    requires callee_saved_count <= 16u64 && bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS {
+    let aligned_res: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(callee_saved_count * 8u64, FRAME_ALIGN_BYTES);
+    transition !aligned_res.ok || aligned_res.value > |bound_ir|::MAX_FRAME_BYTES {
+        true -> false,
+        false -> {
+            bf_functions[0u64] = |bound_ir|::BoundFunctionEntry {
+                machine_id: func.machine_id,
+                indirect_result: false,
+                entry_block_id: func.entry_block_id,
+                parameter_count: param_count,
+                parameter_move_mask: 0u64,
+                blocks_start: 0u64,
+                blocks_len: blk_count,
+                frame_size_bytes: aligned_res.value,
+                spill_slot_count: 0u64,
+                callee_saved_mask: callee_saved_mask,
+                callee_saved_count: callee_saved_count,
+                has_calls: false,
+                frame_protocol_codec: codec,
+                return_custody_kind: linear_return_custody(selected.target_arch)
+            };
+            out_program.allocated_vreg_count = allocated_count;
+            out_program.spilled_vreg_count = 0u64;
+            out_program.total_frame_bytes = aligned_res.value;
+            out_program.callee_saved_count = callee_saved_count;
+            out_program.function_count = 1u64;
+            out_program.block_count = blk_count;
+            out_program.instruction_count = selected.instruction_count;
+            out_program.admitted = true;
+            true
+        }
+    }
+}
+
+machine linear_run_multiblock(
+    selected: @|selected_ir|::SelectedInstructionProgram,
+    func: @|selected_ir|::SelectedFunctionEntry,
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    abi: u8,
+    pool_len: u64,
+    codec: u8,
+    blk_count: u64,
+    param_count: u64,
+    out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry]
+) -> bool8
+    requires pool_len <= 16u64
+        && blk_count >= 2u64
+        && blk_count <= 8u64
+        && param_count <= 8u64
+        && bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+        && bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+        && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        && si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS {
+    mutable incoming_rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
+    mutable incoming_meta: |frame_proto|::ScalarInputs;
+    let params_ok: bool8 = parameter_inputs(
+        func,
+        abi,
+        |bound_ir|::argument_bank(out_program.scalar_calls, selected.target_arch, false),
+        @mutable incoming_rows[..],
+        @mutable incoming_meta
+    );
+    mutable last_use: [u16; MAX_TRACKED_VREGS];
+    mutable defined_check: [bool8; MAX_TRACKED_VREGS];
+    mutable def_block: [u8; MAX_TRACKED_VREGS];
+    mutable assigned_preg: [u8; MAX_TRACKED_VREGS];
+    mutable vreg_slot: [u8; MAX_TRACKED_VREGS];
+    mutable free_mask: u32 = linear_initial_free_mask(pool_len);
+    let seeded: bool8 = params_ok && linear_seed_params(
+        abi,
+        pool_len,
+        @incoming_rows[..],
+        0u64,
+        param_count,
+        @mutable defined_check[..],
+        @mutable assigned_preg[..],
+        @mutable vreg_slot[..],
+        @mutable free_mask
+    );
+    transition !seeded {
+        true -> false,
+        false -> {
+            linear_mark_params_global(0u64, param_count, @mutable last_use[..], @mutable def_block[..]);
+            let scanned: bool8 = linear_scan_multiblock(
+                selected,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                0u64,
+                blk_count,
+                0u64,
+                @mutable last_use[..],
+                @mutable defined_check[..],
+                @mutable def_block[..]
+            );
+            transition !scanned {
+                true -> false,
+                false -> {
+                    mutable callee_saved_mask: u32 = 0u32;
+                    mutable callee_saved_count: u64 = 0u64;
+                    mutable allocated_count: u64 = param_count;
+                    let emitted: bool8 = linear_emit_multiblock(
+                        abi,
+                        pool_len,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        0u64,
+                        blk_count,
+                        0u64,
+                        @last_use[..],
+                        @mutable assigned_preg[..],
+                        @mutable vreg_slot[..],
+                        @mutable free_mask,
+                        @mutable callee_saved_mask,
+                        @mutable callee_saved_count,
+                        @mutable allocated_count,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators
+                    );
+                    transition !emitted || callee_saved_count > 16u64 {
+                        true -> false,
+                        false ->
+                            linear_publish_multiblock(
+                                selected,
+                                func,
+                                codec,
+                                blk_count,
+                                param_count,
+                                allocated_count,
+                                callee_saved_mask,
+                                callee_saved_count,
+                                out_program,
+                                bf_functions
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine linear_block_id_occurs(
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    blk_count: u64,
+    needle: u64,
+    cursor: u64
+) -> bool8
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS && blk_count <= 8u64 && cursor <= blk_count
+    terminates by blk_count - cursor {
+    transition cursor >= blk_count {
+        true -> false,
+        false ->
+            match si_blocks[cursor].block_id == needle {
+                true -> true,
+                false -> linear_block_id_occurs(si_blocks, blk_count, needle, cursor + 1u64)
+            }
+    }
+}
+
+machine linear_has_duplicate_block_id(
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    blk_count: u64,
+    left_idx: u64
+) -> bool8
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS && blk_count <= 8u64 && left_idx <= blk_count
+    terminates by blk_count - left_idx {
+    transition left_idx + 1u64 >= blk_count {
+        true -> false,
+        false ->
+            match linear_block_id_occurs(si_blocks, blk_count, si_blocks[left_idx].block_id, left_idx + 1u64) {
+                true -> true,
+                false -> linear_has_duplicate_block_id(si_blocks, blk_count, left_idx + 1u64)
+            }
+    }
+}
+
+machine try_allocate_small_multiblock_linear(
+    selected: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    abi: u8,
+    codec: u8,
+    out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry]
+) -> bool8
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS {
+    let pool_len: u64 = linear_pool_len(abi);
+    let blk_count: u64 = selected.block_count;
+    let basic_ok: bool8 = selected.admitted && linear_supported_target(selected.target_arch, abi) && pool_len > 0u64 && pool_len <= 16u64 && selected.function_count == 1u64
+        && blk_count >= 2u64 && blk_count <= 8u64 && selected.instruction_count <= 512u64 && selected.instruction_count <= |bound_ir|::MAX_BOUND_INSTRUCTIONS;
+    transition !basic_ok {
+        true -> false,
+        false -> {
+            let func: @|selected_ir|::SelectedFunctionEntry = @si_functions[0u64];
+            let param_count: u64 = func.parameter_count;
+            let fn_ok: bool8 = func.blocks_start == 0u64 && func.blocks_len == blk_count && func.entry_block_id == si_blocks[0u64].block_id && !func.indirect_result
+                && param_count <= 8u64 && !linear_has_duplicate_block_id(si_blocks, blk_count, 0u64);
+            transition !fn_ok || param_count > 8u64 {
+                true -> false,
+                false ->
+                    linear_run_multiblock(
+                        selected,
+                        func,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        abi,
+                        pool_len,
+                        codec,
+                        blk_count,
+                        param_count,
+                        out_program,
+                        bf_functions,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators
+                    )
+            }
         }
     }
 }
@@ -5430,8 +6140,9 @@ machine try_allocate_single_block_linear(
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS {
-    let basic_ok: bool8 = selected.admitted && selected.target_arch == |selected_ir|::SEL_ARCH_X86_64 && (abi == |frame_proto|::ABI_SYSV_AMD64
-        || abi == |frame_proto|::ABI_MICROSOFT_X64) && selected.function_count == 1u64 && selected.block_count == 1u64 && selected.instruction_count <= |bound_ir|::MAX_BOUND_INSTRUCTIONS;
+    let pool_len: u64 = linear_pool_len(abi);
+    let basic_ok: bool8 = selected.admitted && linear_supported_target(selected.target_arch, abi) && pool_len > 0u64 && pool_len <= 16u64 && selected.function_count == 1u64
+        && selected.block_count == 1u64 && selected.instruction_count <= |bound_ir|::MAX_BOUND_INSTRUCTIONS;
     transition !basic_ok {
         true -> false,
         false -> {
@@ -5461,15 +6172,18 @@ machine try_allocate_single_block_linear(
                     mutable last_use: [u16; MAX_TRACKED_VREGS];
                     mutable defined_check: [bool8; MAX_TRACKED_VREGS];
                     mutable assigned_preg: [u8; MAX_TRACKED_VREGS];
-                    mutable pool_owner: [u16; 16u64];
+                    mutable vreg_slot: [u8; MAX_TRACKED_VREGS];
+                    mutable free_mask: u32 = linear_initial_free_mask(pool_len);
                     let seeded: bool8 = params_ok && linear_seed_params(
                         abi,
+                        pool_len,
                         @incoming_rows[..],
                         0u64,
                         param_count,
                         @mutable defined_check[..],
                         @mutable assigned_preg[..],
-                        @mutable pool_owner[..]
+                        @mutable vreg_slot[..],
+                        @mutable free_mask
                     );
                     transition !seeded || !linear_scan_last_uses(si_instructions, istart, 0u64, ilen, @mutable last_use[..], @mutable defined_check[..]) {
                         true -> false,
@@ -5489,20 +6203,20 @@ machine try_allocate_single_block_linear(
                                     };
                                     mutable callee_saved_mask: u32 = 0u32;
                                     mutable callee_saved_count: u64 = 0u64;
-                                    mutable allocated_count: u64 = func.parameter_count;
-                                    let ret_preg: u8 = 0u8;
+                                    mutable allocated_count: u64 = param_count;
                                     let emitted: bool8 = linear_emit_insts(
                                         abi,
+                                        pool_len,
                                         ret_vreg,
-                                        ret_preg,
-                                        0u16,
+                                        0u64,
                                         si_instructions,
                                         istart,
                                         0u64,
                                         ilen,
                                         @last_use[..],
                                         @mutable assigned_preg[..],
-                                        @mutable pool_owner[..],
+                                        @mutable vreg_slot[..],
+                                        @mutable free_mask,
                                         @mutable callee_saved_mask,
                                         @mutable callee_saved_count,
                                         @mutable allocated_count,
@@ -5537,6 +6251,62 @@ machine try_allocate_single_block_linear(
                 }
             }
         }
+    }
+}
+
+machine try_allocate_linear_fast_path(
+    selected: @|selected_ir|::SelectedInstructionProgram,
+    si_functions: @[|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    abi: u8,
+    codec: u8,
+    out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+    bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+    bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry]
+) -> bool8
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS {
+    match selected.block_count == 1u64 {
+        true ->
+            try_allocate_single_block_linear(
+                selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                abi,
+                codec,
+                out_program,
+                bf_functions,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators
+            ),
+        false ->
+            try_allocate_small_multiblock_linear(
+                selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                abi,
+                codec,
+                out_program,
+                bf_functions,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators
+            )
     }
 }
 
@@ -5706,7 +6476,7 @@ public machine allocate_with_state(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let codec: u8 = |frame_proto|::frame_protocol_codec(abi);
     transition selected.admitted && codec != |frame_proto|::CODEC_NONE && abi_matches_arch(selected.target_arch, abi) && selected.function_count == 1u64
-            && selected.block_count == 1u64 {
+            && selected.block_count >= 1u64 && selected.block_count <= 8u64 {
         true -> {
             out_program.admitted = false;
             out_program.refusal_code = |bound_ir|::ALLOC_OK;
@@ -5728,7 +6498,7 @@ public machine allocate_with_state(
             out_program.total_frame_bytes = 0u64;
             out_program.callee_saved_count = 0u64;
             out_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
-            match try_allocate_single_block_linear(
+            match try_allocate_linear_fast_path(
                     selected,
                     si_functions,
                     si_blocks,
@@ -5863,7 +6633,7 @@ public machine allocate_with_scratch(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let codec: u8 = |frame_proto|::frame_protocol_codec(abi);
     let fast_candidate: bool8 = selected.admitted && codec != |frame_proto|::CODEC_NONE && abi_matches_arch(selected.target_arch, abi) && selected.function_count == 1u64
-        && selected.block_count == 1u64;
+        && selected.block_count >= 1u64 && selected.block_count <= 8u64;
     match fast_candidate {
         false ->
             allocate_with_scratch_full(
@@ -5944,7 +6714,7 @@ public machine allocate_with_scratch(
             out_program.total_frame_bytes = 0u64;
             out_program.callee_saved_count = 0u64;
             out_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
-            match try_allocate_single_block_linear(
+            match try_allocate_linear_fast_path(
                     selected,
                     si_functions,
                     si_blocks,
