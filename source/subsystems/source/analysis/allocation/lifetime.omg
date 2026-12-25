@@ -124,6 +124,25 @@ machine scan_activation_arm(
     }
 }
 
+machine block_ends_with_operation(
+    block: LifetimeBlock,
+    ops: @[LifetimeOp],
+    operation_id: u64
+) -> bool8 {
+    match {
+        block.ops_count == 0u64 -> false,
+        block.ops_start > ops.length -> false,
+        block.ops_count > ops.length - block.ops_start -> false,
+        _ -> {
+            let last_op_index: u64 = (block.ops_start + block.ops_count) - 1u64;
+            match last_op_index < ops.length {
+                true -> ops[last_op_index].operation_id == operation_id,
+                false -> false
+            }
+        }
+    }
+}
+
 // Mirrors `allocation/lifetime.rs::activation`.
 public machine classify_activation_lifetime(
     blocks: @[LifetimeBlock],
@@ -139,89 +158,31 @@ public machine classify_activation_lifetime(
     requires block_count <=
     blocks.length
     requires cycle_count <= sorted_cycle_blocks.length {
-    transition block_index >= block_count {
+    match block_index >= block_count {
         true -> |model|::LIFETIME_ACTIVATION,
         false -> {
             let block: LifetimeBlock = blocks[block_index];
             let header_ok: bool8 = block.terminator_kind == LIFE_TERM_STRUCTURAL_CASE && block.case_path_empty && operation.has_result_place && block.case_source_place_id == operation.result_place_id;
-            transition !header_ok {
-                true -> |model|::LIFETIME_ACTIVATION,
-                false -> {
-                    transition block.ops_count > 0u64 {
-                        false -> |model|::LIFETIME_ACTIVATION,
-                        true -> {
-                            transition block.ops_start <= ops.length {
-                                false -> |model|::LIFETIME_ACTIVATION,
-                                true -> {
-                                    transition block.ops_count <= ops.length - block.ops_start {
-                                        false -> |model|::LIFETIME_ACTIVATION,
-                                        true -> {
-                                            transition block.edges_start <= edges.length {
-                                                false -> |model|::LIFETIME_ACTIVATION,
-                                                true -> {
-                                                    transition block.edges_count <= edges.length - block.edges_start {
-                                                        false -> |model|::LIFETIME_ACTIVATION,
-                                                        true -> {
-                                                            let ops_end: u64 = block.ops_start + block.ops_count;
-                                                            let last_op_index: u64 = ops_end - 1u64;
-                                                            transition last_op_index < ops.length {
-                                                                false -> |model|::LIFETIME_ACTIVATION,
-                                                                true -> {
-                                                                    let last_op: LifetimeOp = ops[last_op_index];
-                                                                    transition last_op.operation_id != operation.operation_id {
-                                                                        true -> |model|::LIFETIME_ACTIVATION,
-                                                                        false -> {
-                                                                            let success: BlockIndexLookup = find_case_target(
-                                                                                edges,
-                                                                                block.edges_start,
-                                                                                block.edges_start + block.edges_count,
-                                                                                established_case_id
-                                                                            );
-                                                                            transition !success.found || !|induction|::binary_search_u64(
-                                                                                    sorted_cycle_blocks,
-                                                                                    0u64,
-                                                                                    cycle_count,
-                                                                                    success.index
-                                                                                ) {
-                                                                                true -> |model|::LIFETIME_ACTIVATION,
-                                                                                false -> {
-                                                                                    let arm_lookup: BlockIndexLookup = find_lifetime_block(
-                                                                                        blocks,
-                                                                                        0u64,
-                                                                                        block_count,
-                                                                                        success.index
-                                                                                    );
-                                                                                    transition !arm_lookup.found || arm_lookup.index >= block_count {
-                                                                                        true -> |model|::LIFETIME_ACTIVATION,
-                                                                                        false -> {
-                                                                                            let arm_block: LifetimeBlock = blocks[arm_lookup.index];
-                                                                                            transition arm_block.ops_start > ops.length {
-                                                                                                true -> |model|::LIFETIME_ACTIVATION,
-                                                                                                false -> {
-                                                                                                    transition arm_block.ops_count > ops.length - arm_block.ops_start {
-                                                                                                        true -> |model|::LIFETIME_ACTIVATION,
-                                                                                                        false ->
-                                                                                                            scan_activation_arm(
-                                                                                                                ops,
-                                                                                                                arm_block.ops_start,
-                                                                                                                arm_block.ops_start + arm_block.ops_count
-                                                                                                            )
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+            match {
+                !header_ok -> |model|::LIFETIME_ACTIVATION,
+                block.edges_start > edges.length -> |model|::LIFETIME_ACTIVATION,
+                block.edges_count > edges.length - block.edges_start -> |model|::LIFETIME_ACTIVATION,
+                !block_ends_with_operation(block, ops, operation.operation_id) -> |model|::LIFETIME_ACTIVATION,
+                _ -> {
+                    let success: BlockIndexLookup = find_case_target(edges, block.edges_start, block.edges_start + block.edges_count, established_case_id);
+                    let in_cycle: bool8 = success.found && |induction|::binary_search_u64(sorted_cycle_blocks, 0u64, cycle_count, success.index);
+                    match !in_cycle {
+                        true -> |model|::LIFETIME_ACTIVATION,
+                        false -> {
+                            let arm_lookup: BlockIndexLookup = find_lifetime_block(blocks, 0u64, block_count, success.index);
+                            match !arm_lookup.found || arm_lookup.index >= block_count {
+                                true -> |model|::LIFETIME_ACTIVATION,
+                                false -> {
+                                    let arm_block: LifetimeBlock = blocks[arm_lookup.index];
+                                    match {
+                                        arm_block.ops_start > ops.length -> |model|::LIFETIME_ACTIVATION,
+                                        arm_block.ops_count > ops.length - arm_block.ops_start -> |model|::LIFETIME_ACTIVATION,
+                                        _ -> scan_activation_arm(ops, arm_block.ops_start, arm_block.ops_start + arm_block.ops_count)
                                     }
                                 }
                             }
@@ -254,6 +215,44 @@ machine args_own_place(
     }
 }
 
+machine exit_edge_carries_place(
+    blocks: @[LifetimeBlock],
+    block_count: u64,
+    ops: @[LifetimeOp],
+    edge_args: @[LifetimeEdgeArg],
+    edge: LifetimeEdge,
+    place_id: u64
+) -> bool8
+    requires block_count <=
+    blocks.length {
+    let direct_carried: bool8 = edge.args_start <= edge_args.length && edge.args_count <= edge_args.length - edge.args_start && args_own_place(
+        edge_args,
+        edge.args_start,
+        edge.args_start + edge.args_count,
+        place_id
+    );
+    match {
+        direct_carried -> true,
+        edge.args_count != 0u64 -> false,
+        _ -> {
+            let exit_lookup: BlockIndexLookup = find_lifetime_block(blocks, 0u64, block_count, edge.target_block_id);
+            match !exit_lookup.found || exit_lookup.index >= block_count {
+                true -> false,
+                false -> {
+                    let exit_block: LifetimeBlock = blocks[exit_lookup.index];
+                    match exit_block.ops_count == 0u64 || exit_block.ops_start >= ops.length {
+                        true -> false,
+                        false -> {
+                            let first_op: LifetimeOp = ops[exit_block.ops_start];
+                            first_op.kind == LIFE_OP_MOVE_STRUCTURAL && first_op.source_place_id == place_id && first_op.source_path_empty && first_op.source_is_owned
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine check_exit_edges_carry_place(
     blocks: @[LifetimeBlock],
     block_count: u64,
@@ -276,8 +275,11 @@ machine check_exit_edges_carry_place(
         true -> false,
         false -> {
             let edge: LifetimeEdge = edges[cursor];
-            transition |induction|::binary_search_u64(sorted_cycle_blocks, 0u64, cycle_count, edge.target_block_id) {
-                true ->
+            let stays_in_cycle: bool8 = |induction|::binary_search_u64(sorted_cycle_blocks, 0u64, cycle_count, edge.target_block_id);
+            let carried: bool8 = !stays_in_cycle && exit_edge_carries_place(blocks, block_count, ops, edge_args, edge, place_id);
+            match carried {
+                true -> true,
+                false ->
                     check_exit_edges_carry_place(
                         blocks,
                         block_count,
@@ -289,64 +291,79 @@ machine check_exit_edges_carry_place(
                         cursor + 1u64,
                         end_index,
                         place_id
-                    ),
+                    )
+            }
+        }
+    }
+}
+
+data LibraryChainStep [copy] {
+    advance: bool8;
+    next_block_index: u64;
+    next_place_id: u64;
+}
+
+machine library_chain_stop(
+) -> LibraryChainStep {
+    LibraryChainStep { advance: false, next_block_index: 0u64, next_place_id: 0u64 }
+}
+
+machine step_library_chain_jump(
+    blocks: @[LifetimeBlock],
+    block_count: u64,
+    ops: @[LifetimeOp],
+    edges: @[LifetimeEdge],
+    sorted_cycle_blocks: @[u64],
+    cycle_count: u64,
+    block: LifetimeBlock,
+    place_id: u64
+) -> LibraryChainStep
+    requires block_count <=
+    blocks.length
+    requires cycle_count <= sorted_cycle_blocks.length {
+    match block.terminator_kind != LIFE_TERM_JUMP || block.edges_count == 0u64 || block.edges_start >= edges.length {
+        true -> library_chain_stop(),
+        false -> {
+            let jump_edge: LifetimeEdge = edges[block.edges_start];
+            let jump_in_cycle: bool8 = jump_edge.args_count == 0u64 && |induction|::binary_search_u64(
+                sorted_cycle_blocks,
+                0u64,
+                cycle_count,
+                jump_edge.target_block_id
+            );
+            match !jump_in_cycle {
+                true -> library_chain_stop(),
                 false -> {
-                    let direct_carried: bool8 = edge.args_start <= edge_args.length && edge.args_count <= edge_args.length - edge.args_start && args_own_place(
-                        edge_args,
-                        edge.args_start,
-                        edge.args_start + edge.args_count,
-                        place_id
-                    );
-                    transition direct_carried {
-                        true -> true,
+                    let next_lookup: BlockIndexLookup = find_lifetime_block(blocks, 0u64, block_count, jump_edge.target_block_id);
+                    match !next_lookup.found || next_lookup.index >= block_count {
+                        true -> library_chain_stop(),
                         false -> {
-                            transition edge.args_count == 0u64 {
-                                true -> {
-                                    let exit_lookup: BlockIndexLookup = find_lifetime_block(blocks, 0u64, block_count, edge.target_block_id);
-                                    let moved_on_exit: bool8 = match exit_lookup.found && exit_lookup.index < block_count {
-                                        true -> {
-                                            let exit_block: LifetimeBlock = blocks[exit_lookup.index];
-                                            match exit_block.ops_count > 0u64 && exit_block.ops_start < ops.length {
-                                                true -> {
-                                                    let first_op: LifetimeOp = ops[exit_block.ops_start];
-                                                    first_op.kind == LIFE_OP_MOVE_STRUCTURAL && first_op.source_place_id == place_id && first_op.source_path_empty
-                                                        && first_op.source_is_owned
-                                                },
-                                                _ -> false
-                                            }
-                                        },
-                                        _ -> false
-                                    };
-                                    transition moved_on_exit {
-                                        true -> true,
-                                        false ->
-                                            check_exit_edges_carry_place(
-                                                blocks,
-                                                block_count,
-                                                ops,
-                                                edges,
-                                                edge_args,
-                                                sorted_cycle_blocks,
-                                                cycle_count,
-                                                cursor + 1u64,
-                                                end_index,
-                                                place_id
-                                            )
+                            let next_block: LifetimeBlock = blocks[next_lookup.index];
+                            match {
+                                next_block.ops_count == 0u64 -> LibraryChainStep {
+                                        advance: true,
+                                        next_block_index: next_lookup.index,
+                                        next_place_id: place_id
+                                    },
+                                next_block.ops_count != 2u64 -> library_chain_stop(),
+                                ops.length < 2u64 -> library_chain_stop(),
+                                next_block.ops_start > ops.length - 2u64 -> library_chain_stop(),
+                                _ -> {
+                                    let local_op: LifetimeOp = ops[next_block.ops_start];
+                                    let store_op: LifetimeOp = ops[next_block.ops_start + 1u64];
+                                    let rebinds: bool8 = local_op.kind == LIFE_OP_ESTABLISH_LOCAL && local_op.has_result_place && store_op.kind == LIFE_OP_STORE_VACANT_WHOLE
+                                        && local_op.result_place_id == store_op.destination_place_id && store_op.source_place_id == place_id && store_op.source_path_empty
+                                        && store_op.source_is_owned;
+                                    match rebinds {
+                                        true ->
+                                            LibraryChainStep {
+                                                advance: true,
+                                                next_block_index: next_lookup.index,
+                                                next_place_id: store_op.destination_place_id
+                                            },
+                                        false -> library_chain_stop()
                                     }
-                                },
-                                false ->
-                                    check_exit_edges_carry_place(
-                                        blocks,
-                                        block_count,
-                                        ops,
-                                        edges,
-                                        edge_args,
-                                        sorted_cycle_blocks,
-                                        cycle_count,
-                                        cursor + 1u64,
-                                        end_index,
-                                        place_id
-                                    )
+                                }
                             }
                         }
                     }
@@ -376,97 +393,28 @@ machine walk_library_chain(
         true -> |model|::LIFETIME_UNKNOWN,
         false -> {
             let block: LifetimeBlock = blocks[block_index];
-            transition block.edges_start > edges.length || block.edges_count > edges.length - block.edges_start {
-                true -> |model|::LIFETIME_UNKNOWN,
-                false -> {
-                    let carried: bool8 = check_exit_edges_carry_place(
-                        blocks,
-                        block_count,
-                        ops,
-                        edges,
-                        edge_args,
-                        sorted_cycle_blocks,
-                        cycle_count,
-                        block.edges_start,
-                        block.edges_start + block.edges_count,
-                        place_id
-                    );
-                    transition carried {
-                        true -> |model|::LIFETIME_CARRIED,
-                        false -> {
-                            transition block.terminator_kind != LIFE_TERM_JUMP || block.edges_count == 0u64 || block.edges_start >= edges.length {
-                                true -> |model|::LIFETIME_UNKNOWN,
-                                false -> {
-                                    let jump_edge: LifetimeEdge = edges[block.edges_start];
-                                    transition jump_edge.args_count != 0u64 || !|induction|::binary_search_u64(
-                                            sorted_cycle_blocks,
-                                            0u64,
-                                            cycle_count,
-                                            jump_edge.target_block_id
-                                        ) {
-                                        true -> |model|::LIFETIME_UNKNOWN,
-                                        false -> {
-                                            let next_lookup: BlockIndexLookup = find_lifetime_block(blocks, 0u64, block_count, jump_edge.target_block_id);
-                                            transition !next_lookup.found || next_lookup.index >= block_count {
-                                                true -> |model|::LIFETIME_UNKNOWN,
-                                                false -> {
-                                                    let next_block: LifetimeBlock = blocks[next_lookup.index];
-                                                    transition next_block.ops_count == 0u64 {
-                                                        true ->
-                                                            walk_library_chain(
-                                                                blocks,
-                                                                block_count,
-                                                                ops,
-                                                                edges,
-                                                                edge_args,
-                                                                sorted_cycle_blocks,
-                                                                cycle_count,
-                                                                next_lookup.index,
-                                                                place_id,
-                                                                remaining_steps - 1u64
-                                                            ),
-                                                        false -> {
-                                                            transition next_block.ops_count == 2u64 && ops.length >= 2u64 {
-                                                                false -> |model|::LIFETIME_UNKNOWN,
-                                                                true -> {
-                                                                    transition next_block.ops_start <= ops.length - 2u64 {
-                                                                        false -> |model|::LIFETIME_UNKNOWN,
-                                                                        true -> {
-                                                                            let local_op: LifetimeOp = ops[next_block.ops_start];
-                                                                            let store_op: LifetimeOp = ops[next_block.ops_start + 1u64];
-                                                                            let rebinds: bool8 = local_op.kind == LIFE_OP_ESTABLISH_LOCAL && local_op.has_result_place
-                                                                                && store_op.kind == LIFE_OP_STORE_VACANT_WHOLE && local_op.result_place_id == store_op.destination_place_id
-                                                                                && store_op.source_place_id == place_id && store_op.source_path_empty
-                                                                                && store_op.source_is_owned;
-                                                                            transition rebinds {
-                                                                                true ->
-                                                                                    walk_library_chain(
-                                                                                        blocks,
-                                                                                        block_count,
-                                                                                        ops,
-                                                                                        edges,
-                                                                                        edge_args,
-                                                                                        sorted_cycle_blocks,
-                                                                                        cycle_count,
-                                                                                        next_lookup.index,
-                                                                                        store_op.destination_place_id,
-                                                                                        remaining_steps - 1u64
-                                                                                    ),
-                                                                                false -> |model|::LIFETIME_UNKNOWN
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            match {
+                block.edges_start > edges.length -> |model|::LIFETIME_UNKNOWN,
+                block.edges_count > edges.length - block.edges_start -> |model|::LIFETIME_UNKNOWN,
+                check_exit_edges_carry_place(blocks, block_count, ops, edges, edge_args, sorted_cycle_blocks, cycle_count, block.edges_start, block.edges_start + block.edges_count, place_id) ->
+                    |model|::LIFETIME_CARRIED,
+                _ -> {
+                    let step: LibraryChainStep = step_library_chain_jump(blocks, block_count, ops, edges, sorted_cycle_blocks, cycle_count, block, place_id);
+                    match step.advance {
+                        true ->
+                            walk_library_chain(
+                                blocks,
+                                block_count,
+                                ops,
+                                edges,
+                                edge_args,
+                                sorted_cycle_blocks,
+                                cycle_count,
+                                step.next_block_index,
+                                step.next_place_id,
+                                remaining_steps - 1u64
+                            ),
+                        false -> |model|::LIFETIME_UNKNOWN
                     }
                 }
             }
@@ -489,53 +437,25 @@ public machine classify_library_lifetime(
     requires block_count <=
     blocks.length
     requires cycle_count <= sorted_cycle_blocks.length {
-    transition !operation.has_result_place {
+    match !operation.has_result_place || block_index >= block_count {
         true -> |model|::LIFETIME_UNKNOWN,
         false -> {
-            transition block_index < block_count {
-                false -> |model|::LIFETIME_UNKNOWN,
-                true -> {
-                    let block: LifetimeBlock = blocks[block_index];
-                    transition block.ops_count > 0u64 {
-                        false -> |model|::LIFETIME_UNKNOWN,
-                        true -> {
-                            transition block.ops_start <= ops.length {
-                                false -> |model|::LIFETIME_UNKNOWN,
-                                true -> {
-                                    transition block.ops_count <= ops.length - block.ops_start {
-                                        false -> |model|::LIFETIME_UNKNOWN,
-                                        true -> {
-                                            let ops_end: u64 = block.ops_start + block.ops_count;
-                                            let last_op_index: u64 = ops_end - 1u64;
-                                            transition last_op_index < ops.length {
-                                                false -> |model|::LIFETIME_UNKNOWN,
-                                                true -> {
-                                                    let last_op: LifetimeOp = ops[last_op_index];
-                                                    transition last_op.operation_id != operation.operation_id {
-                                                        true -> |model|::LIFETIME_UNKNOWN,
-                                                        false ->
-                                                            walk_library_chain(
-                                                                blocks,
-                                                                block_count,
-                                                                ops,
-                                                                edges,
-                                                                edge_args,
-                                                                sorted_cycle_blocks,
-                                                                cycle_count,
-                                                                block_index,
-                                                                operation.result_place_id,
-                                                                cycle_count
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let block: LifetimeBlock = blocks[block_index];
+            match !block_ends_with_operation(block, ops, operation.operation_id) {
+                true -> |model|::LIFETIME_UNKNOWN,
+                false ->
+                    walk_library_chain(
+                        blocks,
+                        block_count,
+                        ops,
+                        edges,
+                        edge_args,
+                        sorted_cycle_blocks,
+                        cycle_count,
+                        block_index,
+                        operation.result_place_id,
+                        cycle_count
+                    )
             }
         }
     }
