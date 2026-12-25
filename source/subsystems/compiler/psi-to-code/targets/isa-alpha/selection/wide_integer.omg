@@ -840,7 +840,46 @@ machine emit_div_rem_u128_core(
 
     |tape|::immediate(t, out, 14u8, 0u64);
     |tape|::immediate(t, out, 15u8, 0u64);
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 11u8);
+    let fast_hi_zero: u64 = |tape|::forward(t, out);
     |tape|::immediate(t, out, 6u8, 128u64);
+    |tape|::byte(t, out, |tape|::JMP);
+    let enter_full_loop: u64 = |tape|::forward(t, out);
+
+    // Dividend fits in 64 bits (R11 == 0):
+    |tape|::resolve(t, out, fast_hi_zero);
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 13u8);
+    let fast_both_u64: u64 = |tape|::forward(t, out);
+    // Divisor >= 2^64 > dividend: q = (0, 0), r = (R10, 0).
+    |tape|::pair(t, out, |tape|::MOV, 14u8, 10u8);
+    |tape|::immediate(t, out, 10u8, 0u64);
+    |tape|::byte(t, out, |tape|::JMP);
+    let done_div_gt: u64 = |tape|::forward(t, out);
+
+    // Both dividend and divisor fit in 64 bits (R11 == 0 && R13 == 0):
+    |tape|::resolve(t, out, fast_both_u64);
+    |tape|::immediate(t, out, 3u8, 0u64);
+    |tape|::pair(t, out, |tape|::JLT, 10u8, 3u8);
+    let fast_64_loop_a: u64 = |tape|::forward(t, out);
+    |tape|::pair(t, out, |tape|::JLT, 12u8, 3u8);
+    let fast_64_loop_b: u64 = |tape|::forward(t, out);
+    // Both < 2^63: single hardware DIV/MOD is exact!
+    |tape|::pair(t, out, |tape|::MOV, 14u8, 10u8);
+    |tape|::pair(t, out, |tape|::MOD, 14u8, 12u8);
+    |tape|::pair(t, out, |tape|::DIV, 10u8, 12u8);
+    |tape|::byte(t, out, |tape|::JMP);
+    let done_u63: u64 = |tape|::forward(t, out);
+
+    // One operand >= 2^63: skip the 64 leading zero bits of R11.
+    |tape|::resolve(t, out, fast_64_loop_a);
+    |tape|::resolve(t, out, fast_64_loop_b);
+    |tape|::pair(t, out, |tape|::MOV, 11u8, 10u8);
+    |tape|::immediate(t, out, 10u8, 0u64);
+    |tape|::immediate(t, out, 6u8, 64u64);
+
+    |tape|::resolve(t, out, enter_full_loop);
     let loop_head: u64 = t.length;
     |tape|::byte(t, out, |tape|::JZ);
     |tape|::byte(t, out, 6u8);
@@ -898,6 +937,8 @@ machine emit_div_rem_u128_core(
     |tape|::byte(t, out, |tape|::JMP);
     |tape|::word(t, out, loop_head);
     |tape|::resolve(t, out, done);
+    |tape|::resolve(t, out, done_div_gt);
+    |tape|::resolve(t, out, done_u63);
 }
 
 // 128-bit unsigned or signed division (`is_rem == false`) or remainder

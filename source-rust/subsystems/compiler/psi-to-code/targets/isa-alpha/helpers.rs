@@ -869,6 +869,9 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
             let check_hi = e.label();
             let trap_zero = e.label();
             let nonzero = e.label();
+            let fast_hi_zero = e.label();
+            let fast_both_u64 = e.label();
+            let fast_64_loop = e.label();
             let loop_head = e.label();
             let check_r_ge_d = e.label();
             let hi_eq = e.label();
@@ -888,7 +891,31 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
                 Instruction::Label(nonzero),
                 Instruction::Imm(W4, 0),
                 Instruction::Imm(W5, 0),
+                Instruction::JumpZero(W1, fast_hi_zero),
                 Instruction::Imm(W6, 128),
+                Instruction::Jump(loop_head),
+                // Dividend fits in 64 bits (W1 == 0):
+                Instruction::Label(fast_hi_zero),
+                Instruction::JumpZero(W3, fast_both_u64),
+                // Divisor >= 2^64 > dividend: q = (0, 0), r = (W0, 0).
+                Instruction::Mov(W4, W0),
+                Instruction::Imm(W0, 0),
+                Instruction::Jump(done),
+                // Both dividend and divisor fit in 64 bits (W1 == 0 && W3 == 0):
+                Instruction::Label(fast_both_u64),
+                Instruction::Imm(SCRATCH, 0),
+                Instruction::JumpLess(W0, SCRATCH, fast_64_loop),
+                Instruction::JumpLess(W2, SCRATCH, fast_64_loop),
+                // Both < 2^63: single hardware signed DIV/MOD is exact!
+                Instruction::Mov(W4, W0),
+                Instruction::Mod(W4, W2),
+                Instruction::Div(W0, W2),
+                Instruction::Jump(done),
+                // One operand >= 2^63: skip the 64 leading zero bits of W1.
+                Instruction::Label(fast_64_loop),
+                Instruction::Mov(W1, W0),
+                Instruction::Imm(W0, 0),
+                Instruction::Imm(W6, 64),
                 Instruction::Label(loop_head),
                 Instruction::JumpZero(W6, done),
             ]);
