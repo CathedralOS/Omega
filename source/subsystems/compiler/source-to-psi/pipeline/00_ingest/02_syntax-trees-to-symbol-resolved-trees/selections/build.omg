@@ -1,10 +1,13 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use selections_test.omg as sel_test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage02_selections" };
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "authored_selection_ledger" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "call_selection_and_inference" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "conformance_blocks" }));

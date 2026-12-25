@@ -6,6 +6,7 @@
 // - `authored_selection_ledger/`, `call_selection_and_inference/`, `conformance_blocks/`,
 //   `domain_and_token_selections/`, `service_reaches_and_requirements/`: child selection subpackages.
 
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {stage02_authored_selection_ledger}/statement_selections.omg as sel_ledger;
 use {stage02_call_selection_and_inference}/static_arguments_and_inference.omg as sel_call;
 use {stage02_conformance_blocks}/flat_symbol_map.omg as sel_conf;
@@ -62,9 +63,9 @@ public machine sel_plan_conformance_retention(
     synthesized_candidates: @[|seh|::ExprHandleKey],
     discarded_roots_scratch: @mutable |seh|::SortedExpressionHandles,
     plan: @mutable |cr|::RetentionPlan
-)
-    requires machines.length <= |cr|::CR_MAX_MACHINES {
-    |cr|::cr_plan_retention(machines, selected_realizations, synthesized_candidates, discarded_roots_scratch, plan);
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |cr|::cr_plan_retention(machines, selected_realizations, synthesized_candidates, discarded_roots_scratch, plan)
 }
 
 public machine sel_member_index_reset(
