@@ -182,6 +182,100 @@ public machine binary_app(
 
 // Structural equality checking whether `target` shifted by `+shift_delta`
 // free binders equals `focus` (mirrors `TermArena::structurally_equal_shifted`).
+data EqStepOutcome [copy] {
+    ok: bool8;
+    next_sp: u64;
+}
+
+machine eq_shifted_step_compound(
+    t: TermNode,
+    f: TermNode,
+    pair: EqPair,
+    stack: @mutable [EqPair],
+    top_idx: u64
+) -> EqStepOutcome
+    requires top_idx < stack.length
+    ensures result.next_sp <= stack.length {
+    match t.kind == TERM_APPLY {
+        true ->
+            match top_idx + 1u64 < stack.length {
+                false -> EqStepOutcome { ok: false, next_sp: top_idx },
+                true -> {
+                    stack[top_idx] = EqPair {
+                        target: t.left,
+                        focus: f.left,
+                        shift_delta: pair.shift_delta,
+                        local_binders: pair.local_binders
+                    };
+                    stack[top_idx + 1u64] = EqPair {
+                        target: t.right,
+                        focus: f.right,
+                        shift_delta: pair.shift_delta,
+                        local_binders: pair.local_binders
+                    };
+                    EqStepOutcome { ok: true, next_sp: top_idx + 2u64 }
+                }
+            },
+        false ->
+            match t.kind == TERM_LAMBDA && top_idx + 1u64 < stack.length && pair.local_binders < 4611686018427387903u64 {
+                false -> EqStepOutcome { ok: false, next_sp: top_idx },
+                true -> {
+                    // TERM_LAMBDA: domain at same local_binders, body under +1 local binder
+                    stack[top_idx] = EqPair {
+                        target: t.left,
+                        focus: f.left,
+                        shift_delta: pair.shift_delta,
+                        local_binders: pair.local_binders
+                    };
+                    stack[top_idx + 1u64] = EqPair {
+                        target: t.right,
+                        focus: f.right,
+                        shift_delta: pair.shift_delta,
+                        local_binders: pair.local_binders + 1u64
+                    };
+                    EqStepOutcome { ok: true, next_sp: top_idx + 2u64 }
+                }
+            }
+    }
+}
+
+machine eq_shifted_step_nodes(
+    t: TermNode,
+    f: TermNode,
+    pair: EqPair,
+    stack: @mutable [EqPair],
+    top_idx: u64
+) -> EqStepOutcome
+    requires top_idx < stack.length
+    ensures result.next_sp <= stack.length {
+    match t.kind == f.kind {
+        false -> EqStepOutcome { ok: false, next_sp: top_idx },
+        true ->
+            match t.kind == TERM_TWO {
+                true -> EqStepOutcome { ok: true, next_sp: top_idx },
+                false ->
+                    match t.kind == TERM_CONST {
+                        true -> EqStepOutcome { ok: t.payload == f.payload, next_sp: top_idx },
+                        false ->
+                            match t.kind == TERM_VAR {
+                                true -> {
+                                    let expected: u64 = match t.payload < pair.local_binders {
+                                        true -> t.payload,
+                                        false ->
+                                            match t.payload <= 4611686018427387903u64 && pair.shift_delta <= 4611686018427387903u64 {
+                                                true -> t.payload + pair.shift_delta,
+                                                false -> NO_TERM
+                                            }
+                                    };
+                                    EqStepOutcome { ok: expected == f.payload, next_sp: top_idx }
+                                },
+                                false -> eq_shifted_step_compound(t, f, pair, stack, top_idx)
+                            }
+                    }
+            }
+    }
+}
+
 machine eq_shifted_step(
     nodes: @[TermNode],
     len: u64,
@@ -203,81 +297,10 @@ machine eq_shifted_step(
                     match pair.target < len && pair.focus < len {
                         false -> false,
                         true -> {
-                            let t: TermNode = nodes[pair.target];
-                            let f: TermNode = nodes[pair.focus];
-                            match t.kind == f.kind {
+                            let outcome: EqStepOutcome = eq_shifted_step_nodes(nodes[pair.target], nodes[pair.focus], pair, stack, top_idx);
+                            match outcome.ok {
                                 false -> false,
-                                true ->
-                                    match t.kind == TERM_TWO {
-                                        true -> eq_shifted_step(nodes, len, stack, top_idx, steps_remaining - 1u64),
-                                        false ->
-                                            match t.kind == TERM_CONST {
-                                                true ->
-                                                    match t.payload == f.payload {
-                                                        true -> eq_shifted_step(nodes, len, stack, top_idx, steps_remaining - 1u64),
-                                                        false -> false
-                                                    },
-                                                false ->
-                                                    match t.kind == TERM_VAR {
-                                                        true -> {
-                                                            let expected: u64 = match t.payload < pair.local_binders {
-                                                                true -> t.payload,
-                                                                false ->
-                                                                    match t.payload <= 4611686018427387903u64 && pair.shift_delta <= 4611686018427387903u64 {
-                                                                        true -> t.payload + pair.shift_delta,
-                                                                        false -> NO_TERM
-                                                                    }
-                                                            };
-                                                            match expected == f.payload {
-                                                                true -> eq_shifted_step(nodes, len, stack, top_idx, steps_remaining - 1u64),
-                                                                false -> false
-                                                            }
-                                                        },
-                                                        false ->
-                                                            match t.kind == TERM_APPLY {
-                                                                true ->
-                                                                    match top_idx + 1u64 < stack.length {
-                                                                        false -> false,
-                                                                        true -> {
-                                                                            stack[top_idx] = EqPair {
-                                                                                target: t.left,
-                                                                                focus: f.left,
-                                                                                shift_delta: pair.shift_delta,
-                                                                                local_binders: pair.local_binders
-                                                                            };
-                                                                            stack[top_idx + 1u64] = EqPair {
-                                                                                target: t.right,
-                                                                                focus: f.right,
-                                                                                shift_delta: pair.shift_delta,
-                                                                                local_binders: pair.local_binders
-                                                                            };
-                                                                            eq_shifted_step(nodes, len, stack, top_idx + 2u64, steps_remaining - 1u64)
-                                                                        }
-                                                                    },
-                                                                false ->
-                                                                    match t.kind == TERM_LAMBDA && top_idx + 1u64 < stack.length && pair.local_binders < 4611686018427387903u64 {
-                                                                        false -> false,
-                                                                        true -> {
-                                                                            // TERM_LAMBDA: domain at same local_binders, body under +1 local binder
-                                                                            stack[top_idx] = EqPair {
-                                                                                target: t.left,
-                                                                                focus: f.left,
-                                                                                shift_delta: pair.shift_delta,
-                                                                                local_binders: pair.local_binders
-                                                                            };
-                                                                            stack[top_idx + 1u64] = EqPair {
-                                                                                target: t.right,
-                                                                                focus: f.right,
-                                                                                shift_delta: pair.shift_delta,
-                                                                                local_binders: pair.local_binders + 1u64
-                                                                            };
-                                                                            eq_shifted_step(nodes, len, stack, top_idx + 2u64, steps_remaining - 1u64)
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
+                                true -> eq_shifted_step(nodes, len, stack, outcome.next_sp, steps_remaining - 1u64)
                             }
                         }
                     }
@@ -464,6 +487,208 @@ public machine mentions_with_scratch(
 }
 
 // Single-pass iterative post-order de Bruijn shift (`shift(arena, term, cutoff, delta)`).
+data WalkStepOutcome [copy] {
+    ok: bool8;
+    next_len: u64;
+    next_sp: u64;
+    next_rp: u64;
+}
+
+machine walk_step_state_1(
+    len: u64,
+    frame: WalkFrame,
+    cur: TermNode,
+    stack: @mutable [WalkFrame],
+    top_idx: u64,
+    results: @[u64],
+    rp: u64
+) -> WalkStepOutcome
+    requires top_idx < stack.length
+    requires rp <= results.length
+    ensures result.next_len == len
+    ensures result.next_sp <= stack.length
+    ensures result.next_rp <= results.length {
+    match rp > 0u64 && top_idx + 1u64 < stack.length && frame.depth < 4611686018427387903u64 {
+        false -> WalkStepOutcome { ok: false, next_len: len, next_sp: top_idx, next_rp: rp },
+        true -> {
+            let built_left: u64 = results[rp - 1u64];
+            let right_depth: u64 = match cur.kind == TERM_LAMBDA {
+                true -> frame.depth + 1u64,
+                false -> frame.depth
+            };
+            stack[top_idx] = WalkFrame {
+                node: frame.node,
+                depth: frame.depth,
+                state: 2u8,
+                new_left: built_left
+            };
+            stack[top_idx + 1u64] = WalkFrame {
+                node: cur.right,
+                depth: right_depth,
+                state: 0u8,
+                new_left: NO_TERM
+            };
+            WalkStepOutcome {
+                ok: true,
+                next_len: len,
+                next_sp: top_idx + 2u64,
+                next_rp: rp - 1u64
+            }
+        }
+    }
+}
+
+machine walk_step_state_2(
+    nodes: @mutable [TermNode],
+    len: u64,
+    frame: WalkFrame,
+    cur: TermNode,
+    top_idx: u64,
+    results: @mutable [u64],
+    rp: u64
+) -> WalkStepOutcome
+    requires len <= nodes.length
+    requires rp <= results.length
+    ensures result.next_len <= nodes.length
+    ensures result.next_sp == top_idx
+    ensures result.next_rp <= results.length {
+    match rp > 0u64 {
+        false -> WalkStepOutcome { ok: false, next_len: len, next_sp: top_idx, next_rp: rp },
+        true -> {
+            let built_right: u64 = results[rp - 1u64];
+            match frame.new_left == cur.left && built_right == cur.right {
+                true -> {
+                    results[rp - 1u64] = frame.node;
+                    WalkStepOutcome { ok: true, next_len: len, next_sp: top_idx, next_rp: rp }
+                },
+                false ->
+                    match len < nodes.length {
+                        false -> WalkStepOutcome { ok: false, next_len: len, next_sp: top_idx, next_rp: rp },
+                        true -> {
+                            nodes[len] = TermNode {
+                                kind: cur.kind,
+                                payload: cur.payload,
+                                left: frame.new_left,
+                                right: built_right
+                            };
+                            results[rp - 1u64] = len;
+                            WalkStepOutcome {
+                                ok: true,
+                                next_len: len + 1u64,
+                                next_sp: top_idx,
+                                next_rp: rp
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine shift_step_state_0(
+    nodes: @mutable [TermNode],
+    len: u64,
+    cutoff: u64,
+    delta: u64,
+    frame: WalkFrame,
+    cur: TermNode,
+    stack: @mutable [WalkFrame],
+    top_idx: u64,
+    results: @mutable [u64],
+    rp: u64
+) -> WalkStepOutcome
+    requires len <= nodes.length
+    requires top_idx < stack.length
+    requires rp <= results.length
+    requires delta <= 4611686018427387903u64
+    requires cutoff <= 4611686018427387903u64
+    ensures result.next_len <= nodes.length
+    ensures result.next_sp <= stack.length
+    ensures result.next_rp <= results.length {
+    match cur.kind == TERM_VAR {
+        true -> {
+            let bound: u64 = match frame.depth <= 4611686018427387903u64 {
+                true -> cutoff + frame.depth,
+                false -> NO_TERM
+            };
+            match delta > 0u64 && cur.payload >= bound && cur.payload <= 4611686018427387903u64 {
+                true ->
+                    match len < nodes.length && rp < results.length {
+                        false -> WalkStepOutcome { ok: false, next_len: len, next_sp: top_idx, next_rp: rp },
+                        true -> {
+                            nodes[len] = TermNode {
+                                kind: TERM_VAR,
+                                payload: cur.payload + delta,
+                                left: NO_TERM,
+                                right: NO_TERM
+                            };
+                            results[rp] = len;
+                            WalkStepOutcome {
+                                ok: true,
+                                next_len: len + 1u64,
+                                next_sp: top_idx,
+                                next_rp: rp + 1u64
+                            }
+                        }
+                    },
+                false ->
+                    match rp < results.length {
+                        false -> WalkStepOutcome { ok: false, next_len: len, next_sp: top_idx, next_rp: rp },
+                        true -> {
+                            results[rp] = frame.node;
+                            WalkStepOutcome {
+                                ok: true,
+                                next_len: len,
+                                next_sp: top_idx,
+                                next_rp: rp + 1u64
+                            }
+                        }
+                    }
+            }
+        },
+        false ->
+            match cur.kind == TERM_APPLY || cur.kind == TERM_LAMBDA {
+                true ->
+                    match top_idx + 1u64 < stack.length {
+                        false -> WalkStepOutcome { ok: false, next_len: len, next_sp: top_idx, next_rp: rp },
+                        true -> {
+                            stack[top_idx] = WalkFrame {
+                                node: frame.node,
+                                depth: frame.depth,
+                                state: 1u8,
+                                new_left: NO_TERM
+                            };
+                            stack[top_idx + 1u64] = WalkFrame {
+                                node: cur.left,
+                                depth: frame.depth,
+                                state: 0u8,
+                                new_left: NO_TERM
+                            };
+                            WalkStepOutcome {
+                                ok: true,
+                                next_len: len,
+                                next_sp: top_idx + 2u64,
+                                next_rp: rp
+                            }
+                        }
+                    },
+                false ->
+                    match (cur.kind == TERM_CONST || cur.kind == TERM_TWO) && rp < results.length {
+                        false -> WalkStepOutcome { ok: false, next_len: len, next_sp: top_idx, next_rp: rp },
+                        true -> {
+                            results[rp] = frame.node;
+                            WalkStepOutcome {
+                                ok: true,
+                                next_len: len,
+                                next_sp: top_idx,
+                                next_rp: rp + 1u64
+                            }
+                        }
+                    }
+            }
+    }
+}
+
 machine shift_term_step(
     nodes: @mutable [TermNode],
     len: u64,
@@ -497,184 +722,36 @@ machine shift_term_step(
                         false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
                         true -> {
                             let cur: TermNode = nodes[frame.node];
-                            match frame.state == 0u8 {
+                            let outcome: WalkStepOutcome = match frame.
+                            state == 0u8 {
+                                true -> shift_step_state_0(nodes, len, cutoff, delta, frame, cur, stack, top_idx, results, rp), false -> match frame.
+                                state == 1u8 {
+                                    true -> walk_step_state_1(len, frame, cur, stack, top_idx, @results[..], rp), false -> walk_step_state_2(
+                                        nodes,
+                                        len,
+                                        frame,
+                                        cur,
+                                        top_idx,
+                                        results,
+                                        rp
+                                    )
+                                }
+                            }
+                            ;
+                            match outcome.ok {
+                                false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
                                 true ->
-                                    match cur.kind == TERM_VAR {
-                                        true -> {
-                                            let bound: u64 = match frame.depth <= 4611686018427387903u64 {
-                                                true -> cutoff + frame.depth,
-                                                false -> NO_TERM
-                                            };
-                                            match delta > 0u64 && cur.payload >= bound && cur.payload <= 4611686018427387903u64 {
-                                                true ->
-                                                    match len < nodes.length && rp < results.length {
-                                                        false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                        true -> {
-                                                            nodes[len] = TermNode {
-                                                                kind: TERM_VAR,
-                                                                payload: cur.payload + delta,
-                                                                left: NO_TERM,
-                                                                right: NO_TERM
-                                                            };
-                                                            results[rp] = len;
-                                                            shift_term_step(
-                                                                nodes,
-                                                                len + 1u64,
-                                                                cutoff,
-                                                                delta,
-                                                                stack,
-                                                                top_idx,
-                                                                results,
-                                                                rp + 1u64,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                        }
-                                                    },
-                                                false ->
-                                                    match rp < results.length {
-                                                        false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                        true -> {
-                                                            results[rp] = frame.node;
-                                                            shift_term_step(
-                                                                nodes,
-                                                                len,
-                                                                cutoff,
-                                                                delta,
-                                                                stack,
-                                                                top_idx,
-                                                                results,
-                                                                rp + 1u64,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                        },
-                                        false ->
-                                            match cur.kind == TERM_APPLY || cur.kind == TERM_LAMBDA {
-                                                true ->
-                                                    match top_idx + 1u64 < stack.length {
-                                                        false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                        true -> {
-                                                            stack[top_idx] = WalkFrame {
-                                                                node: frame.node,
-                                                                depth: frame.depth,
-                                                                state: 1u8,
-                                                                new_left: NO_TERM
-                                                            };
-                                                            stack[top_idx + 1u64] = WalkFrame {
-                                                                node: cur.left,
-                                                                depth: frame.depth,
-                                                                state: 0u8,
-                                                                new_left: NO_TERM
-                                                            };
-                                                            shift_term_step(
-                                                                nodes,
-                                                                len,
-                                                                cutoff,
-                                                                delta,
-                                                                stack,
-                                                                top_idx + 2u64,
-                                                                results,
-                                                                rp,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                        }
-                                                    },
-                                                false ->
-                                                    match (cur.kind == TERM_CONST || cur.kind == TERM_TWO) && rp < results.length {
-                                                        false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                        true -> {
-                                                            results[rp] = frame.node;
-                                                            shift_term_step(
-                                                                nodes,
-                                                                len,
-                                                                cutoff,
-                                                                delta,
-                                                                stack,
-                                                                top_idx,
-                                                                results,
-                                                                rp + 1u64,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                    },
-                                false ->
-                                    match frame.state == 1u8 {
-                                        true ->
-                                            match rp > 0u64 && top_idx + 1u64 < stack.length && frame.depth < 4611686018427387903u64 {
-                                                false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                true -> {
-                                                    let built_left: u64 = results[rp - 1u64];
-                                                    let right_depth: u64 = match cur.kind == TERM_LAMBDA {
-                                                        true -> frame.depth + 1u64,
-                                                        false -> frame.depth
-                                                    };
-                                                    stack[top_idx] = WalkFrame {
-                                                        node: frame.node,
-                                                        depth: frame.depth,
-                                                        state: 2u8,
-                                                        new_left: built_left
-                                                    };
-                                                    stack[top_idx + 1u64] = WalkFrame {
-                                                        node: cur.right,
-                                                        depth: right_depth,
-                                                        state: 0u8,
-                                                        new_left: NO_TERM
-                                                    };
-                                                    shift_term_step(
-                                                        nodes,
-                                                        len,
-                                                        cutoff,
-                                                        delta,
-                                                        stack,
-                                                        top_idx + 2u64,
-                                                        results,
-                                                        rp - 1u64,
-                                                        steps_remaining - 1u64
-                                                    )
-                                                }
-                                            },
-                                        false ->
-                                            match rp > 0u64 {
-                                                false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                true -> {
-                                                    let built_right: u64 = results[rp - 1u64];
-                                                    match frame.new_left == cur.left && built_right == cur.right {
-                                                        true -> {
-                                                            results[rp - 1u64] = frame.node;
-                                                            shift_term_step(nodes, len, cutoff, delta, stack, top_idx, results, rp, steps_remaining - 1u64)
-                                                        },
-                                                        false ->
-                                                            match len < nodes.length {
-                                                                false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                                true -> {
-                                                                    nodes[len] = TermNode {
-                                                                        kind: cur.kind,
-                                                                        payload: cur.payload,
-                                                                        left: frame.new_left,
-                                                                        right: built_right
-                                                                    };
-                                                                    results[rp - 1u64] = len;
-                                                                    shift_term_step(
-                                                                        nodes,
-                                                                        len + 1u64,
-                                                                        cutoff,
-                                                                        delta,
-                                                                        stack,
-                                                                        top_idx,
-                                                                        results,
-                                                                        rp,
-                                                                        steps_remaining - 1u64
-                                                                    )
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
+                                    shift_term_step(
+                                        nodes,
+                                        outcome.next_len,
+                                        cutoff,
+                                        delta,
+                                        stack,
+                                        outcome.next_sp,
+                                        results,
+                                        outcome.next_rp,
+                                        steps_remaining - 1u64
+                                    )
                             }
                         }
                     }
@@ -707,6 +784,87 @@ public machine shift_term_with_scratch(
 // Single-pass iterative post-order abstraction replacing every occurrence of
 // `shifted_target` under `depth` binders with `TERM_VAR(depth)` without
 // rebuilding unchanged subterms (1:1 with Rust `abstract_subterm`).
+machine abstract_step_state_0(
+    nodes: @mutable [TermNode],
+    len: u64,
+    shifted_target: u64,
+    frame: WalkFrame,
+    cur: TermNode,
+    stack: @mutable [WalkFrame],
+    top_idx: u64,
+    results: @mutable [u64],
+    rp: u64,
+    eq_stack: @mutable [EqPair]
+) -> WalkStepOutcome
+    requires len <= nodes.length
+    requires top_idx < stack.length
+    requires rp <= results.length
+    ensures result.next_len <= nodes.length
+    ensures result.next_sp <= stack.length
+    ensures result.next_rp <= results.length {
+    match structurally_equal_shifted_with_scratch(@nodes[..], len, shifted_target, frame.node, frame.depth, eq_stack) {
+        true ->
+            match len < nodes.length && rp < results.length {
+                false -> WalkStepOutcome { ok: false, next_len: len, next_sp: top_idx, next_rp: rp },
+                true -> {
+                    nodes[len] = TermNode {
+                        kind: TERM_VAR,
+                        payload: frame.depth,
+                        left: NO_TERM,
+                        right: NO_TERM
+                    };
+                    results[rp] = len;
+                    WalkStepOutcome {
+                        ok: true,
+                        next_len: len + 1u64,
+                        next_sp: top_idx,
+                        next_rp: rp + 1u64
+                    }
+                }
+            },
+        false ->
+            match cur.kind == TERM_APPLY || cur.kind == TERM_LAMBDA {
+                true ->
+                    match top_idx + 1u64 < stack.length {
+                        false -> WalkStepOutcome { ok: false, next_len: len, next_sp: top_idx, next_rp: rp },
+                        true -> {
+                            stack[top_idx] = WalkFrame {
+                                node: frame.node,
+                                depth: frame.depth,
+                                state: 1u8,
+                                new_left: NO_TERM
+                            };
+                            stack[top_idx + 1u64] = WalkFrame {
+                                node: cur.left,
+                                depth: frame.depth,
+                                state: 0u8,
+                                new_left: NO_TERM
+                            };
+                            WalkStepOutcome {
+                                ok: true,
+                                next_len: len,
+                                next_sp: top_idx + 2u64,
+                                next_rp: rp
+                            }
+                        }
+                    },
+                false ->
+                    match (cur.kind == TERM_CONST || cur.kind == TERM_VAR || cur.kind == TERM_TWO) && rp < results.length {
+                        false -> WalkStepOutcome { ok: false, next_len: len, next_sp: top_idx, next_rp: rp },
+                        true -> {
+                            results[rp] = frame.node;
+                            WalkStepOutcome {
+                                ok: true,
+                                next_len: len,
+                                next_sp: top_idx,
+                                next_rp: rp + 1u64
+                            }
+                        }
+                    }
+            }
+    }
+}
+
 machine abstract_subterm_step(
     nodes: @mutable [TermNode],
     len: u64,
@@ -738,168 +896,36 @@ machine abstract_subterm_step(
                         false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
                         true -> {
                             let cur: TermNode = nodes[frame.node];
-                            match frame.state == 0u8 {
+                            let outcome: WalkStepOutcome = match frame.
+                            state == 0u8 {
+                                true -> abstract_step_state_0(nodes, len, shifted_target, frame, cur, stack, top_idx, results, rp, eq_stack), false -> match frame.
+                                state == 1u8 {
+                                    true -> walk_step_state_1(len, frame, cur, stack, top_idx, @results[..], rp), false -> walk_step_state_2(
+                                        nodes,
+                                        len,
+                                        frame,
+                                        cur,
+                                        top_idx,
+                                        results,
+                                        rp
+                                    )
+                                }
+                            }
+                            ;
+                            match outcome.ok {
+                                false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
                                 true ->
-                                    match structurally_equal_shifted_with_scratch(@nodes[..], len, shifted_target, frame.node, frame.depth, eq_stack) {
-                                        true ->
-                                            match len < nodes.length && rp < results.length {
-                                                false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                true -> {
-                                                    nodes[len] = TermNode {
-                                                        kind: TERM_VAR,
-                                                        payload: frame.depth,
-                                                        left: NO_TERM,
-                                                        right: NO_TERM
-                                                    };
-                                                    results[rp] = len;
-                                                    abstract_subterm_step(
-                                                        nodes,
-                                                        len + 1u64,
-                                                        shifted_target,
-                                                        stack,
-                                                        top_idx,
-                                                        results,
-                                                        rp + 1u64,
-                                                        eq_stack,
-                                                        steps_remaining - 1u64
-                                                    )
-                                                }
-                                            },
-                                        false ->
-                                            match cur.kind == TERM_APPLY || cur.kind == TERM_LAMBDA {
-                                                true ->
-                                                    match top_idx + 1u64 < stack.length {
-                                                        false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                        true -> {
-                                                            stack[top_idx] = WalkFrame {
-                                                                node: frame.node,
-                                                                depth: frame.depth,
-                                                                state: 1u8,
-                                                                new_left: NO_TERM
-                                                            };
-                                                            stack[top_idx + 1u64] = WalkFrame {
-                                                                node: cur.left,
-                                                                depth: frame.depth,
-                                                                state: 0u8,
-                                                                new_left: NO_TERM
-                                                            };
-                                                            abstract_subterm_step(
-                                                                nodes,
-                                                                len,
-                                                                shifted_target,
-                                                                stack,
-                                                                top_idx + 2u64,
-                                                                results,
-                                                                rp,
-                                                                eq_stack,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                        }
-                                                    },
-                                                false ->
-                                                    match (cur.kind == TERM_CONST || cur.kind == TERM_VAR || cur.kind == TERM_TWO) && rp < results.length {
-                                                        false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                        true -> {
-                                                            results[rp] = frame.node;
-                                                            abstract_subterm_step(
-                                                                nodes,
-                                                                len,
-                                                                shifted_target,
-                                                                stack,
-                                                                top_idx,
-                                                                results,
-                                                                rp + 1u64,
-                                                                eq_stack,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                    },
-                                false ->
-                                    match frame.state == 1u8 {
-                                        true ->
-                                            match rp > 0u64 && top_idx + 1u64 < stack.length && frame.depth < 4611686018427387903u64 {
-                                                false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                true -> {
-                                                    let built_left: u64 = results[rp - 1u64];
-                                                    let right_depth: u64 = match cur.kind == TERM_LAMBDA {
-                                                        true -> frame.depth + 1u64,
-                                                        false -> frame.depth
-                                                    };
-                                                    stack[top_idx] = WalkFrame {
-                                                        node: frame.node,
-                                                        depth: frame.depth,
-                                                        state: 2u8,
-                                                        new_left: built_left
-                                                    };
-                                                    stack[top_idx + 1u64] = WalkFrame {
-                                                        node: cur.right,
-                                                        depth: right_depth,
-                                                        state: 0u8,
-                                                        new_left: NO_TERM
-                                                    };
-                                                    abstract_subterm_step(
-                                                        nodes,
-                                                        len,
-                                                        shifted_target,
-                                                        stack,
-                                                        top_idx + 2u64,
-                                                        results,
-                                                        rp - 1u64,
-                                                        eq_stack,
-                                                        steps_remaining - 1u64
-                                                    )
-                                                }
-                                            },
-                                        false ->
-                                            match rp > 0u64 {
-                                                false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                true -> {
-                                                    let built_right: u64 = results[rp - 1u64];
-                                                    match frame.new_left == cur.left && built_right == cur.right {
-                                                        true -> {
-                                                            results[rp - 1u64] = frame.node;
-                                                            abstract_subterm_step(
-                                                                nodes,
-                                                                len,
-                                                                shifted_target,
-                                                                stack,
-                                                                top_idx,
-                                                                results,
-                                                                rp,
-                                                                eq_stack,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                        },
-                                                        false ->
-                                                            match len < nodes.length {
-                                                                false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
-                                                                true -> {
-                                                                    nodes[len] = TermNode {
-                                                                        kind: cur.kind,
-                                                                        payload: cur.payload,
-                                                                        left: frame.new_left,
-                                                                        right: built_right
-                                                                    };
-                                                                    results[rp - 1u64] = len;
-                                                                    abstract_subterm_step(
-                                                                        nodes,
-                                                                        len + 1u64,
-                                                                        shifted_target,
-                                                                        stack,
-                                                                        top_idx,
-                                                                        results,
-                                                                        rp,
-                                                                        eq_stack,
-                                                                        steps_remaining - 1u64
-                                                                    )
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
+                                    abstract_subterm_step(
+                                        nodes,
+                                        outcome.next_len,
+                                        shifted_target,
+                                        stack,
+                                        outcome.next_sp,
+                                        results,
+                                        outcome.next_rp,
+                                        eq_stack,
+                                        steps_remaining - 1u64
+                                    )
                             }
                         }
                     }

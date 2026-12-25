@@ -59,6 +59,266 @@ const COMBINE_MUL: u8 = 2u8;
 
 // Overflow-checked pre-expansion summand counter (1:1 with `rearrangement.rs::summands`).
 // Counts summands without allocating any expanded terms.
+data SummandStepOutcome [copy] {
+    ok: bool8;
+    next_sp: u64;
+    next_rp: u64;
+    pot_drop: u64;
+}
+
+machine step_summand_outer(
+    outer: |abs|::BinaryOperands,
+    expands_mode: u8,
+    frame: SummandFrame,
+    stack: @mutable [SummandFrame],
+    top_idx: u64,
+    sp: u64,
+    rp: u64,
+    w_old: u64,
+    rem_pot: u64
+) -> SummandStepOutcome
+    requires top_idx < stack.length
+    requires sp <= stack.length
+    requires w_old >= 1u64
+    requires w_old <= rem_pot
+    ensures result.next_sp <= stack.length
+    ensures result.next_rp == rp
+    ensures result.pot_drop >= 1u64
+    ensures result.pot_drop <= rem_pot {
+    match expands_mode == EXPAND_RIGHT || expands_mode == EXPAND_LEFT {
+        true ->
+            match frame.tree_depth < MAX_TREE_DEPTH {
+                false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
+                true -> {
+                    let w_new: u64 = |abs|::postorder_weight(frame.tree_depth + 1u64, 0u8);
+                    match w_new < w_old {
+                        false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
+                        true -> {
+                            let child_term: u64 = match expands_mode == EXPAND_RIGHT {
+                                true -> outer.second,
+                                false -> outer.first
+                            };
+                            stack[top_idx] = SummandFrame {
+                                term: child_term,
+                                tree_depth: frame.tree_depth + 1u64,
+                                combine_kind: COMBINE_LEAF,
+                                state: 0u8,
+                                left_count: 0u64
+                            };
+                            SummandStepOutcome { ok: true, next_sp: sp, next_rp: rp, pot_drop: w_old - w_new }
+                        }
+                    }
+                }
+            },
+        false ->
+            match expands_mode == EXPAND_BOTH && top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
+                false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
+                true -> {
+                    let w_new: u64 = |abs|::postorder_weight(frame.tree_depth, 1u8) + |abs|::postorder_weight(frame.tree_depth + 1u64, 0u8);
+                    match w_new < w_old {
+                        false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
+                        true -> {
+                            stack[top_idx] = SummandFrame {
+                                term: outer.second,
+                                tree_depth: frame.tree_depth,
+                                combine_kind: COMBINE_MUL,
+                                state: 1u8,
+                                left_count: 0u64
+                            };
+                            stack[top_idx + 1u64] = SummandFrame {
+                                term: outer.first,
+                                tree_depth: frame.tree_depth + 1u64,
+                                combine_kind: COMBINE_LEAF,
+                                state: 0u8,
+                                left_count: 0u64
+                            };
+                            SummandStepOutcome {
+                                ok: true,
+                                next_sp: top_idx + 2u64,
+                                next_rp: rp,
+                                pot_drop: w_old - w_new
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine step_summand_state_0(
+    nodes: @[|abs|::TermNode],
+    len: u64,
+    outer_op: u64,
+    inner_op: u64,
+    expands_mode: u8,
+    frame: SummandFrame,
+    stack: @mutable [SummandFrame],
+    top_idx: u64,
+    sp: u64,
+    results: @mutable [u64],
+    rp: u64,
+    eq_stack: @mutable [|abs|::EqPair],
+    w_old: u64,
+    rem_pot: u64
+) -> SummandStepOutcome
+    requires len <= nodes.length
+    requires top_idx < stack.length
+    requires sp <= stack.length
+    requires rp <= results.length
+    requires w_old >= 1u64
+    requires w_old <= rem_pot
+    ensures result.next_sp <= stack.length
+    ensures result.next_rp <= results.length
+    ensures result.pot_drop >= 1u64
+    ensures result.pot_drop <= rem_pot {
+    let inner: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(nodes, len, inner_op, frame.term, eq_stack);
+    match inner.found {
+        true ->
+            match top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
+                false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
+                true -> {
+                    let w_new: u64 = |abs|::postorder_weight(frame.tree_depth, 1u8) + |abs|::postorder_weight(frame.tree_depth + 1u64, 0u8);
+                    match w_new < w_old {
+                        false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
+                        true -> {
+                            stack[top_idx] = SummandFrame {
+                                term: inner.second,
+                                tree_depth: frame.tree_depth,
+                                combine_kind: COMBINE_ADD,
+                                state: 1u8,
+                                left_count: 0u64
+                            };
+                            stack[top_idx + 1u64] = SummandFrame {
+                                term: inner.first,
+                                tree_depth: frame.tree_depth + 1u64,
+                                combine_kind: COMBINE_LEAF,
+                                state: 0u8,
+                                left_count: 0u64
+                            };
+                            SummandStepOutcome {
+                                ok: true,
+                                next_sp: top_idx + 2u64,
+                                next_rp: rp,
+                                pot_drop: w_old - w_new
+                            }
+                        }
+                    }
+                }
+            },
+        false -> {
+            let outer: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(nodes, len, outer_op, frame.term, eq_stack);
+            match outer.found {
+                true -> step_summand_outer(outer, expands_mode, frame, stack, top_idx, sp, rp, w_old, rem_pot),
+                false ->
+                    match rp < results.length {
+                        false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
+                        true -> {
+                            results[rp] = 1u64;
+                            SummandStepOutcome {
+                                ok: true,
+                                next_sp: top_idx,
+                                next_rp: rp + 1u64,
+                                pot_drop: w_old
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine step_summand_state_1(
+    frame: SummandFrame,
+    stack: @mutable [SummandFrame],
+    top_idx: u64,
+    results: @[u64],
+    rp: u64,
+    w_old: u64,
+    rem_pot: u64
+) -> SummandStepOutcome
+    requires top_idx < stack.length
+    requires rp <= results.length
+    requires w_old >= 1u64
+    requires w_old <= rem_pot
+    ensures result.next_sp <= stack.length
+    ensures result.next_rp <= results.length
+    ensures result.pot_drop >= 1u64
+    ensures result.pot_drop <= rem_pot {
+    match rp > 0u64 && top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
+        false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
+        true -> {
+            let w_new: u64 = |abs|::postorder_weight(frame.tree_depth, 2u8) + |abs|::postorder_weight(frame.tree_depth + 1u64, 0u8);
+            match w_new < w_old {
+                false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
+                true -> {
+                    let left_val: u64 = results[rp - 1u64];
+                    stack[top_idx] = SummandFrame {
+                        term: frame.term,
+                        tree_depth: frame.tree_depth,
+                        combine_kind: frame.combine_kind,
+                        state: 2u8,
+                        left_count: left_val
+                    };
+                    stack[top_idx + 1u64] = SummandFrame {
+                        term: frame.term,
+                        tree_depth: frame.tree_depth + 1u64,
+                        combine_kind: COMBINE_LEAF,
+                        state: 0u8,
+                        left_count: 0u64
+                    };
+                    SummandStepOutcome {
+                        ok: true,
+                        next_sp: top_idx + 2u64,
+                        next_rp: rp - 1u64,
+                        pot_drop: w_old - w_new
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_summand_state_2(
+    frame: SummandFrame,
+    top_idx: u64,
+    results: @mutable [u64],
+    rp: u64,
+    w_old: u64,
+    rem_pot: u64
+) -> SummandStepOutcome
+    requires rp <= results.length
+    requires w_old >= 1u64
+    requires w_old <= rem_pot
+    ensures result.next_sp == top_idx
+    ensures result.next_rp <= results.length
+    ensures result.pot_drop >= 1u64
+    ensures result.pot_drop <= rem_pot {
+    match rp > 0u64 {
+        false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
+        true -> {
+            let right_val: u64 = results[rp - 1u64];
+            match frame.combine_kind == COMBINE_ADD {
+                true ->
+                    match frame.left_count <= 4611686018427387903u64 && right_val <= 4611686018427387903u64 {
+                        false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
+                        true -> {
+                            results[rp - 1u64] = frame.left_count + right_val;
+                            SummandStepOutcome { ok: true, next_sp: top_idx, next_rp: rp, pot_drop: w_old }
+                        }
+                    },
+                false ->
+                    match frame.left_count <= 4294967295u64 && right_val <= 4294967295u64 {
+                        false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
+                        true -> {
+                            results[rp - 1u64] = frame.left_count * right_val;
+                            SummandStepOutcome { ok: true, next_sp: top_idx, next_rp: rp, pot_drop: w_old }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine count_summands_step(
     nodes: @[|abs|::TermNode],
     len: u64,
@@ -91,288 +351,55 @@ machine count_summands_step(
                     let w_old: u64 = |abs|::postorder_weight(frame.tree_depth, frame.state);
                     match w_old <= rem_pot {
                         false -> SummandCountResult { ok: false, count: 0u64 },
-                        true ->
-                            match frame.state == 0u8 {
-                                true -> {
-                                    let inner: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(nodes, len, inner_op, frame.term, eq_stack);
-                                    match inner.found {
-                                        true ->
-                                            match top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
-                                                false -> SummandCountResult { ok: false, count: 0u64 },
-                                                true -> {
-                                                    let w_new: u64 = |abs|::postorder_weight(frame.tree_depth, 1u8) + |abs|::postorder_weight(
-                                                        frame.tree_depth + 1u64,
-                                                        0u8
-                                                    );
-                                                    match w_new < w_old {
-                                                        false -> SummandCountResult { ok: false, count: 0u64 },
-                                                        true -> {
-                                                            stack[top_idx] = SummandFrame {
-                                                                term: inner.second,
-                                                                tree_depth: frame.tree_depth,
-                                                                combine_kind: COMBINE_ADD,
-                                                                state: 1u8,
-                                                                left_count: 0u64
-                                                            };
-                                                            stack[top_idx + 1u64] = SummandFrame {
-                                                                term: inner.first,
-                                                                tree_depth: frame.tree_depth + 1u64,
-                                                                combine_kind: COMBINE_LEAF,
-                                                                state: 0u8,
-                                                                left_count: 0u64
-                                                            };
-                                                            count_summands_step(
-                                                                nodes,
-                                                                len,
-                                                                outer_op,
-                                                                inner_op,
-                                                                expands_mode,
-                                                                stack,
-                                                                top_idx + 2u64,
-                                                                results,
-                                                                rp,
-                                                                eq_stack,
-                                                                rem_pot - (w_old - w_new)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                        false -> {
-                                            let outer: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(nodes, len, outer_op, frame.term, eq_stack);
-                                            match outer.found {
-                                                true ->
-                                                    match expands_mode == EXPAND_RIGHT {
-                                                        true ->
-                                                            match frame.tree_depth < MAX_TREE_DEPTH {
-                                                                false -> SummandCountResult { ok: false, count: 0u64 },
-                                                                true -> {
-                                                                    let w_new: u64 = |abs|::postorder_weight(frame.tree_depth + 1u64, 0u8);
-                                                                    match w_new < w_old {
-                                                                        false -> SummandCountResult { ok: false, count: 0u64 },
-                                                                        true -> {
-                                                                            stack[top_idx] = SummandFrame {
-                                                                                term: outer.second,
-                                                                                tree_depth: frame.tree_depth + 1u64,
-                                                                                combine_kind: COMBINE_LEAF,
-                                                                                state: 0u8,
-                                                                                left_count: 0u64
-                                                                            };
-                                                                            count_summands_step(
-                                                                                nodes,
-                                                                                len,
-                                                                                outer_op,
-                                                                                inner_op,
-                                                                                expands_mode,
-                                                                                stack,
-                                                                                sp,
-                                                                                results,
-                                                                                rp,
-                                                                                eq_stack,
-                                                                                rem_pot - (w_old - w_new)
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            },
-                                                        false ->
-                                                            match expands_mode == EXPAND_LEFT {
-                                                                true ->
-                                                                    match frame.tree_depth < MAX_TREE_DEPTH {
-                                                                        false -> SummandCountResult { ok: false, count: 0u64 },
-                                                                        true -> {
-                                                                            let w_new: u64 = |abs|::postorder_weight(frame.tree_depth + 1u64, 0u8);
-                                                                            match w_new < w_old {
-                                                                                false -> SummandCountResult { ok: false, count: 0u64 },
-                                                                                true -> {
-                                                                                    stack[top_idx] = SummandFrame {
-                                                                                        term: outer.first,
-                                                                                        tree_depth: frame.tree_depth + 1u64,
-                                                                                        combine_kind: COMBINE_LEAF,
-                                                                                        state: 0u8,
-                                                                                        left_count: 0u64
-                                                                                    };
-                                                                                    count_summands_step(
-                                                                                        nodes,
-                                                                                        len,
-                                                                                        outer_op,
-                                                                                        inner_op,
-                                                                                        expands_mode,
-                                                                                        stack,
-                                                                                        sp,
-                                                                                        results,
-                                                                                        rp,
-                                                                                        eq_stack,
-                                                                                        rem_pot - (w_old - w_new)
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    },
-                                                                false ->
-                                                                    match expands_mode == EXPAND_BOTH && top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
-                                                                        false -> SummandCountResult { ok: false, count: 0u64 },
-                                                                        true -> {
-                                                                            let w_new: u64 = |abs|::postorder_weight(frame.tree_depth, 1u8) + |abs|::postorder_weight(
-                                                                                frame.tree_depth + 1u64,
-                                                                                0u8
-                                                                            );
-                                                                            match w_new < w_old {
-                                                                                false -> SummandCountResult { ok: false, count: 0u64 },
-                                                                                true -> {
-                                                                                    stack[top_idx] = SummandFrame {
-                                                                                        term: outer.second,
-                                                                                        tree_depth: frame.tree_depth,
-                                                                                        combine_kind: COMBINE_MUL,
-                                                                                        state: 1u8,
-                                                                                        left_count: 0u64
-                                                                                    };
-                                                                                    stack[top_idx + 1u64] = SummandFrame {
-                                                                                        term: outer.first,
-                                                                                        tree_depth: frame.tree_depth + 1u64,
-                                                                                        combine_kind: COMBINE_LEAF,
-                                                                                        state: 0u8,
-                                                                                        left_count: 0u64
-                                                                                    };
-                                                                                    count_summands_step(
-                                                                                        nodes,
-                                                                                        len,
-                                                                                        outer_op,
-                                                                                        inner_op,
-                                                                                        expands_mode,
-                                                                                        stack,
-                                                                                        top_idx + 2u64,
-                                                                                        results,
-                                                                                        rp,
-                                                                                        eq_stack,
-                                                                                        rem_pot - (w_old - w_new)
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                    },
-                                                false ->
-                                                    match rp < results.length {
-                                                        false -> SummandCountResult { ok: false, count: 0u64 },
-                                                        true -> {
-                                                            results[rp] = 1u64;
-                                                            count_summands_step(
-                                                                nodes,
-                                                                len,
-                                                                outer_op,
-                                                                inner_op,
-                                                                expands_mode,
-                                                                stack,
-                                                                top_idx,
-                                                                results,
-                                                                rp + 1u64,
-                                                                eq_stack,
-                                                                rem_pot - w_old
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                },
-                                false ->
-                                    match frame.state == 1u8 {
-                                        true ->
-                                            match rp > 0u64 && top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
-                                                false -> SummandCountResult { ok: false, count: 0u64 },
-                                                true -> {
-                                                    let w_new: u64 = |abs|::postorder_weight(frame.tree_depth, 2u8) + |abs|::postorder_weight(
-                                                        frame.tree_depth + 1u64,
-                                                        0u8
-                                                    );
-                                                    match w_new < w_old {
-                                                        false -> SummandCountResult { ok: false, count: 0u64 },
-                                                        true -> {
-                                                            let left_val: u64 = results[rp - 1u64];
-                                                            stack[top_idx] = SummandFrame {
-                                                                term: frame.term,
-                                                                tree_depth: frame.tree_depth,
-                                                                combine_kind: frame.combine_kind,
-                                                                state: 2u8,
-                                                                left_count: left_val
-                                                            };
-                                                            stack[top_idx + 1u64] = SummandFrame {
-                                                                term: frame.term,
-                                                                tree_depth: frame.tree_depth + 1u64,
-                                                                combine_kind: COMBINE_LEAF,
-                                                                state: 0u8,
-                                                                left_count: 0u64
-                                                            };
-                                                            count_summands_step(
-                                                                nodes,
-                                                                len,
-                                                                outer_op,
-                                                                inner_op,
-                                                                expands_mode,
-                                                                stack,
-                                                                top_idx + 2u64,
-                                                                results,
-                                                                rp - 1u64,
-                                                                eq_stack,
-                                                                rem_pot - (w_old - w_new)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                        false ->
-                                            match rp > 0u64 {
-                                                false -> SummandCountResult { ok: false, count: 0u64 },
-                                                true -> {
-                                                    let right_val: u64 = results[rp - 1u64];
-                                                    match frame.combine_kind == COMBINE_ADD {
-                                                        true ->
-                                                            match frame.left_count <= 4611686018427387903u64 && right_val <= 4611686018427387903u64 {
-                                                                false -> SummandCountResult { ok: false, count: 0u64 },
-                                                                true -> {
-                                                                    results[rp - 1u64] = frame.left_count + right_val;
-                                                                    count_summands_step(
-                                                                        nodes,
-                                                                        len,
-                                                                        outer_op,
-                                                                        inner_op,
-                                                                        expands_mode,
-                                                                        stack,
-                                                                        top_idx,
-                                                                        results,
-                                                                        rp,
-                                                                        eq_stack,
-                                                                        rem_pot - w_old
-                                                                    )
-                                                                }
-                                                            },
-                                                        false ->
-                                                            match frame.left_count <= 4294967295u64 && right_val <= 4294967295u64 {
-                                                                false -> SummandCountResult { ok: false, count: 0u64 },
-                                                                true -> {
-                                                                    results[rp - 1u64] = frame.left_count * right_val;
-                                                                    count_summands_step(
-                                                                        nodes,
-                                                                        len,
-                                                                        outer_op,
-                                                                        inner_op,
-                                                                        expands_mode,
-                                                                        stack,
-                                                                        top_idx,
-                                                                        results,
-                                                                        rp,
-                                                                        eq_stack,
-                                                                        rem_pot - w_old
-                                                                    )
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
+                        true -> {
+                            let outcome: SummandStepOutcome = match frame.
+                            state == 0u8 {
+                                true -> step_summand_state_0(
+                                    nodes,
+                                    len,
+                                    outer_op,
+                                    inner_op,
+                                    expands_mode,
+                                    frame,
+                                    stack,
+                                    top_idx,
+                                    sp,
+                                    results,
+                                    rp,
+                                    eq_stack,
+                                    w_old,
+                                    rem_pot
+                                ), false -> match frame.
+                                state == 1u8 {
+                                    true -> step_summand_state_1(frame, stack, top_idx, @results[..], rp, w_old, rem_pot), false -> step_summand_state_2(
+                                        frame,
+                                        top_idx,
+                                        results,
+                                        rp,
+                                        w_old,
+                                        rem_pot
+                                    )
+                                }
                             }
+                            ;
+                            match outcome.ok {
+                                false -> SummandCountResult { ok: false, count: 0u64 },
+                                true ->
+                                    count_summands_step(
+                                        nodes,
+                                        len,
+                                        outer_op,
+                                        inner_op,
+                                        expands_mode,
+                                        stack,
+                                        outcome.next_sp,
+                                        results,
+                                        outcome.next_rp,
+                                        eq_stack,
+                                        rem_pot - outcome.pot_drop
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -732,6 +759,90 @@ public machine build_expansion_attempts_with_scratch(
 }
 
 // Flattens an associative chain of `op` in left-to-right operand order.
+data FlattenStepOutcome [copy] {
+    ok: bool8;
+    next_sp: u64;
+    next_out_len: u64;
+    pot_drop: u64;
+}
+
+machine step_flatten_assoc_frame(
+    nodes: @[|abs|::TermNode],
+    len: u64,
+    op: u64,
+    frame: FlattenFrame,
+    stack: @mutable [FlattenFrame],
+    top_idx: u64,
+    out: @mutable [u64],
+    out_len: u64,
+    eq_stack: @mutable [|abs|::EqPair],
+    w_old: u64,
+    rem_pot: u64
+) -> FlattenStepOutcome
+    requires len <= nodes.length
+    requires top_idx < stack.length
+    requires out_len <= out.length
+    requires w_old >= 1u64
+    requires w_old <= rem_pot
+    ensures result.next_sp <= stack.length
+    ensures result.next_out_len <= out.length
+    ensures result.pot_drop >= 1u64
+    ensures result.pot_drop <= rem_pot {
+    let pair: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(nodes, len, op, frame.term, eq_stack);
+    match pair.found {
+        true ->
+            match top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
+                false -> FlattenStepOutcome {
+                        ok: false,
+                        next_sp: top_idx,
+                        next_out_len: out_len,
+                        pot_drop: w_old
+                    },
+                true -> {
+                    let w_child: u64 = |abs|::preorder_weight(frame.tree_depth + 1u64);
+                    let w_new: u64 = w_child + w_child;
+                    match w_new < w_old {
+                        false -> FlattenStepOutcome {
+                                ok: false,
+                                next_sp: top_idx,
+                                next_out_len: out_len,
+                                pot_drop: w_old
+                            },
+                        true -> {
+                            // Push right first so left is popped first (left-to-right order).
+                            stack[top_idx] = FlattenFrame { term: pair.second, tree_depth: frame.tree_depth + 1u64 };
+                            stack[top_idx + 1u64] = FlattenFrame { term: pair.first, tree_depth: frame.tree_depth + 1u64 };
+                            FlattenStepOutcome {
+                                ok: true,
+                                next_sp: top_idx + 2u64,
+                                next_out_len: out_len,
+                                pot_drop: w_old - w_new
+                            }
+                        }
+                    }
+                }
+            },
+        false ->
+            match out_len < out.length {
+                false -> FlattenStepOutcome {
+                        ok: false,
+                        next_sp: top_idx,
+                        next_out_len: out_len,
+                        pot_drop: w_old
+                    },
+                true -> {
+                    out[out_len] = frame.term;
+                    FlattenStepOutcome {
+                        ok: true,
+                        next_sp: top_idx,
+                        next_out_len: out_len + 1u64,
+                        pot_drop: w_old
+                    }
+                }
+            }
+    }
+}
+
 machine flatten_assoc_step(
     nodes: @[|abs|::TermNode],
     len: u64,
@@ -760,33 +871,23 @@ machine flatten_assoc_step(
                     match w_old <= rem_pot {
                         false -> FlattenAssocResult { ok: false, count: out_len },
                         true -> {
-                            let pair: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(nodes, len, op, frame.term, eq_stack);
-                            match pair.found {
+                            let outcome: FlattenStepOutcome = step_flatten_assoc_frame(
+                                nodes,
+                                len,
+                                op,
+                                frame,
+                                stack,
+                                top_idx,
+                                out,
+                                out_len,
+                                eq_stack,
+                                w_old,
+                                rem_pot
+                            );
+                            match outcome.ok {
+                                false -> FlattenAssocResult { ok: false, count: out_len },
                                 true ->
-                                    match top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
-                                        true -> {
-                                            let w_child: u64 = |abs|::preorder_weight(frame.tree_depth + 1u64);
-                                            let w_new: u64 = w_child + w_child;
-                                            match w_new < w_old {
-                                                true -> {
-                                                    // Push right first so left is popped first (left-to-right order).
-                                                    stack[top_idx] = FlattenFrame { term: pair.second, tree_depth: frame.tree_depth + 1u64 };
-                                                    stack[top_idx + 1u64] = FlattenFrame { term: pair.first, tree_depth: frame.tree_depth + 1u64 };
-                                                    flatten_assoc_step(nodes, len, op, stack, top_idx + 2u64, out, out_len, eq_stack, rem_pot - (w_old - w_new))
-                                                },
-                                                false -> FlattenAssocResult { ok: false, count: out_len }
-                                            }
-                                        },
-                                        false -> FlattenAssocResult { ok: false, count: out_len }
-                                    },
-                                false ->
-                                    match out_len < out.length {
-                                        true -> {
-                                            out[out_len] = frame.term;
-                                            flatten_assoc_step(nodes, len, op, stack, top_idx, out, out_len + 1u64, eq_stack, rem_pot - w_old)
-                                        },
-                                        false -> FlattenAssocResult { ok: false, count: out_len }
-                                    }
+                                    flatten_assoc_step(nodes, len, op, stack, outcome.next_sp, out, outcome.next_out_len, eq_stack, rem_pot - outcome.pot_drop)
                             }
                         }
                     }
