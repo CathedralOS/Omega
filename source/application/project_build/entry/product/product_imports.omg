@@ -289,9 +289,10 @@ public machine selected_path_slices(
                         slot != 0 || header.local_count != 1 || local_paths.length == 0 || header.used > paths.length -> "",
                         _ -> {
                             let path: |custody|::TextSpan = local_paths[0];
+                            let path_end: u64 = path.start +| path.len;
                             transition {
-                                path.start > header.used || path.len > header.used - path.start -> "",
-                                _ -> @paths[path.start..path.start + path.len]
+                                path.start > header.used || path.len > header.used - path.start || path.start > path_end || path_end > paths.length -> "",
+                                _ -> @paths[path.start..path_end]
                             }
                         }
                     }
@@ -422,6 +423,26 @@ machine local_alias_pools_slices(
             }
         }
     }
+}
+
+public machine local_alias_pools(
+    build_pool: @[u8],
+    product_pool: @[u8],
+    build: @|custody|::SourceFile,
+    page: @|custody|::SourceFile,
+    items: @[|imports|::Row],
+    selection: Selection,
+    selected: @|authored|::EntryImports
+) -> |custody|::TextSpan {
+    let header: |authored|::EntryImportsHeader = |authored|::EntryImportsHeader {
+        capture_only: selected.capture_only,
+        count: selected.count,
+        used: selected.used,
+        entry_length: selected.entry_length,
+        local_count: selected.local_count,
+        package_count: selected.package_count
+    };
+    local_alias_pools_slices(build_pool, product_pool, build, page, items, selection, header, @selected.paths[..], @selected.local_paths[..])
 }
 
 machine valid_imports(

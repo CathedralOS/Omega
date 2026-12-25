@@ -303,13 +303,16 @@ machine retain_file(
                     let pending: |authored|::PendingPackage = selected_packages[0];
                     let root: |custody|::TextSpan = pending.root;
                     let path: |custody|::TextSpan = pending.path;
+                    let root_end: u64 = root.start +| root.len;
+                    let path_end: u64 = path.start +| path.len;
                     transition {
                         root.len == 0 || path.len == 0 || selected_header.used > selected_paths.length -> false,
                         root.start > selected_header.used || root.len > selected_header.used - root.start || path.start > selected_header.used || path.len > selected_header.used - path.start ->
                             false,
+                        root.start > root_end || root_end > selected_paths.length || path.start > path_end || path_end > selected_paths.length -> false,
                         _ -> {
-                            let alias: |views|::FieldSpan = store_text(retained, @selected_paths[root.start..root.start + root.len]);
-                            let file: |views|::FieldSpan = store_text(retained, @selected_paths[path.start..path.start + path.len]);
+                            let alias: |views|::FieldSpan = store_text(retained, @selected_paths[root.start..root_end]);
+                            let file: |views|::FieldSpan = store_text(retained, @selected_paths[path.start..path_end]);
                             $output = File { owner: Owner::Dependency { alias: alias }, path: file };
                             span_ok(retained, alias) && span_ok(retained, file)
                         }
