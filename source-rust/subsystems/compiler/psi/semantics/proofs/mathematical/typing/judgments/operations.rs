@@ -45,7 +45,7 @@ pub(super) fn step_operation(
 ) -> Result<StepOutcome, CoreError> {
     let value = match current {
         Operation::CheckConversion(query) => {
-            pending.push(Pending::ConversionType(Box::new(query)));
+            pending.push(Pending::ConversionType(query));
             return Ok(StepOutcome::Next(Operation::Infer(query.shared_type)));
         }
         Operation::Convert(query) => {

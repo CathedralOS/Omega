@@ -316,7 +316,6 @@ fn drive_loop(
                     value = JudgmentValue::Inferred(ty);
                 }
                 Pending::ConversionType(query) => {
-                    let query = *query;
                     let shared_sort = inferred_sort_handle(
                         arena,
                         context,
@@ -324,10 +323,10 @@ fn drive_loop(
                         value.require_inferred(),
                         budget,
                     )?;
-                    pending.push(Pending::ConversionLeft(Box::new(ConversionLeftFrame {
+                    pending.push(Pending::ConversionLeft(ConversionLeftFrame {
                         query,
                         shared_sort,
-                    })));
+                    }));
                     current = Operation::CheckFormed {
                         term: query.terms.left,
                         expected: query.shared_type,
@@ -335,13 +334,12 @@ fn drive_loop(
                     };
                     break;
                 }
-                Pending::ConversionLeft(frame) => {
-                    let ConversionLeftFrame { query, shared_sort } = *frame;
+                Pending::ConversionLeft(ConversionLeftFrame { query, shared_sort }) => {
                     value.require_checked();
-                    pending.push(Pending::ConversionRight(Box::new(ConversionRightFrame {
+                    pending.push(Pending::ConversionRight(ConversionRightFrame {
                         query,
                         shared_sort,
-                    })));
+                    }));
                     current = Operation::CheckFormed {
                         term: query.terms.right,
                         expected: query.shared_type,
@@ -349,8 +347,7 @@ fn drive_loop(
                     };
                     break;
                 }
-                Pending::ConversionRight(frame) => {
-                    let ConversionRightFrame { query, shared_sort } = *frame;
+                Pending::ConversionRight(ConversionRightFrame { query, shared_sort }) => {
                     value.require_checked();
                     pending.push(Pending::ConversionScope {
                         prefix: context.bindings.len(),
@@ -405,14 +402,13 @@ fn drive_loop(
                     };
                     break;
                 }
-                Pending::CheckLambdaAnnotation(frame) => {
-                    let CheckLambdaAnnotationFrame {
-                        domain,
-                        body,
-                        expected_domain,
-                        codomain,
-                        shared_domain,
-                    } = *frame;
+                Pending::CheckLambdaAnnotation(CheckLambdaAnnotationFrame {
+                    domain,
+                    body,
+                    expected_domain,
+                    codomain,
+                    shared_domain,
+                }) => {
                     value.require_checked();
                     let query = comparison::Query::ordinary(domain, expected_domain, shared_domain);
                     pending.push(Pending::Compared(Compared::Annotation {

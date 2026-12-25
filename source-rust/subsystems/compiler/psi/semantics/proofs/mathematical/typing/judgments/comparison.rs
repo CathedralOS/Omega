@@ -287,11 +287,11 @@ pub(super) enum Work {
     SharedSort(Query),
     TypeSort {
         types: Terms,
-        tail: Box<TypeTail>,
+        tail: TypeTail,
         retained: Retention,
     },
     TypesCompared {
-        tail: Box<TypeTail>,
+        tail: TypeTail,
         retained: Retention,
     },
     BinderCodomainSort {
@@ -299,32 +299,32 @@ pub(super) enum Work {
         retained: Retention,
     },
     ThenCompare(Query),
-    PairFirst(Box<PairFirstWork>),
+    PairFirst(PairFirstWork),
     FunctionType {
         functions: Terms,
         arguments: Terms,
         retained: Retention,
     },
-    SpeculativeSpineType(Box<SpeculativeSpineTypeWork>),
-    SpeculativeSpineArg(Box<SpeculativeSpineArgWork>),
+    SpeculativeSpineType(SpeculativeSpineTypeWork),
+    SpeculativeSpineArg(SpeculativeSpineArgWork),
     ProjectionType {
         pairs: Terms,
         retained: Retention,
     },
-    MotiveType(Box<MotiveTypeWork>),
-    MotivesCompared(Box<MotivesComparedWork>),
-    CaseScrutinees(Box<CaseScrutineesWork>),
-    CaseZero(Box<CaseZeroWork>),
-    IdentityLeftProofType(Box<IdentityLeftProofTypeWork>),
-    IdentityRightProofType(Box<IdentityRightProofTypeWork>),
-    IdentityFixed(Box<IdentityFixedWork>),
-    IdentityEndpoints(Box<IdentityEndpointsWork>),
-    IdentityProofs(Box<IdentityProofsWork>),
-    SquashType(Box<SquashTypeWork>),
-    SquashScrutinees(Box<SquashScrutineesWork>),
-    BoxLeftScrutineeType(Box<BoxLeftScrutineeTypeWork>),
-    BoxRightScrutineeType(Box<BoxRightScrutineeTypeWork>),
-    BoxScrutinees(Box<BoxScrutineesWork>),
+    MotiveType(MotiveTypeWork),
+    MotivesCompared(MotivesComparedWork),
+    CaseScrutinees(CaseScrutineesWork),
+    CaseZero(CaseZeroWork),
+    IdentityLeftProofType(IdentityLeftProofTypeWork),
+    IdentityRightProofType(IdentityRightProofTypeWork),
+    IdentityFixed(IdentityFixedWork),
+    IdentityEndpoints(IdentityEndpointsWork),
+    IdentityProofs(IdentityProofsWork),
+    SquashType(SquashTypeWork),
+    SquashScrutinees(SquashScrutineesWork),
+    BoxLeftScrutineeType(BoxLeftScrutineeTypeWork),
+    BoxRightScrutineeType(BoxRightScrutineeTypeWork),
+    BoxScrutinees(BoxScrutineesWork),
 }
 
 fn head(
@@ -631,14 +631,12 @@ fn advance_speculative_spine(
         }
         return Ok(compare(
             arg.at(domain, fallback.retained),
-            Some(Work::SpeculativeSpineArg(Box::new(
-                SpeculativeSpineArgWork {
-                    fallback,
-                    codomain,
-                    substitution: arg.left,
-                    remaining,
-                },
-            ))),
+            Some(Work::SpeculativeSpineArg(SpeculativeSpineArgWork {
+                fallback,
+                codomain,
+                substitution: arg.left,
+                remaining,
+            })),
         ));
     }
     Ok(Step::Complete(true))
@@ -688,7 +686,7 @@ fn type_comparison(types: Terms, tail: TypeTail, retained: Retention) -> Step {
         types.left,
         Work::TypeSort {
             types,
-            tail: Box::new(tail),
+            tail,
             retained,
         },
     )
@@ -697,11 +695,11 @@ fn type_comparison(types: Terms, tail: TypeTail, retained: Retention) -> Step {
 fn motives(motives: Terms, tail: Elimination, retained: Retention) -> Step {
     infer(
         motives.left,
-        Work::MotiveType(Box::new(MotiveTypeWork {
+        Work::MotiveType(MotiveTypeWork {
             motives,
             tail,
             retained,
-        })),
+        }),
     )
 }
 
@@ -808,13 +806,13 @@ fn enter_heads(
             if let Term::Sigma { domain, codomain } = *arena.node(ty) {
                 compare(
                     terms(lf, rf).at(domain, retained),
-                    Some(Work::PairFirst(Box::new(PairFirstWork {
+                    Some(Work::PairFirst(PairFirstWork {
                         left: Second::Stored(ls),
                         right: Second::Stored(rs),
                         codomain,
                         substitution: lf,
                         retained,
-                    }))),
+                    })),
                 )
             } else {
                 Step::Complete(false)
@@ -918,13 +916,13 @@ fn enter_heads(
             },
         ) => infer(
             lp,
-            Work::IdentityLeftProofType(Box::new(IdentityLeftProofTypeWork {
+            Work::IdentityLeftProofType(IdentityLeftProofTypeWork {
                 motives: terms(lm, rm),
                 bases: terms(lb, rb),
                 endpoints: terms(le, re),
                 proofs: terms(lp, rp),
                 retained,
-            })),
+            }),
         ),
         (&Term::Squash { ty: left }, &Term::Squash { ty: right })
         | (&Term::Box { ty: left }, &Term::Box { ty: right }) => {
@@ -1009,12 +1007,12 @@ fn enter_heads(
             },
         ) => infer(
             ls,
-            Work::BoxLeftScrutineeType(Box::new(BoxLeftScrutineeTypeWork {
+            Work::BoxLeftScrutineeType(BoxLeftScrutineeTypeWork {
                 motives: terms(lm, rm),
                 bodies: terms(lb, rb),
                 scrutinees: terms(ls, rs),
                 retained,
-            })),
+            }),
         ),
         (&Term::Pair { first, second }, _) => {
             let ty = head(
@@ -1029,13 +1027,13 @@ fn enter_heads(
                 let other_first = arena.insert(Term::Fst { pair: right });
                 compare(
                     terms(first, other_first).at(domain, retained),
-                    Some(Work::PairFirst(Box::new(PairFirstWork {
+                    Some(Work::PairFirst(PairFirstWork {
                         left: Second::Stored(second),
                         right: Second::Project(right),
                         codomain,
                         substitution: other_first,
                         retained,
-                    }))),
+                    })),
                 )
             } else {
                 Step::Complete(false)
@@ -1054,13 +1052,13 @@ fn enter_heads(
                 let other_first = arena.insert(Term::Fst { pair: left });
                 compare(
                     terms(other_first, first).at(domain, retained),
-                    Some(Work::PairFirst(Box::new(PairFirstWork {
+                    Some(Work::PairFirst(PairFirstWork {
                         left: Second::Project(left),
                         right: Second::Stored(second),
                         codomain,
                         substitution: other_first,
                         retained,
-                    }))),
+                    })),
                 )
             } else {
                 Step::Complete(false)
@@ -1170,10 +1168,10 @@ impl Work {
         ) {
             Ok(infer(
                 spine_head,
-                Self::SpeculativeSpineType(Box::new(SpeculativeSpineTypeWork {
+                Self::SpeculativeSpineType(SpeculativeSpineTypeWork {
                     fallback: reduced,
                     remaining,
-                })),
+                }),
             ))
         } else {
             normalize_and_enter(arena, context, reduced, budget, caller_retained)
@@ -1201,7 +1199,7 @@ impl Work {
                 let SpeculativeSpineTypeWork {
                     fallback,
                     remaining,
-                } = *work;
+                } = work;
                 return advance_speculative_spine(
                     arena,
                     context,
@@ -1218,7 +1216,7 @@ impl Work {
                     codomain,
                     substitution,
                     remaining,
-                } = *work;
+                } = work;
                 if !value.require_converted() {
                     return normalize_and_enter(arena, context, fallback, budget, caller_retained);
                 }
@@ -1249,7 +1247,7 @@ impl Work {
                     value.require_inferred(),
                     budget,
                 )?;
-                let next = if matches!(*tail, TypeTail::Return) {
+                let next = if matches!(tail, TypeTail::Return) {
                     None
                 } else {
                     Some(Self::TypesCompared { tail, retained })
@@ -1260,7 +1258,7 @@ impl Work {
                 if !value.require_converted() {
                     return Ok(Step::Complete(false));
                 }
-                match *tail {
+                match tail {
                     TypeTail::Return => Step::Complete(true),
                     TypeTail::Binders { domain, codomains } => {
                         context.bindings.push(domain);
@@ -1290,12 +1288,12 @@ impl Work {
                         scrutinees,
                     } => infer(
                         scrutinees.left,
-                        Self::SquashType(Box::new(SquashTypeWork {
+                        Self::SquashType(SquashTypeWork {
                             proposition,
                             functions,
                             scrutinees,
                             retained,
-                        })),
+                        }),
                     ),
                     TypeTail::IdentityElim {
                         motives,
@@ -1307,7 +1305,7 @@ impl Work {
                         proof_type,
                     } => compare(
                         fixed.at(ty, retained),
-                        Some(Self::IdentityFixed(Box::new(IdentityFixedWork {
+                        Some(Self::IdentityFixed(IdentityFixedWork {
                             motives,
                             bases,
                             endpoints,
@@ -1316,7 +1314,7 @@ impl Work {
                             fixed: fixed.left,
                             proof_type,
                             retained,
-                        }))),
+                        })),
                     ),
                     TypeTail::BoxElim {
                         motives,
@@ -1326,12 +1324,12 @@ impl Work {
                         box_type,
                     } => compare(
                         scrutinees.at(box_type, retained),
-                        Some(Self::BoxScrutinees(Box::new(BoxScrutineesWork {
+                        Some(Self::BoxScrutinees(BoxScrutineesWork {
                             motives,
                             bodies,
                             payload,
                             retained,
-                        }))),
+                        })),
                     ),
                 }
             }
@@ -1362,7 +1360,7 @@ impl Work {
                     codomain,
                     substitution,
                     retained,
-                } = *work;
+                } = work;
                 if !value.require_converted() {
                     return Ok(Step::Complete(false));
                 }
@@ -1422,17 +1420,17 @@ impl Work {
                     motives,
                     tail,
                     retained,
-                } = *work;
+                } = work;
                 compare(
                     motives.at(value.require_inferred(), retained),
-                    Some(Self::MotivesCompared(Box::new(MotivesComparedWork {
+                    Some(Self::MotivesCompared(MotivesComparedWork {
                         tail,
                         retained,
-                    }))),
+                    })),
                 )
             }
             Self::MotivesCompared(work) => {
-                let MotivesComparedWork { tail, retained } = *work;
+                let MotivesComparedWork { tail, retained } = work;
                 if !value.require_converted() {
                     return Ok(Step::Complete(false));
                 }
@@ -1446,12 +1444,12 @@ impl Work {
                         let two = arena.insert(Term::Two);
                         compare(
                             scrutinees.at(two, retained),
-                            Some(Self::CaseScrutinees(Box::new(CaseScrutineesWork {
+                            Some(Self::CaseScrutinees(CaseScrutineesWork {
                                 motive,
                                 zero,
                                 one,
                                 retained,
-                            }))),
+                            })),
                         )
                     }
                     Elimination::IdentityBases {
@@ -1487,7 +1485,7 @@ impl Work {
                     zero,
                     one,
                     retained,
-                } = *work;
+                } = work;
                 if !value.require_converted() {
                     return Ok(Step::Complete(false));
                 }
@@ -1498,11 +1496,11 @@ impl Work {
                 });
                 compare(
                     zero.at(shared, retained),
-                    Some(Self::CaseZero(Box::new(CaseZeroWork {
+                    Some(Self::CaseZero(CaseZeroWork {
                         motive,
                         one,
                         retained,
-                    }))),
+                    })),
                 )
             }
             Self::CaseZero(work) => {
@@ -1510,7 +1508,7 @@ impl Work {
                     motive,
                     one,
                     retained,
-                } = *work;
+                } = work;
                 if !value.require_converted() {
                     return Ok(Step::Complete(false));
                 }
@@ -1528,7 +1526,7 @@ impl Work {
                     endpoints,
                     proofs,
                     retained,
-                } = *work;
+                } = work;
                 let proof_type = head(
                     arena,
                     context,
@@ -1545,7 +1543,7 @@ impl Work {
                 {
                     infer(
                         proofs.right,
-                        Self::IdentityRightProofType(Box::new(IdentityRightProofTypeWork {
+                        Self::IdentityRightProofType(IdentityRightProofTypeWork {
                             motives,
                             bases,
                             endpoints,
@@ -1554,7 +1552,7 @@ impl Work {
                             left_fixed,
                             proof_type,
                             retained,
-                        })),
+                        }),
                     )
                 } else {
                     Step::Complete(false)
@@ -1570,7 +1568,7 @@ impl Work {
                     left_fixed,
                     proof_type,
                     retained,
-                } = *work;
+                } = work;
                 let right_proof_type = head(
                     arena,
                     context,
@@ -1612,13 +1610,13 @@ impl Work {
                     fixed,
                     proof_type,
                     retained,
-                } = *work;
+                } = work;
                 if !value.require_converted() {
                     return Ok(Step::Complete(false));
                 }
                 compare(
                     endpoints.at(ty, retained),
-                    Some(Self::IdentityEndpoints(Box::new(IdentityEndpointsWork {
+                    Some(Self::IdentityEndpoints(IdentityEndpointsWork {
                         motives,
                         bases,
                         proofs,
@@ -1626,7 +1624,7 @@ impl Work {
                         fixed,
                         proof_type,
                         retained,
-                    }))),
+                    })),
                 )
             }
             Self::IdentityEndpoints(work) => {
@@ -1638,19 +1636,19 @@ impl Work {
                     fixed,
                     proof_type,
                     retained,
-                } = *work;
+                } = work;
                 if !value.require_converted() {
                     return Ok(Step::Complete(false));
                 }
                 compare(
                     proofs.at(proof_type, retained),
-                    Some(Self::IdentityProofs(Box::new(IdentityProofsWork {
+                    Some(Self::IdentityProofs(IdentityProofsWork {
                         motives,
                         bases,
                         ty,
                         fixed,
                         retained,
-                    }))),
+                    })),
                 )
             }
             Self::IdentityProofs(work) => {
@@ -1660,7 +1658,7 @@ impl Work {
                     ty,
                     fixed,
                     retained,
-                } = *work;
+                } = work;
                 if !value.require_converted() {
                     return Ok(Step::Complete(false));
                 }
@@ -1681,7 +1679,7 @@ impl Work {
                     functions,
                     scrutinees,
                     retained,
-                } = *work;
+                } = work;
                 let inferred = head(
                     arena,
                     context,
@@ -1693,12 +1691,12 @@ impl Work {
                 if let Term::Squash { ty: carrier } = *arena.node(inferred) {
                     compare(
                         scrutinees.at(inferred, retained),
-                        Some(Self::SquashScrutinees(Box::new(SquashScrutineesWork {
+                        Some(Self::SquashScrutinees(SquashScrutineesWork {
                             proposition,
                             functions,
                             carrier,
                             retained,
-                        }))),
+                        })),
                     )
                 } else {
                     Step::Complete(false)
@@ -1710,7 +1708,7 @@ impl Work {
                     functions,
                     carrier,
                     retained,
-                } = *work;
+                } = work;
                 if !value.require_converted() {
                     return Ok(Step::Complete(false));
                 }
@@ -1727,7 +1725,7 @@ impl Work {
                     bodies,
                     scrutinees,
                     retained,
-                } = *work;
+                } = work;
                 let box_type = head(
                     arena,
                     context,
@@ -1739,14 +1737,14 @@ impl Work {
                 if let Term::Box { ty: left_payload } = *arena.node(box_type) {
                     infer(
                         scrutinees.right,
-                        Self::BoxRightScrutineeType(Box::new(BoxRightScrutineeTypeWork {
+                        Self::BoxRightScrutineeType(BoxRightScrutineeTypeWork {
                             motives,
                             bodies,
                             scrutinees,
                             left_payload,
                             box_type,
                             retained,
-                        })),
+                        }),
                     )
                 } else {
                     Step::Complete(false)
@@ -1760,7 +1758,7 @@ impl Work {
                     left_payload,
                     box_type,
                     retained,
-                } = *work;
+                } = work;
                 let right_box_type = head(
                     arena,
                     context,
@@ -1791,7 +1789,7 @@ impl Work {
                     bodies,
                     payload,
                     retained,
-                } = *work;
+                } = work;
                 if !value.require_converted() {
                     return Ok(Step::Complete(false));
                 }

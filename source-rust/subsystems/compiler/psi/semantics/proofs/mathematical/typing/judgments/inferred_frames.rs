@@ -520,15 +520,13 @@ pub(super) fn resume_inferred_frame(
                     expected: codomain,
                 }));
             }
-            pending.push(Pending::CheckLambdaAnnotation(Box::new(
-                CheckLambdaAnnotationFrame {
-                    domain,
-                    body,
-                    expected_domain,
-                    codomain,
-                    shared_domain,
-                },
-            )));
+            pending.push(Pending::CheckLambdaAnnotation(CheckLambdaAnnotationFrame {
+                domain,
+                body,
+                expected_domain,
+                codomain,
+                shared_domain,
+            }));
             // The expected domain has already formed. Exact syntax
             // retains that premise; conversion alone cannot form a
             // different annotation whose reduction hides a bad argument.
