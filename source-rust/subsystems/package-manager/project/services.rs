@@ -260,7 +260,7 @@ impl SourceHost<'_, '_> {
             // Build has returned; the Product's consumer chooses its deployment.
             return Ok(ProductQueryDependency {
                 max_reach,
-                alias,
+                alias: alias.into_boxed_str(),
                 child_build_source,
                 inputs: self.settled[index].build.inputs().clone(),
                 generated: None,
@@ -270,7 +270,7 @@ impl SourceHost<'_, '_> {
             self.with_live_handoffs(|sources| sources.library_handoff(index, purpose))?;
         Ok(ProductQueryDependency {
             max_reach,
-            alias,
+            alias: alias.into_boxed_str(),
             child_build_source,
             inputs,
             generated: Some(handoff),
@@ -867,9 +867,7 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
                 let settled = &self.host.settled[settled_source_index];
                 Ok(ProductQueryDependency {
                     max_reach: max_reach.clone(),
-                    alias: alias
-                        .unwrap_or_else(|| settled.declaration.package_name())
-                        .to_owned(),
+                    alias: Box::from(alias.unwrap_or_else(|| settled.declaration.package_name())),
                     inputs: settled.build.inputs().clone(),
                     child_build_source: settled
                         .build

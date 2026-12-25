@@ -334,16 +334,26 @@ impl BuildScopeStageInputs {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct RecordedPath(Box<std::path::Path>);
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct RecordedPath(Box<std::path::Path>);
 
 impl RecordedPath {
-    pub(super) fn from_path(path: &std::path::Path) -> Self {
+    pub(crate) fn from_path(path: &std::path::Path) -> Self {
         Self(Box::from(path))
     }
 
-    pub(super) fn from_boxed(path: Box<std::path::Path>) -> Self {
+    pub(crate) fn from_boxed(path: Box<std::path::Path>) -> Self {
         Self(path)
+    }
+
+    pub(crate) fn as_path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Default for RecordedPath {
+    fn default() -> Self {
+        Self(PathBuf::new().into_boxed_path())
     }
 }
 
@@ -355,9 +365,63 @@ impl std::ops::Deref for RecordedPath {
     }
 }
 
+impl AsRef<std::path::Path> for RecordedPath {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<std::path::Path> for RecordedPath {
+    fn borrow(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl From<PathBuf> for RecordedPath {
+    fn from(path: PathBuf) -> Self {
+        Self(path.into_boxed_path())
+    }
+}
+
+impl From<&std::path::Path> for RecordedPath {
+    fn from(path: &std::path::Path) -> Self {
+        Self(Box::from(path))
+    }
+}
+
+impl From<Box<std::path::Path>> for RecordedPath {
+    fn from(path: Box<std::path::Path>) -> Self {
+        Self(path)
+    }
+}
+
+impl From<&str> for RecordedPath {
+    fn from(path: &str) -> Self {
+        Self(Box::from(std::path::Path::new(path)))
+    }
+}
+
 impl PartialEq<PathBuf> for RecordedPath {
     fn eq(&self, other: &PathBuf) -> bool {
         self.0.as_ref() == other.as_path()
+    }
+}
+
+impl PartialEq<RecordedPath> for PathBuf {
+    fn eq(&self, other: &RecordedPath) -> bool {
+        self.as_path() == other.0.as_ref()
+    }
+}
+
+impl PartialEq<std::path::Path> for RecordedPath {
+    fn eq(&self, other: &std::path::Path) -> bool {
+        self.0.as_ref() == other
+    }
+}
+
+impl PartialEq<&std::path::Path> for RecordedPath {
+    fn eq(&self, other: &&std::path::Path) -> bool {
+        self.0.as_ref() == *other
     }
 }
 
@@ -549,7 +613,10 @@ impl ImmutableSourceParseCheckpoint {
                         diagnostics
                     })?
                 {
-                    imports.enqueue(vec![(resolved.path.clone(), request.importer_scope())])?;
+                    imports.enqueue(vec![(
+                        resolved.path.to_path_buf(),
+                        request.importer_scope(),
+                    )])?;
                     source_storage.resolved_imports.push(resolved);
                 }
             }

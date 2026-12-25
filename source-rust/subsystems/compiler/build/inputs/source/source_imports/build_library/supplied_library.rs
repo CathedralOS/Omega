@@ -52,7 +52,7 @@ impl SuppliedBuildLibrary {
         let request = BuildRequest::Dependency {
             purpose: DependencyPurpose::Build,
             max_reach: dependency.max_reach.clone(),
-            alias: Some(ProjectName::parse(&dependency.alias)?),
+            alias: Some(ProjectName::parse(dependency.alias.as_ref())?),
             source,
         };
         Ok(Self {

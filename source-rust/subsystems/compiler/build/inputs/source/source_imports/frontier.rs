@@ -250,7 +250,7 @@ pub(crate) struct SourceStorage {
     pub sources: SourceMap,               // Active `SourceMap` selection cohort.
     pub syntax_trees: SourceSyntax,       // Parsed syntax forest for the active cohort.
     pub resolved_imports: Vec<super::ResolvedSourceImport>, // Discovered imports resolved to paths.
-    pub(super) default_package_root: PathBuf, // Root directory of the primary package or standalone project.
+    pub(super) default_package_root: crate::source_assembly::RecordedPath, // Root directory of the primary package or standalone project.
     default_package_identity: Option<PackageKeyIdentity>, // Bound `PackageKeyIdentity` (`None` while an anonymous Build is unbound).
     anonymous_capture:
         Option<std::sync::Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>, // Original root capture retained through named and completed source joins.
@@ -273,23 +273,23 @@ pub(crate) struct SourceStorage {
     pub(crate) package_roots: Vec<RegisteredPackageRoot>, // Dense registered source-owner rows; inventories belong to their exact capture.
     #[record(skip)]
     package_root_index: PackageRootIndex,
-    core_root: Option<PathBuf>, // Installed core package used by both standalone and package builds.
+    core_root: Option<crate::source_assembly::RecordedPath>, // Installed core package used by both standalone and package builds.
     pub installed_roots: InstalledSourceRoots, // Installed import-only sources, disjoint from authored packages.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct RegisteredPackageRoot {
-    pub(crate) root: PathBuf, // Canonical captured root directory for this package owner.
+    pub(crate) root: crate::source_assembly::RecordedPath, // Canonical captured root directory for this package owner.
     local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>, // Host lineage used to detect nested local packages across mount spellings.
     pub(crate) identity: Option<PackageKeyIdentity>, // `None` until an anonymous capture is sealed or joined with a named owner.
-    pub(crate) build_files: Vec<PathBuf>, // Flat sorted unique list of files selected for Build execution; excluded from implicit Product discovery.
+    pub(crate) build_files: Vec<crate::source_assembly::RecordedPath>, // Flat sorted unique list of files selected for Build execution; excluded from implicit Product discovery.
     pub(crate) logical_inventory: Option<super::logical::LogicalSourceInventory>, // Cached per-capture operator-family inventory and retained parses.
 }
 
 impl RegisteredPackageRoot {
     fn new(root: &Path) -> Self {
         Self {
-            root: root.to_path_buf(),
+            root: crate::source_assembly::RecordedPath::from(root),
             local_lineage: None,
             identity: None,
             build_files: Vec::new(),
@@ -298,12 +298,16 @@ impl RegisteredPackageRoot {
     }
 
     pub(crate) fn contains_build_file(&self, path: &Path) -> bool {
-        lookup_sorted_by(&self.build_files, |existing| existing.as_path().cmp(path)).is_some()
+        lookup_sorted_by(&self.build_files, |existing| existing.as_ref().cmp(path)).is_some()
     }
 
     pub(crate) fn extend_build_files(&mut self, files: impl IntoIterator<Item = PathBuf>) {
         let prev_len = self.build_files.len();
-        self.build_files.extend(files);
+        self.build_files.extend(
+            files
+                .into_iter()
+                .map(crate::source_assembly::RecordedPath::from),
+        );
         if self.build_files.len() > prev_len
             && !self.build_files.windows(2).all(|pair| pair[0] < pair[1])
         {
@@ -569,7 +573,7 @@ impl SourceStorage {
                     }
                     continue;
                 }
-                nested.push(owner.root.clone());
+                nested.push(owner.root.to_path_buf());
                 matched_indices.push(index);
             }
             if let Some(parent) = parent {
@@ -634,14 +638,14 @@ impl SourceStorage {
                         return None;
                     }
                     if clean_path_starts_with(owner_bytes, root_bytes) {
-                        return Some(owner.root.clone());
+                        return Some(owner.root.to_path_buf());
                     }
                 } else {
                     if owner.root == root {
                         return None;
                     }
                     if owner.root.starts_with(root) {
-                        return Some(owner.root.clone());
+                        return Some(owner.root.to_path_buf());
                     }
                 }
                 let (parent, child) = (parent?, owner.local_lineage.as_ref()?);
@@ -705,12 +709,12 @@ impl SourceStorage {
         // shared base inventories, then answer every owner in exact
         // canonical frontier order without repeating nested/mount lookups.
         struct OwnerPrep {
-            root: PathBuf,
+            root: Box<Path>,
             owner_index: Option<usize>,
-            nested: Vec<PathBuf>,
-            combined_excluded: Vec<PathBuf>,
+            nested: Vec<Box<Path>>,
+            combined_excluded: Vec<Box<Path>>,
             exclusive_mount: Option<(
-                PathBuf,
+                Box<Path>,
                 std::sync::Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
             )>,
         }
@@ -784,7 +788,7 @@ impl SourceStorage {
             let has_local_inventory = owner_index
                 .is_some_and(|index| self.package_roots[index].logical_inventory.is_some());
             let (combined_excluded, exclusive_mount) = if !has_local_inventory {
-                let build_files: &[PathBuf] = owner_index
+                let build_files: &[crate::source_assembly::RecordedPath] = owner_index
                     .map(|index| self.package_roots[index].build_files.as_slice())
                     .unwrap_or(&[]);
                 let combined = super::logical::build_combined_excluded(&nested, build_files);
@@ -792,15 +796,19 @@ impl SourceStorage {
                     .filesystem
                     .exclusive_captured_mount_excluding(&root, &combined)
                     .ok()
-                    .flatten();
-                (combined, mount)
+                    .flatten()
+                    .map(|(mount_root, tree)| (mount_root.into_boxed_path(), tree));
+                (
+                    combined.into_iter().map(PathBuf::into_boxed_path).collect(),
+                    mount,
+                )
             } else {
                 (Vec::new(), None)
             };
             OwnerPrep {
-                root,
+                root: root.into_boxed_path(),
                 owner_index,
-                nested,
+                nested: nested.into_iter().map(PathBuf::into_boxed_path).collect(),
                 combined_excluded,
                 exclusive_mount,
             }
@@ -821,12 +829,12 @@ impl SourceStorage {
                     continue;
                 };
                 let start =
-                    entries.partition_point(|entry| entry.root.as_ref() < prep.root.as_path());
+                    entries.partition_point(|entry| entry.root.as_ref() < prep.root.as_ref());
                 let already_present = entries[start..]
                     .iter()
-                    .take_while(|entry| entry.root.as_ref() == prep.root.as_path())
+                    .take_while(|entry| entry.root.as_ref() == prep.root.as_ref())
                     .any(|entry| {
-                        entry.mount_root.as_ref() == mount_root.as_path()
+                        entry.mount_root.as_ref() == mount_root.as_ref()
                             && (std::sync::Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
                     });
                 if !already_present {
@@ -915,7 +923,7 @@ impl SourceStorage {
             }
         }
         if !newly_expanded.is_empty() {
-            expanded_owners.extend(newly_expanded);
+            expanded_owners.extend(newly_expanded.into_iter().map(|path| path.to_path_buf()));
             expanded_owners.sort();
             expanded_owners.dedup();
         }
@@ -1147,8 +1155,11 @@ impl SourceStorage {
         let primary_source = self.syntax_trees.primary_source();
         let previous = std::mem::replace(&mut self.sources, catalogue.begin_selection());
         if let (Some(build), Some(product)) = (self.build_owner, self.default_package_identity) {
-            self.sources
-                .retain_returned_product(self.default_package_root.clone(), build, product);
+            self.sources.retain_returned_product(
+                self.default_package_root.to_path_buf(),
+                build,
+                product,
+            );
         }
         let mut admitted = Vec::new();
         let mut correspondence = Vec::new();
@@ -1325,8 +1336,8 @@ impl SourceStorage {
         Self {
             // The acquisition already issued this canonical root. A later host rename
             // or symlink replacement must not change the captured package owner.
-            default_package_root,
-            core_root: Some(core_root),
+            default_package_root: default_package_root.into(),
+            core_root: Some(core_root.into()),
             ..Self::default()
         }
     }
@@ -1340,10 +1351,11 @@ impl SourceStorage {
         Self {
             default_package_root: filesystem
                 .canonicalize(&default_package_root)
-                .unwrap_or(default_package_root),
+                .unwrap_or(default_package_root)
+                .into(),
             filesystem,
             default_package_identity: Some(default_package_identity),
-            core_root: Some(core_root),
+            core_root: Some(core_root.into()),
             ..Self::default()
         }
     }
@@ -1537,7 +1549,7 @@ impl SourceStorage {
     fn register_installed_sources(&mut self, root: PathBuf, kind: InstalledSourceKind) {
         let roots = &mut self.installed_roots.dirs;
         if !roots.iter().any(|(registered, _)| registered == &root) {
-            roots.push((root, kind));
+            roots.push((root.into(), kind));
             // Keep deepest paths first so `source_for` matches the most-specific
             // nested installed root on the first `starts_with` hit.
             roots.sort_by_key(|(dir, _)| std::cmp::Reverse(dir.components().count()));
@@ -1711,7 +1723,7 @@ impl SourceStorage {
                 path.starts_with(core)
             };
             if in_core {
-                return (core.clone(), None, core_source_origin(core, path));
+                return (core.to_path_buf(), None, core_source_origin(core, path));
             }
         }
 
@@ -1730,7 +1742,10 @@ impl SourceStorage {
                 );
             }
             return (
-                self.core_root.clone().unwrap_or_default(),
+                self.core_root
+                    .as_ref()
+                    .map(|root| root.to_path_buf())
+                    .unwrap_or_default(),
                 None,
                 SourceOrigin::Toolchain,
             );
@@ -1766,9 +1781,13 @@ impl SourceStorage {
                 .max_by_key(|package| package.root.components().count())
         };
         match package {
-            Some(package) => (package.root.clone(), package.identity, SourceOrigin::User),
+            Some(package) => (
+                package.root.to_path_buf(),
+                package.identity,
+                SourceOrigin::User,
+            ),
             None => (
-                self.default_package_root.clone(),
+                self.default_package_root.to_path_buf(),
                 self.default_package_identity,
                 SourceOrigin::User,
             ),
@@ -1808,7 +1827,7 @@ impl InstalledSourceKind {
 
 #[derive(Clone, Default, record_storage::Record)]
 pub(crate) struct InstalledSourceRoots {
-    dirs: Vec<(PathBuf, InstalledSourceKind)>, // Sorted by descending component depth so deepest root wins.
+    dirs: Vec<(crate::source_assembly::RecordedPath, InstalledSourceKind)>, // Sorted by descending component depth so deepest root wins.
 }
 
 impl InstalledSourceRoots {
@@ -1816,7 +1835,7 @@ impl InstalledSourceRoots {
         self.dirs
             .iter()
             .find(|(dir, _)| path.starts_with(dir))
-            .map(|(dir, origin)| (dir.as_path(), *origin))
+            .map(|(dir, origin)| (dir.as_ref(), *origin))
     }
 
     pub(crate) fn root_for(&self, path: &Path) -> Option<&Path> {
@@ -1832,7 +1851,7 @@ impl InstalledSourceRoots {
     pub(crate) fn has_exclusive_build_library(&self, root: &Path) -> bool {
         let mut matched = false;
         for (dir, kind) in &self.dirs {
-            if dir.as_path() == root {
+            if dir.as_ref() == root {
                 if *kind != InstalledSourceKind::BuildLibrary {
                     return false;
                 }
@@ -2154,7 +2173,7 @@ mod tests {
             .unwrap()
         };
         let mut storage = SourceStorage {
-            default_package_root: application.clone(),
+            default_package_root: application.clone().into(),
             anonymous_capture: Some(authored.clone()),
             ..SourceStorage::default()
         };

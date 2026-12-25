@@ -4,6 +4,7 @@ use super::ReconciledPackageImportRequest;
 use super::SourceStorage;
 use super::import_queue::{has_unique_path_spelling, hash_clean_path, path_hash};
 use crate::PackageCompilationInputs;
+use crate::source_assembly::RecordedPath;
 use diagnostics::Diagnostic;
 use source_compiler::SourceImport;
 use source_provenance::DependencyScope;
@@ -15,9 +16,9 @@ pub(super) struct ImportOccurrence {
     source: SourceId,
     span: source_text::Span,
     ordinal: usize, // Per-file authored import ordinal used to deduplicate and match pending Build imports.
-    authored_path: String,
-    alias: String,
-    package_alias: Option<String>, // `None` for local and `{omega}` toolchain imports; `Some` for dependency package aliases.
+    authored_path: Box<str>,
+    alias: Box<str>,
+    package_alias: Option<Box<str>>, // `None` for local and `{omega}` toolchain imports; `Some` for dependency package aliases.
 }
 
 impl ImportOccurrence {
@@ -32,11 +33,11 @@ impl ImportOccurrence {
             source,
             span: import.span,
             ordinal: import.ordinal,
-            authored_path,
-            alias: alias.into(),
+            authored_path: authored_path.into_boxed_str(),
+            alias: Box::from(alias),
             package_alias: package_alias
                 .filter(|root| *root != "omega")
-                .map(str::to_owned),
+                .map(Box::<str>::from),
         }
     }
 
@@ -44,8 +45,8 @@ impl ImportOccurrence {
         source: SourceId,
         span: source_text::Span,
         ordinal: usize,
-        authored_path: String,
-        alias: String,
+        authored_path: Box<str>,
+        alias: Box<str>,
     ) -> Self {
         Self {
             source,
@@ -67,7 +68,7 @@ impl ImportOccurrence {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct ResolvedSourceImport {
     pub(super) occurrence: ImportOccurrence,
-    pub path: PathBuf,
+    pub path: RecordedPath,
 }
 
 impl ResolvedSourceImport {
@@ -75,13 +76,13 @@ impl ResolvedSourceImport {
         source: SourceId,
         span: source_text::Span,
         ordinal: usize,
-        authored_path: String,
-        alias: String,
-        path: PathBuf,
+        authored_path: Box<str>,
+        alias: Box<str>,
+        path: impl Into<RecordedPath>,
     ) -> Self {
         Self {
             occurrence: ImportOccurrence::core_file(source, span, ordinal, authored_path, alias),
-            path,
+            path: path.into(),
         }
     }
 }
@@ -153,8 +154,9 @@ impl PendingPackageImport {
             if bundle.package() != self.request.package {
                 continue;
             }
+            let relative_path = self.request.relative_path.to_path_buf();
             let unit = bundle
-                .generated_source(std::slice::from_ref(&self.request.relative_path))
+                .generated_source(std::slice::from_ref(&relative_path))
                 .map_err(|reason| {
                     vec![
                         Diagnostic::error(reason)
@@ -190,7 +192,7 @@ impl PendingPackageImport {
             .into_iter()
             .map(|path| ResolvedSourceImport {
                 occurrence: self.occurrence.clone(),
-                path,
+                path: path.into(),
             })
             .collect())
     }
@@ -354,7 +356,7 @@ pub(crate) fn retain_import_bindings(
             SourceScopedTopLevelBinding::file_import(
                 occurrence.source,
                 declaration.source_id,
-                occurrence.alias.as_str(),
+                occurrence.alias.as_ref(),
             )
             .from_dependency(
                 occurrence

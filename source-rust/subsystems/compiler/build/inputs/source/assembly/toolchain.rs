@@ -169,9 +169,9 @@ pub(super) fn append_build_prelude(
                         importer_source_id,
                         direct.span,
                         direct.ordinal,
-                        direct.authored_path.to_string(),
-                        direct.alias.to_string(),
-                        target_path.to_path_buf(),
+                        direct.authored_path.clone(),
+                        direct.alias.clone(),
+                        target_path,
                     ));
                 if !imports.contains(target_path, source_provenance::DependencyScope::Build) {
                     discovered.push((

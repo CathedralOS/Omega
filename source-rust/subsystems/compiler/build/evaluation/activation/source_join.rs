@@ -65,7 +65,7 @@ impl ReturnedBuild {
                 purpose: DependencyPurpose::Build, source: received, ..
             } if received == source)
                 || library.max_reach() != max_reach
-                || expected_alias != Some(dependency.alias.as_str())
+                || expected_alias != Some(dependency.alias.as_ref())
                 || self.demanded_sources.iter().any(|demand| {
                     demand.purpose.is_product()
                         && demand.request_ordinal == ordinal

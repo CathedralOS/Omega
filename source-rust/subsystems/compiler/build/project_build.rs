@@ -758,7 +758,7 @@ fn run(
                 let alias = registered_alias
                     .map(|name| name.as_str())
                     .or_else(|| dependency.inputs.package_name(root));
-                if alias != Some(dependency.alias.as_str()) {
+                if alias != Some(dependency.alias.as_ref()) {
                     return Err(refusal(
                         "prepared dependency differs from its registered alias".into(),
                     ));

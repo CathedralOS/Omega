@@ -88,7 +88,12 @@ pub(crate) fn product_file_sources<'graph>(
         };
         return request
             .resolve_for_exact_target(graph, &storage.sources)
-            .map(|resolved| resolved.into_iter().map(|file| file.path).collect());
+            .map(|resolved| {
+                resolved
+                    .into_iter()
+                    .map(|file| file.path.to_path_buf())
+                    .collect()
+            });
     }
     if root.is_none() {
         // Unrooted local file when no reconciled graph owns the requester's package.

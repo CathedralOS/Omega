@@ -528,7 +528,7 @@ fn a_prepared_build_library_can_import_a_later_frozen_file() {
         let paths = storage
             .resolved_imports
             .into_iter()
-            .map(|import| import.path)
+            .map(|import| import.path.to_path_buf())
             .collect::<Vec<_>>();
         Ok::<_, Vec<diagnostics::Diagnostic>>((paths, pending))
     };
