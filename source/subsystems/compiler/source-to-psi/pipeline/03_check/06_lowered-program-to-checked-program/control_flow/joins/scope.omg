@@ -252,23 +252,31 @@ public machine available_value(
                                     }
                                 }
                             },
-                        false ->
-                            match row.origin_kind == VAL_BLOCK_PARAM {
-                                true -> row.owner_block == block || block_dominates(doms, has_doms, row.owner_block, block),
-                                false ->
-                                    match row.origin_kind == VAL_OPERATION && row.scalar_kind == SCALAR_BOOL {
-                                        true -> row.op_allowed_bool && row.op_block != block && block_dominates(doms, has_doms, row.op_block, block),
-                                        false ->
-                                            match (row.origin_kind == VAL_STORAGE_CASE_AFTER_CALL && row.scalar_kind == SCALAR_BOOL) || ((row.origin_kind == VAL_OPERATION
-                                                    || row.origin_kind == VAL_STORAGE_AFTER_CALL) && row.scalar_kind == SCALAR_INT_OR_FLOAT) {
-                                                true -> row.op_block != block && block_dominates(doms, has_doms, row.op_block, block),
-                                                false -> false
-                                            }
-                                    }
-                            }
+                        false -> non_storage_value_in_scope(doms, has_doms, block, row)
                     }
             }
         }
+    }
+}
+
+machine non_storage_value_in_scope(
+    doms: @[DomInterval],
+    has_doms: bool8,
+    block: u64,
+    row: ValueRowInfo
+) -> bool8 {
+    match row.origin_kind == VAL_BLOCK_PARAM {
+        true -> row.owner_block == block || block_dominates(doms, has_doms, row.owner_block, block),
+        false ->
+            match row.origin_kind == VAL_OPERATION && row.scalar_kind == SCALAR_BOOL {
+                true -> row.op_allowed_bool && row.op_block != block && block_dominates(doms, has_doms, row.op_block, block),
+                false ->
+                    match (row.origin_kind == VAL_STORAGE_CASE_AFTER_CALL && row.scalar_kind == SCALAR_BOOL) || ((row.origin_kind == VAL_OPERATION
+                            || row.origin_kind == VAL_STORAGE_AFTER_CALL) && row.scalar_kind == SCALAR_INT_OR_FLOAT) {
+                        true -> row.op_block != block && block_dominates(doms, has_doms, row.op_block, block),
+                        false -> false
+                    }
+            }
     }
 }
 
@@ -352,6 +360,49 @@ machine push_children_to_stack(
     }
 }
 
+data ScopeStepResult {
+    ok: bool8;
+    next_sp: u64;
+}
+
+machine step_in_scope_node(
+    places: @[PlaceRootInfo],
+    values: @[ValueRowInfo],
+    doms: @[DomInterval],
+    has_doms: bool8,
+    block: u64,
+    entry_reads: @[u64],
+    node: PropNode,
+    children: @[u64],
+    stack: @mutable [u64],
+    top: u64
+) -> ScopeStepResult
+    requires top <= stack.length
+    ensures result.next_sp <= stack.length {
+    match node.kind == PROP_TRUTH || node.kind == PROP_FALSEHOOD {
+        true -> ScopeStepResult { ok: true, next_sp: top },
+        false ->
+            match node.kind == PROP_SCALAR_FACT {
+                true -> ScopeStepResult {
+                        ok: scalar_leaf_in_scope(places, values, doms, has_doms, block, entry_reads, node),
+                        next_sp: top
+                    },
+                false ->
+                    match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION {
+                        false -> ScopeStepResult { ok: false, next_sp: top },
+                        true ->
+                            match node.child_start <= node.child_end && node.child_end <= children.length && node.child_end - node.child_start <= stack.length - top {
+                                false -> ScopeStepResult { ok: false, next_sp: top },
+                                true -> ScopeStepResult {
+                                        ok: true,
+                                        next_sp: push_children_to_stack(children, node.child_start, node.child_end, stack, top)
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 machine in_scope_stack_step(
     places: @[PlaceRootInfo],
     values: @[ValueRowInfo],
@@ -378,69 +429,23 @@ machine in_scope_stack_step(
                     match nid < nodes.length {
                         false -> false,
                         true -> {
-                            let node: PropNode = nodes[nid];
-                            match node.kind == PROP_TRUTH || node.kind == PROP_FALSEHOOD {
+                            let step: ScopeStepResult = step_in_scope_node(places, values, doms, has_doms, block, entry_reads, nodes[nid], children, stack, top);
+                            match step.ok {
+                                false -> false,
                                 true ->
-                                    in_scope_stack_step(places, values, doms, has_doms, block, entry_reads, nodes, children, stack, top, steps_remaining - 1u64),
-                                false ->
-                                    match node.kind == PROP_STRUCTURAL_DISALLOWED {
-                                        true -> false,
-                                        false ->
-                                            match node.kind == PROP_SCALAR_FACT {
-                                                true ->
-                                                    match scalar_leaf_in_scope(places, values, doms, has_doms, block, entry_reads, node) {
-                                                        false -> false,
-                                                        true ->
-                                                            in_scope_stack_step(
-                                                                places,
-                                                                values,
-                                                                doms,
-                                                                has_doms,
-                                                                block,
-                                                                entry_reads,
-                                                                nodes,
-                                                                children,
-                                                                stack,
-                                                                top,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                    },
-                                                false ->
-                                                    match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION {
-                                                        false -> false,
-                                                        true ->
-                                                            match node.child_start <= node.child_end && node.child_end <= children.length {
-                                                                false -> false,
-                                                                true ->
-                                                                    match node.child_end - node.child_start <= stack.length - top {
-                                                                        false -> false,
-                                                                        true -> {
-                                                                            let next_sp: u64 = push_children_to_stack(
-                                                                                children,
-                                                                                node.child_start,
-                                                                                node.child_end,
-                                                                                stack,
-                                                                                top
-                                                                            );
-                                                                            in_scope_stack_step(
-                                                                                places,
-                                                                                values,
-                                                                                doms,
-                                                                                has_doms,
-                                                                                block,
-                                                                                entry_reads,
-                                                                                nodes,
-                                                                                children,
-                                                                                stack,
-                                                                                next_sp,
-                                                                                steps_remaining - 1u64
-                                                                            )
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
+                                    in_scope_stack_step(
+                                        places,
+                                        values,
+                                        doms,
+                                        has_doms,
+                                        block,
+                                        entry_reads,
+                                        nodes,
+                                        children,
+                                        stack,
+                                        step.next_sp,
+                                        steps_remaining - 1u64
+                                    )
                             }
                         }
                     }
@@ -469,35 +474,15 @@ public machine in_scope_into(
             match node.kind == PROP_TRUTH || node.kind == PROP_FALSEHOOD {
                 true -> true,
                 false ->
-                    match node.kind == PROP_STRUCTURAL_DISALLOWED {
-                        true -> false,
+                    match node.kind == PROP_SCALAR_FACT {
+                        true -> scalar_leaf_in_scope(places, values, doms, has_doms, block, entry_reads, node),
                         false ->
-                            match node.kind == PROP_SCALAR_FACT {
-                                true -> scalar_leaf_in_scope(places, values, doms, has_doms, block, entry_reads, node),
-                                false ->
-                                    match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION {
-                                        false -> false,
-                                        true ->
-                                            match stack.length == 0u64 {
-                                                true -> false,
-                                                false -> {
-                                                    stack[0u64] = root_node;
-                                                    in_scope_stack_step(
-                                                        places,
-                                                        values,
-                                                        doms,
-                                                        has_doms,
-                                                        block,
-                                                        entry_reads,
-                                                        nodes,
-                                                        children,
-                                                        stack,
-                                                        1u64,
-                                                        1048576u64
-                                                    )
-                                                }
-                                            }
-                                    }
+                            match (node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION) && stack.length > 0u64 {
+                                false -> false,
+                                true -> {
+                                    stack[0u64] = root_node;
+                                    in_scope_stack_step(places, values, doms, has_doms, block, entry_reads, nodes, children, stack, 1u64, 1048576u64)
+                                }
                             }
                     }
             }
@@ -700,12 +685,145 @@ machine flatten_connective_step(
                     match nid < nodes.length {
                         false -> truth_connective_result(),
                         true -> {
-                            let node: PropNode = nodes[nid];
-                            match node.kind == zero_kind {
-                                true -> ConnectiveResult { kind: zero_kind, single_node: nid, child_count: 0u64 },
+                            let step: FlattenStepResult = step_flatten_connective_node(
+                                nodes[nid],
+                                nid,
+                                children,
+                                unit_kind,
+                                zero_kind,
+                                same_kind,
+                                stack,
+                                top,
+                                flat,
+                                f_len
+                            );
+                            match step.status == 0u8 {
+                                true ->
+                                    flatten_connective_step(
+                                        nodes,
+                                        children,
+                                        conjunction,
+                                        unit_kind,
+                                        zero_kind,
+                                        same_kind,
+                                        stack,
+                                        step.next_sp,
+                                        flat,
+                                        step.next_f_len,
+                                        steps_remaining - 1u64
+                                    ),
                                 false ->
-                                    match node.kind == unit_kind {
-                                        true ->
+                                    match step.status == 1u8 {
+                                        true -> ConnectiveResult { kind: zero_kind, single_node: nid, child_count: 0u64 },
+                                        false -> truth_connective_result()
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+data FlattenStepResult {
+    status: u8;
+    next_sp: u64;
+    next_f_len: u64;
+}
+
+// status: 0 = continue, 1 = zero_kind short-circuit, 2 = conservative truth failure
+machine step_flatten_connective_node(
+    node: PropNode,
+    nid: u64,
+    children: @[u64],
+    unit_kind: u8,
+    zero_kind: u8,
+    same_kind: u8,
+    stack: @mutable [u64],
+    top: u64,
+    flat: @mutable [u64],
+    f_len: u64
+) -> FlattenStepResult
+    requires top <= stack.length
+    requires f_len <= flat.length
+    ensures result.next_sp <= stack.length
+    ensures result.next_f_len <= flat.length {
+    match node.kind == zero_kind {
+        true -> FlattenStepResult { status: 1u8, next_sp: top, next_f_len: f_len },
+        false ->
+            match node.kind == unit_kind {
+                true -> FlattenStepResult { status: 0u8, next_sp: top, next_f_len: f_len },
+                false ->
+                    match node.kind == same_kind {
+                        true ->
+                            match node.child_start <= node.child_end && node.child_end <= children.length && node.child_end - node.child_start <= stack.length - top {
+                                false -> FlattenStepResult { status: 2u8, next_sp: top, next_f_len: f_len },
+                                true ->
+                                    FlattenStepResult {
+                                        status: 0u8,
+                                        next_sp: push_children_to_stack(children, node.child_start, node.child_end, stack, top),
+                                        next_f_len: f_len
+                                    }
+                            },
+                        false ->
+                            match node.kind <= PROP_IMPLICATION && f_len < flat.length {
+                                false -> FlattenStepResult { status: 2u8, next_sp: top, next_f_len: f_len },
+                                true -> {
+                                    flat[f_len] = nid;
+                                    FlattenStepResult { status: 0u8, next_sp: top, next_f_len: f_len + 1u64 }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine normalize_single_part(
+    nodes: @[PropNode],
+    children: @[u64],
+    parts: @[u64],
+    conjunction: bool8,
+    unit_kind: u8,
+    zero_kind: u8,
+    same_kind: u8,
+    flat_out: @mutable [u64],
+    stack: @mutable [u64]
+) -> ConnectiveResult
+    requires parts.length == 1u64
+    ensures result.child_count <= flat_out.length {
+    let only_node_index: u64 = parts[0u64];
+    match only_node_index < nodes.length {
+        false -> truth_connective_result(),
+        true -> {
+            let only_node: PropNode = nodes[only_node_index];
+            match only_node.kind == zero_kind {
+                true -> ConnectiveResult {
+                        kind: zero_kind,
+                        single_node: only_node_index,
+                        child_count: 0u64
+                    },
+                false ->
+                    match only_node.kind == unit_kind {
+                        true -> ConnectiveResult { kind: unit_kind, single_node: INVALID_ID, child_count: 0u64 },
+                        false ->
+                            match only_node.kind == same_kind {
+                                false ->
+                                    match only_node.kind <= PROP_IMPLICATION && flat_out.length > 0u64 {
+                                        true -> {
+                                            flat_out[0u64] = only_node_index;
+                                            ConnectiveResult {
+                                                kind: PROP_SCALAR_FACT,
+                                                single_node: only_node_index,
+                                                child_count: 1u64
+                                            }
+                                        },
+                                        false -> truth_connective_result()
+                                    },
+                                true ->
+                                    match parts.length <= stack.length {
+                                        false -> truth_connective_result(),
+                                        true -> {
+                                            let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, stack, 0u64);
                                             flatten_connective_step(
                                                 nodes,
                                                 children,
@@ -714,60 +832,17 @@ machine flatten_connective_step(
                                                 zero_kind,
                                                 same_kind,
                                                 stack,
-                                                top,
-                                                flat,
-                                                f_len,
-                                                steps_remaining - 1u64
-                                            ),
-                                        false ->
-                                            match node.kind == same_kind {
-                                                true ->
-                                                    match node.child_start <= node.child_end && node.child_end <= children.length && node.child_end - node.child_start <= stack.length - top {
-                                                        false -> truth_connective_result(),
-                                                        true -> {
-                                                            let next_sp: u64 = push_children_to_stack(children, node.child_start, node.child_end, stack, top);
-                                                            flatten_connective_step(
-                                                                nodes,
-                                                                children,
-                                                                conjunction,
-                                                                unit_kind,
-                                                                zero_kind,
-                                                                same_kind,
-                                                                stack,
-                                                                next_sp,
-                                                                flat,
-                                                                f_len,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                        }
-                                                    },
-                                                false ->
-                                                    match node.kind <= PROP_IMPLICATION && f_len < flat.length {
-                                                        false -> truth_connective_result(),
-                                                        true -> {
-                                                            flat[f_len] = nid;
-                                                            flatten_connective_step(
-                                                                nodes,
-                                                                children,
-                                                                conjunction,
-                                                                unit_kind,
-                                                                zero_kind,
-                                                                same_kind,
-                                                                stack,
-                                                                top,
-                                                                flat,
-                                                                f_len + 1u64,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                        }
-                                                    }
-                                            }
+                                                sp,
+                                                flat_out,
+                                                0u64,
+                                                1048576u64
+                                            )
+                                        }
                                     }
                             }
-                        }
                     }
-                }
             }
+        }
     }
 }
 
@@ -800,61 +875,7 @@ public machine normalize_connective_into(
         true -> ConnectiveResult { kind: unit_kind, single_node: INVALID_ID, child_count: 0u64 },
         false ->
             match parts.length == 1u64 {
-                true -> {
-                    let only_node_index: u64 = parts[0u64];
-                    match only_node_index < nodes.length {
-                        false -> truth_connective_result(),
-                        true -> {
-                            let only_node: PropNode = nodes[only_node_index];
-                            match only_node.kind == zero_kind {
-                                true -> ConnectiveResult {
-                                        kind: zero_kind,
-                                        single_node: only_node_index,
-                                        child_count: 0u64
-                                    },
-                                false ->
-                                    match only_node.kind == unit_kind {
-                                        true -> ConnectiveResult { kind: unit_kind, single_node: INVALID_ID, child_count: 0u64 },
-                                        false ->
-                                            match only_node.kind == same_kind {
-                                                false ->
-                                                    match only_node.kind <= PROP_IMPLICATION && flat_out.length > 0u64 {
-                                                        true -> {
-                                                            flat_out[0u64] = only_node_index;
-                                                            ConnectiveResult {
-                                                                kind: PROP_SCALAR_FACT,
-                                                                single_node: only_node_index,
-                                                                child_count: 1u64
-                                                            }
-                                                        },
-                                                        false -> truth_connective_result()
-                                                    },
-                                                true ->
-                                                    match parts.length <= stack.length {
-                                                        false -> truth_connective_result(),
-                                                        true -> {
-                                                            let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, stack, 0u64);
-                                                            flatten_connective_step(
-                                                                nodes,
-                                                                children,
-                                                                conjunction,
-                                                                unit_kind,
-                                                                zero_kind,
-                                                                same_kind,
-                                                                stack,
-                                                                sp,
-                                                                flat_out,
-                                                                0u64,
-                                                                1048576u64
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
-                    }
-                },
+                true -> normalize_single_part(nodes, children, parts, conjunction, unit_kind, zero_kind, same_kind, flat_out, stack),
                 false ->
                     match parts.length <= stack.length {
                         false -> truth_connective_result(),

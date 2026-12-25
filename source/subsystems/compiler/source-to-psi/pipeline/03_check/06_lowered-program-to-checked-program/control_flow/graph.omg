@@ -514,30 +514,16 @@ machine dfs_loop(
                                 true -> {
                                     let target: u64 = succ_targets[frame.next_edge];
                                     stack[top_idx] = DfsFrame { slot: frame.slot, next_edge: frame.next_edge + 1u64 };
-                                    match target < block_count && target < visited.length && target < succ_offsets.length && sp < stack.length {
+                                    let next_sp: u64 = match target < block_count && target < visited.length && target < succ_offsets.length && sp < stack.length
+                                            && visited[target] == 0u8 {
                                         true -> {
-                                            match visited[target] == 0u8 {
-                                                true -> {
-                                                    visited[target] = 1u8;
-                                                    stack[sp] = DfsFrame { slot: target, next_edge: succ_offsets[target] };
-                                                    dfs_loop(
-                                                        sp + 1u64,
-                                                        post_len,
-                                                        budget - 1u64,
-                                                        block_count,
-                                                        succ_offsets,
-                                                        succ_targets,
-                                                        visited,
-                                                        stack,
-                                                        out_order
-                                                    )
-                                                },
-                                                false ->
-                                                    dfs_loop(sp, post_len, budget - 1u64, block_count, succ_offsets, succ_targets, visited, stack, out_order)
-                                            }
+                                            visited[target] = 1u8;
+                                            stack[sp] = DfsFrame { slot: target, next_edge: succ_offsets[target] };
+                                            sp + 1u64
                                         },
-                                        false -> dfs_loop(sp, post_len, budget - 1u64, block_count, succ_offsets, succ_targets, visited, stack, out_order)
-                                    }
+                                        false -> sp
+                                    };
+                                    dfs_loop(next_sp, post_len, budget - 1u64, block_count, succ_offsets, succ_targets, visited, stack, out_order)
                                 },
                                 false -> {
                                     let next_post: u64 = match post_len < out_order.length {
@@ -1618,37 +1604,60 @@ public machine dominates_program_point(
                                         pred_offsets,
                                         dominance
                                     ),
-                                false -> {
-                                    match available.kind == POINT_EDGE && is_cleanup_kind(used.kind) && (available.primary_id == used.primary_id
-                                            || avail_loc.block_slot == used_loc.block_slot) {
-                                        true -> DOM_OK_FALSE,
-                                        false -> {
-                                            match available.kind == POINT_EDGE {
-                                                true -> dominates_from_edge(available.primary_id, used_dom, block_count, edges, pred_offsets, dominance),
-                                                false -> {
-                                                    match avail_loc.block_slot == used_loc.block_slot {
-                                                        true -> {
-                                                            match avail_loc.pos <= used_loc.pos {
-                                                                true -> DOM_OK_TRUE,
-                                                                false -> DOM_OK_FALSE
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            match interval_dominates(avail_dom, used_dom) {
-                                                                true -> DOM_OK_TRUE,
-                                                                false -> DOM_OK_FALSE
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                false ->
+                                    dominates_non_cleanup(
+                                        available,
+                                        used,
+                                        avail_loc,
+                                        used_loc,
+                                        avail_dom,
+                                        used_dom,
+                                        block_count,
+                                        edges,
+                                        pred_offsets,
+                                        dominance
+                                    )
                             }
                         }
                     }
                 }
+            }
+    }
+}
+
+machine dominates_non_cleanup(
+    available: ProgramPoint,
+    used: ProgramPoint,
+    avail_loc: LocatedPoint,
+    used_loc: LocatedPoint,
+    avail_dom: DominanceInterval,
+    used_dom: DominanceInterval,
+    block_count: u64,
+    edges: @[EdgeRow],
+    pred_offsets: @[u64],
+    dominance: @[DominanceInterval]
+) -> u8
+    requires block_count <= dominance.length
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64 {
+    match available.kind == POINT_EDGE && is_cleanup_kind(used.kind) && (available.primary_id == used.primary_id || avail_loc.block_slot == used_loc.block_slot) {
+        true -> DOM_OK_FALSE,
+        false ->
+            match available.kind == POINT_EDGE {
+                true -> dominates_from_edge(available.primary_id, used_dom, block_count, edges, pred_offsets, dominance),
+                false ->
+                    match avail_loc.block_slot == used_loc.block_slot {
+                        true ->
+                            match avail_loc.pos <= used_loc.pos {
+                                true -> DOM_OK_TRUE,
+                                false -> DOM_OK_FALSE
+                            },
+                        false ->
+                            match interval_dominates(avail_dom, used_dom) {
+                                true -> DOM_OK_TRUE,
+                                false -> DOM_OK_FALSE
+                            }
+                    }
             }
     }
 }

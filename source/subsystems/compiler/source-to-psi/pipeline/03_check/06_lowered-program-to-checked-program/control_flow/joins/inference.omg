@@ -912,77 +912,102 @@ machine collect_dominating_chain_step(
                     match slot < block_count {
                         false -> DominanceCollectResult { ok: false, count: out_len },
                         true -> {
-                            let after_entry: DominanceCollectResult = match block_entry_head.length == 0u64 {
-                                true -> DominanceCollectResult { ok: true, count: out_len },
-                                false -> collect_intrusive_entry_list_step(block_entry_head[slot], node_count, node_count, block_entry_nodes, out_rows, out_len)
-                            };
-                            match after_entry.ok {
-                                false -> after_entry,
-                                true -> {
-                                    let row_start: u64 = block_row_offsets[slot] as u64;
-                                    let row_end: u64 = block_row_offsets[slot + 1u64] as u64;
-                                    match row_start <= row_end && row_end <= block_row_entries.length {
-                                        false -> DominanceCollectResult { ok: false, count: after_entry.count },
-                                        true -> {
-                                            let op_limit: u64 = match cur_block == used_block {
-                                                true -> partition_op_rows_u32_step(row_start, row_end, row_end - row_start, block_row_entries, used_position),
-                                                false -> row_end
-                                            };
-                                            let after_ops: DominanceCollectResult = copy_op_rows_u32_range_step(
-                                                row_start,
-                                                op_limit,
-                                                block_row_entries,
-                                                out_rows,
-                                                after_entry.count
-                                            );
-                                            match after_ops.ok {
-                                                false -> after_ops,
-                                                true -> {
-                                                    let edge_start: u64 = edge_target_row_offsets[slot] as u64;
-                                                    let edge_end: u64 = edge_target_row_offsets[slot + 1u64] as u64;
-                                                    match edge_start <= edge_end && edge_end <= edge_target_row_entries.length {
-                                                        false -> DominanceCollectResult { ok: false, count: after_ops.count },
-                                                        true -> {
-                                                            let after_edges: DominanceCollectResult = copy_u32_range_step(
-                                                                edge_start,
-                                                                edge_end,
-                                                                edge_target_row_entries,
-                                                                out_rows,
-                                                                after_ops.count
-                                                            );
-                                                            match after_edges.ok {
-                                                                false -> after_edges,
-                                                                true ->
-                                                                    collect_dominating_chain_step(
-                                                                        idom[slot],
-                                                                        used_block,
-                                                                        used_position,
-                                                                        block_count,
-                                                                        steps_remaining - 1u64,
-                                                                        idom,
-                                                                        block_entry_head,
-                                                                        block_entry_nodes,
-                                                                        node_count,
-                                                                        block_row_offsets,
-                                                                        block_row_entries,
-                                                                        edge_target_row_offsets,
-                                                                        edge_target_row_entries,
-                                                                        out_rows,
-                                                                        after_edges.count
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            let after_block: DominanceCollectResult = collect_block_dominating_rows(
+                                cur_block,
+                                slot,
+                                used_block,
+                                used_position,
+                                block_entry_head,
+                                block_entry_nodes,
+                                node_count,
+                                block_row_offsets,
+                                block_row_entries,
+                                edge_target_row_offsets,
+                                edge_target_row_entries,
+                                out_rows,
+                                out_len
+                            );
+                            match after_block.ok {
+                                false -> after_block,
+                                true ->
+                                    collect_dominating_chain_step(
+                                        idom[slot],
+                                        used_block,
+                                        used_position,
+                                        block_count,
+                                        steps_remaining - 1u64,
+                                        idom,
+                                        block_entry_head,
+                                        block_entry_nodes,
+                                        node_count,
+                                        block_row_offsets,
+                                        block_row_entries,
+                                        edge_target_row_offsets,
+                                        edge_target_row_entries,
+                                        out_rows,
+                                        after_block.count
+                                    )
                             }
                         }
                     }
                 }
             }
+    }
+}
+
+machine collect_block_dominating_rows(
+    cur_block: u32,
+    slot: u64,
+    used_block: u32,
+    used_position: u32,
+    block_entry_head: @[u32],
+    block_entry_nodes: @[BlockEntryRowNode],
+    node_count: u64,
+    block_row_offsets: @[u32],
+    block_row_entries: @[BlockOpRowU32],
+    edge_target_row_offsets: @[u32],
+    edge_target_row_entries: @[u32],
+    out_rows: @mutable [u32],
+    out_len: u64
+) -> DominanceCollectResult
+    requires slot < 18446744073709551615u64
+    requires block_entry_head.length == 0u64 || slot < block_entry_head.length
+    requires node_count <= block_entry_nodes.length
+    requires slot + 1u64 < block_row_offsets.length
+    requires slot + 1u64 < edge_target_row_offsets.length
+    requires out_len <= out_rows.length
+    ensures result.count <= out_rows.length {
+    let after_entry: DominanceCollectResult = match block_entry_head.length == 0u64 {
+        true -> DominanceCollectResult { ok: true, count: out_len },
+        false -> collect_intrusive_entry_list_step(block_entry_head[slot], node_count, node_count, block_entry_nodes, out_rows, out_len)
+    };
+    match after_entry.ok {
+        false -> after_entry,
+        true -> {
+            let row_start: u64 = block_row_offsets[slot] as u64;
+            let row_end: u64 = block_row_offsets[slot + 1u64] as u64;
+            match row_start <= row_end && row_end <= block_row_entries.length {
+                false -> DominanceCollectResult { ok: false, count: after_entry.count },
+                true -> {
+                    let op_limit: u64 = match cur_block == used_block {
+                        true -> partition_op_rows_u32_step(row_start, row_end, row_end - row_start, block_row_entries, used_position),
+                        false -> row_end
+                    };
+                    let after_ops: DominanceCollectResult = copy_op_rows_u32_range_step(row_start, op_limit, block_row_entries, out_rows, after_entry.count);
+                    match after_ops.ok {
+                        false -> after_ops,
+                        true -> {
+                            let edge_start: u64 = edge_target_row_offsets[slot] as u64;
+                            let edge_end: u64 = edge_target_row_offsets[slot + 1u64] as u64;
+                            match edge_start <= edge_end && edge_end <= edge_target_row_entries.length {
+                                false -> DominanceCollectResult { ok: false, count: after_ops.count },
+                                true -> copy_u32_range_step(edge_start, edge_end, edge_target_row_entries, out_rows, after_ops.count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
