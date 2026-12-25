@@ -487,6 +487,678 @@ fn callee_place_multiplicity(
     None
 }
 
+const MAX_MATERIALIZED_SHARED_BORROW_BYTES: u32 = 64;
+const MAX_PLAIN_COPY_TYPE_DEPTH: usize = 16;
+
+fn path_has_runtime_index(path: &[StructuralPathSegment]) -> bool {
+    path.iter()
+        .any(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
+}
+
+fn scalar_type_bytes(scalar: ScalarType) -> Option<u32> {
+    match scalar {
+        ScalarType::BooleanBits(_) => Some(1),
+        ScalarType::Integer(integer) => {
+            let bits = integer.bits()?;
+            Some(u32::from(bits.div_ceil(8)).next_power_of_two())
+        }
+        ScalarType::IeeeFloat(format) => match format {
+            semantic_vocabulary::IeeeFloatFormat::Binary32 => Some(4),
+            semantic_vocabulary::IeeeFloatFormat::Binary64 => Some(8),
+        },
+        ScalarType::Callable(_) => None,
+    }
+}
+
+fn plain_copyable_value_bytes(
+    structural_types: &[StructuralTypeDeclaration],
+    type_id: StructuralTypeId,
+    depth: usize,
+) -> Option<u32> {
+    if depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
+        return None;
+    }
+    let declaration = find_structural_type(structural_types, type_id)?;
+    if declaration.owns_linear_claim
+        || declaration.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
+        || declaration.nominal_cleanup.is_some()
+    {
+        return None;
+    }
+    match &declaration.shape {
+        StructuralTypeShape::PrimitiveScalar(scalar) => scalar_type_bytes(*scalar),
+        StructuralTypeShape::FixedArray { element, length } => {
+            let terminal_psi::ArrayExtent::Literal(count) = length else {
+                return None;
+            };
+            let element_bytes = plain_copyable_value_bytes(structural_types, *element, depth + 1)?;
+            let count_u32 = u32::try_from(*count).ok()?;
+            element_bytes.checked_mul(count_u32)
+        }
+        StructuralTypeShape::Record { fields, .. } => {
+            let mut total_bytes = 0u32;
+            for field in fields {
+                let field_bytes = match &field.field_type {
+                    StructuralFieldType::Structural(field_type_id) => {
+                        plain_copyable_value_bytes(structural_types, *field_type_id, depth + 1)?
+                    }
+                    StructuralFieldType::Scalar(scalar) => scalar_type_bytes(*scalar)?,
+                    StructuralFieldType::IeeeFloat(format) => {
+                        scalar_type_bytes(ScalarType::IeeeFloat(*format))?
+                    }
+                    StructuralFieldType::Erased { .. } => 0,
+                    StructuralFieldType::BoundedInteger(_)
+                    | StructuralFieldType::RefinedScalar(_)
+                    | StructuralFieldType::Atomic(_)
+                    | StructuralFieldType::AtomicBoundedInteger(_)
+                    | StructuralFieldType::ByteSequence(_)
+                    | StructuralFieldType::PredicateByteSequence { .. } => return None,
+                };
+                total_bytes = total_bytes.checked_add(field_bytes)?;
+            }
+            Some(total_bytes)
+        }
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => None,
+    }
+}
+
+fn plain_copyable_aggregate_bytes(
+    structural_types: &[StructuralTypeDeclaration],
+    callee: &AbstractFunction,
+    param_place: PlaceId,
+    type_id: StructuralTypeId,
+) -> Option<u32> {
+    let declaration = find_structural_type(structural_types, type_id)?;
+    if !matches!(
+        declaration.shape,
+        StructuralTypeShape::Record { .. } | StructuralTypeShape::FixedArray { .. }
+    ) {
+        return None;
+    }
+    let structural_bytes = plain_copyable_value_bytes(structural_types, type_id, 0)?;
+    let reported_bytes = callee
+        .place_facts
+        .binary_search_by_key(&param_place, |fact| fact.place)
+        .ok()
+        .map(|index| callee.place_facts[index].byte_size)
+        .filter(|bytes| *bytes > 0)
+        .unwrap_or(structural_bytes);
+    (reported_bytes > 0 && reported_bytes <= MAX_MATERIALIZED_SHARED_BORROW_BYTES)
+        .then_some(reported_bytes)
+}
+
+fn is_materializable_shared_borrow_path(
+    structural_types: &[StructuralTypeDeclaration],
+    caller_root: &StructuralWindowRoot,
+    path: &[StructuralPathSegment],
+    expected_type: StructuralTypeId,
+) -> bool {
+    if !path_has_runtime_index(path) {
+        return false;
+    }
+    match caller_root {
+        StructuralWindowRoot::Parameter(parameter) => {
+            if parameter.access == StructuralAccess::WriteOnlyBorrow {
+                return false;
+            }
+        }
+        StructuralWindowRoot::OwnedResult { result, .. } => {
+            if !result.claims.is_empty() {
+                return false;
+            }
+        }
+        StructuralWindowRoot::OwnedBlockParameter { parameter, .. } => {
+            if parameter.access == StructuralAccess::WriteOnlyBorrow {
+                return false;
+            }
+        }
+    }
+    let mut current_type = caller_root.structural_type();
+    for (position, segment) in path.iter().enumerate() {
+        let Some(declaration) = find_structural_type(structural_types, current_type) else {
+            return false;
+        };
+        match segment {
+            StructuralPathSegment::Field(identity) => {
+                let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
+                    return false;
+                };
+                let Some(field) = fields
+                    .iter()
+                    .find(|candidate| candidate.identity == *identity)
+                else {
+                    return false;
+                };
+                let StructuralFieldType::Structural(next_type) = field.field_type else {
+                    return false;
+                };
+                current_type = next_type;
+            }
+            StructuralPathSegment::FixedIndex(_) | StructuralPathSegment::RuntimeIndex { .. } => {
+                match &declaration.shape {
+                    StructuralTypeShape::FixedArray { element, .. } => {
+                        current_type = *element;
+                    }
+                    StructuralTypeShape::ElementView { element, access } => {
+                        let readable_view = match access {
+                            Some(
+                                StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow,
+                            ) => true,
+                            None => {
+                                position == 0
+                                    && matches!(
+                                        caller_root,
+                                        StructuralWindowRoot::Parameter(parameter)
+                                            if matches!(
+                                                parameter.access,
+                                                StructuralAccess::SharedBorrow
+                                                    | StructuralAccess::MutableBorrow
+                                            )
+                                    )
+                            }
+                            Some(StructuralAccess::WriteOnlyBorrow | StructuralAccess::Owned) => {
+                                false
+                            }
+                        };
+                        if !readable_view {
+                            return false;
+                        }
+                        current_type = *element;
+                    }
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => return false,
+                }
+            }
+            StructuralPathSegment::Referent => {
+                let StructuralTypeShape::Reference { referent, access } = &declaration.shape else {
+                    return false;
+                };
+                if !matches!(
+                    access,
+                    StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                ) {
+                    return false;
+                }
+                current_type = *referent;
+            }
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::Case(_)
+            | StructuralPathSegment::RepresentationView { .. } => return false,
+        }
+    }
+    current_type == expected_type
+}
+
+fn callee_param_materialization_eligibility(
+    callee: &AbstractFunction,
+    param_place: PlaceId,
+    structural_types: &[StructuralTypeDeclaration],
+) -> (bool, bool) {
+    let mut needs_materialization = false;
+    let mut forbids_materialization = false;
+    let check_bindings =
+        |bindings: &[AbstractStructuralBinding], needs: &mut bool, forbids: &mut bool| {
+            for binding in bindings {
+                if binding.argument.place == param_place {
+                    *needs = true;
+                    if matches!(
+                        binding.argument.access,
+                        StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                    ) {
+                        *forbids = true;
+                    }
+                }
+            }
+        };
+    let check_cleanup = |actions: &[TerminalAffineCleanupAction], forbids: &mut bool| {
+        for action in actions {
+            match action {
+                TerminalAffineCleanupAction::DiscardRoot(place)
+                | TerminalAffineCleanupAction::RetireHome(place) => {
+                    if *place == param_place {
+                        *forbids = true;
+                    }
+                }
+                TerminalAffineCleanupAction::DiscardResidual(discard) => {
+                    if discard.place == param_place {
+                        *forbids = true;
+                    }
+                }
+                TerminalAffineCleanupAction::InvokeOwned(_) => {
+                    *forbids = true;
+                }
+            }
+        }
+    };
+    let byte_operand_place = |operand: &ByteSequenceOperand| match operand {
+        ByteSequenceOperand::Whole { source, .. } | ByteSequenceOperand::Field { source, .. } => {
+            source.place
+        }
+    };
+
+    for block in &callee.blocks {
+        for operation in &block.operations {
+            match operation {
+                AbstractOperation::PackedIntegerUnary { source, .. }
+                | AbstractOperation::PackedFloatUnary { source, .. } => {
+                    if source.place == param_place {
+                        needs_materialization = true;
+                    }
+                }
+                AbstractOperation::PackedIntegerBinary { left, right, .. }
+                | AbstractOperation::PackedFloatBinary { left, right, .. } => {
+                    if left.place == param_place || right.place == param_place {
+                        needs_materialization = true;
+                    }
+                }
+                AbstractOperation::PackedIntegerTernary { a, b, c, .. }
+                | AbstractOperation::PackedFloatTernary { a, b, c, .. } => {
+                    if a.place == param_place || b.place == param_place || c.place == param_place {
+                        needs_materialization = true;
+                    }
+                }
+                AbstractOperation::EstablishRecord { fields, .. }
+                | AbstractOperation::EstablishCase { fields, .. } => {
+                    for field in fields {
+                        if let RecordFieldValue::Structural(source) = &field.value
+                            && source.place == param_place
+                        {
+                            needs_materialization = true;
+                        }
+                    }
+                }
+                AbstractOperation::EstablishStructuralArray { elements, .. } => {
+                    if elements.iter().any(|source| source.place == param_place) {
+                        needs_materialization = true;
+                    }
+                }
+                AbstractOperation::MoveStructuralValue { source, .. }
+                | AbstractOperation::DecomposeStructuralValue {
+                    subject: source, ..
+                }
+                | AbstractOperation::TransformContent { source, .. } => {
+                    if source.place == param_place {
+                        needs_materialization = true;
+                    }
+                }
+                AbstractOperation::StructuralScalarFieldRead { source, .. }
+                | AbstractOperation::StructuralCaseMembership { source, .. }
+                | AbstractOperation::PrimitiveScalarRead { source, .. } => {
+                    if *source == param_place {
+                        needs_materialization = true;
+                    }
+                }
+                AbstractOperation::StructuralLeafCopy {
+                    source,
+                    path,
+                    package_storage_type,
+                    ..
+                } => {
+                    if *source == param_place {
+                        if package_storage_type.is_some() {
+                            forbids_materialization = true;
+                        } else if matches!(path, StructuralCopyPath::Case(_)) {
+                            needs_materialization = true;
+                        }
+                    }
+                }
+                AbstractOperation::Jump {
+                    structural_bindings,
+                    cleanup_actions,
+                    ..
+                } => {
+                    check_bindings(
+                        structural_bindings,
+                        &mut needs_materialization,
+                        &mut forbids_materialization,
+                    );
+                    check_cleanup(cleanup_actions, &mut forbids_materialization);
+                }
+                AbstractOperation::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    check_bindings(
+                        &when_true.structural_bindings,
+                        &mut needs_materialization,
+                        &mut forbids_materialization,
+                    );
+                    check_bindings(
+                        &when_false.structural_bindings,
+                        &mut needs_materialization,
+                        &mut forbids_materialization,
+                    );
+                    check_cleanup(&when_true.cleanup_actions, &mut forbids_materialization);
+                    check_cleanup(&when_false.cleanup_actions, &mut forbids_materialization);
+                }
+                AbstractOperation::StructuralCase { source, cases, .. } => {
+                    if *source == param_place {
+                        needs_materialization = true;
+                    }
+                    for case in cases {
+                        check_bindings(
+                            &case.structural_bindings,
+                            &mut needs_materialization,
+                            &mut forbids_materialization,
+                        );
+                        check_cleanup(&case.cleanup_actions, &mut forbids_materialization);
+                    }
+                }
+                AbstractOperation::Return {
+                    cleanup_actions, ..
+                }
+                | AbstractOperation::ReturnUnit {
+                    cleanup_actions, ..
+                } => {
+                    check_cleanup(cleanup_actions, &mut forbids_materialization);
+                }
+                AbstractOperation::ReturnStructural {
+                    source,
+                    cleanup_actions,
+                    ..
+                } => {
+                    if *source == param_place {
+                        forbids_materialization = true;
+                    }
+                    check_cleanup(cleanup_actions, &mut forbids_materialization);
+                }
+                AbstractOperation::CallStructural {
+                    callee: inner_callee,
+                    opening,
+                    structural_arguments,
+                    result,
+                    ..
+                } => {
+                    if structural_arguments
+                        .iter()
+                        .any(|argument| argument.place == param_place)
+                    {
+                        let plain_result = match result {
+                            AbstractStructuralCallResult::Unit
+                            | AbstractStructuralCallResult::Scalar(_) => true,
+                            AbstractStructuralCallResult::Structural { result, .. } => {
+                                plain_copyable_value_bytes(
+                                    structural_types,
+                                    result.structural_type,
+                                    0,
+                                )
+                                .is_some()
+                            }
+                        };
+                        if opening.is_some()
+                            || !matches!(inner_callee, AbstractCallTarget::Machine(_))
+                            || !plain_result
+                        {
+                            forbids_materialization = true;
+                        }
+                    }
+                }
+                AbstractOperation::AtomicEvent { .. } => {
+                    forbids_materialization = true;
+                }
+                AbstractOperation::BoundaryCall {
+                    structural_arguments,
+                    ..
+                }
+                | AbstractOperation::ExternalCompletion {
+                    structural_arguments,
+                    ..
+                } => {
+                    if structural_arguments
+                        .iter()
+                        .any(|argument| argument.place == param_place)
+                    {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::ObserveStorageLocation { source, .. }
+                | AbstractOperation::ReleaseReference { source, .. }
+                | AbstractOperation::StructuralByteSequenceFieldRead { source, .. }
+                | AbstractOperation::StructuralByteSequenceFieldLength { source, .. } => {
+                    if *source == param_place {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::EstablishAccessReference { source, .. }
+                | AbstractOperation::UpgradeMutability { source, .. }
+                | AbstractOperation::EstablishReference { source, .. } => {
+                    if source.place == param_place {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::StoreStructuralField {
+                    destination, value, ..
+                } => {
+                    if destination.place() == param_place || value.place == param_place {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::WriteOnlyPrimitiveStore { destination, .. }
+                | AbstractOperation::StructuralScalarFieldStore { destination, .. }
+                | AbstractOperation::MoveStructuralField {
+                    source: destination,
+                    ..
+                } => {
+                    if destination.place() == param_place {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::PrimitiveLocalStore { destination, .. } => {
+                    if *destination == param_place {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::EstablishElementView {
+                    destination,
+                    source,
+                    ..
+                } => {
+                    if *destination == param_place || source.place == param_place {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::ElementViewLength { source, .. }
+                | AbstractOperation::ElementViewRead { source, .. }
+                | AbstractOperation::ElementViewSubslice { source, .. }
+                | AbstractOperation::ElementViewFixedArray { source, .. }
+                | AbstractOperation::ByteSequenceSubslice { source, .. }
+                | AbstractOperation::ByteSequenceRead { source, .. }
+                | AbstractOperation::ByteSequenceLength { source, .. } => {
+                    if source.place == param_place {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::ElementViewWrite { destination, .. }
+                | AbstractOperation::ByteSequenceWrite { destination, .. } => {
+                    if destination.place == param_place {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::StructuralByteSequenceFieldByteStore { destination, .. } => {
+                    if *destination == param_place {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::ByteSequenceStore {
+                    destination,
+                    source,
+                    ..
+                } => {
+                    if *destination == param_place || *source == param_place {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::StructuralByteSequenceFieldStore {
+                    destination,
+                    source,
+                    ..
+                }
+                | AbstractOperation::StructuralByteViewFieldStore {
+                    destination,
+                    source,
+                    ..
+                } => {
+                    if *destination == param_place || *source == param_place {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::ByteSequencePredicate { operand, .. } => {
+                    if byte_operand_place(operand) == param_place {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::ByteSequenceEqual { left, right, .. } => {
+                    if byte_operand_place(left) == param_place
+                        || byte_operand_place(right) == param_place
+                    {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::EstablishByteSequenceConcatenation { left, right, .. } => {
+                    if byte_operand_place(left) == param_place
+                        || byte_operand_place(right) == param_place
+                    {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::RegisterAccess { event, .. } => {
+                    if let RegisterAccessEvent::PrefetchRead { source, .. } = event
+                        && *source == param_place
+                    {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::InvokeNoNormal {
+                    structural_arguments,
+                    ..
+                } => {
+                    if structural_arguments
+                        .iter()
+                        .any(|argument| argument.place == param_place)
+                    {
+                        forbids_materialization = true;
+                    }
+                }
+                AbstractOperation::EstablishActivationClaim { .. }
+                | AbstractOperation::ReleaseActivationClaim { .. }
+                | AbstractOperation::SplitActivationClaim { .. }
+                | AbstractOperation::MergeActivationClaim { .. }
+                | AbstractOperation::EstablishNativeCodeLayout { .. }
+                | AbstractOperation::MachineAddress { .. }
+                | AbstractOperation::ActivateTaskRegister { .. }
+                | AbstractOperation::ReloadSegmentDescriptors { .. }
+                | AbstractOperation::ReadSegmentSelector { .. }
+                | AbstractOperation::ReadTaskRegister { .. }
+                | AbstractOperation::GlobalDescriptorTable { .. }
+                | AbstractOperation::FxState { .. }
+                | AbstractOperation::EstablishScalarArray { .. }
+                | AbstractOperation::EstablishPrimitiveLocal { .. }
+                | AbstractOperation::EstablishByteSequenceLiteral { .. }
+                | AbstractOperation::EstablishTrivialAffineLocal { .. }
+                | AbstractOperation::EstablishZeroedStructural { .. }
+                | AbstractOperation::EstablishStructuralLocal { .. }
+                | AbstractOperation::SelectMachine { .. }
+                | AbstractOperation::PortWrite { .. }
+                | AbstractOperation::Call { .. }
+                | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::IeeeFloatConstant { .. }
+                | AbstractOperation::FloatResultPolicy { .. }
+                | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | AbstractOperation::IeeeFloatCompare { .. }
+                | AbstractOperation::BooleanConstant { .. }
+                | AbstractOperation::BooleanNot { .. }
+                | AbstractOperation::BooleanEqual { .. }
+                | AbstractOperation::IntegerEqual { .. }
+                | AbstractOperation::IntegerLessThan { .. }
+                | AbstractOperation::IntegerLessOrEqual { .. }
+                | AbstractOperation::IntegerBitwiseNot { .. }
+                | AbstractOperation::IntegerBitOp { .. }
+                | AbstractOperation::IntegerWiden { .. }
+                | AbstractOperation::IntegerExactCast { .. }
+                | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::IntegerBitwiseAnd { .. }
+                | AbstractOperation::IntegerBitwiseOr { .. }
+                | AbstractOperation::IntegerBitwiseXor { .. }
+                | AbstractOperation::IntegerShift { .. }
+                | AbstractOperation::IntegerArithmetic { .. }
+                | AbstractOperation::TrappingInteger { .. }
+                | AbstractOperation::BorrowAt { .. }
+                | AbstractOperation::EliminateEmpty { .. }
+                | AbstractOperation::Crash { .. }
+                | AbstractOperation::PrivilegeExit { .. } => {}
+            }
+        }
+    }
+    (needs_materialization, forbids_materialization)
+}
+
+pub(super) fn collect_materializable_shared_borrow_params(
+    callee: &AbstractFunction,
+    structural_args: &[StructuralArgument],
+    caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
+    structural_types: &[StructuralTypeDeclaration],
+) -> DenseIdMap<PlaceId, ()> {
+    let mut materialized = DenseIdMap::new();
+    for (param, arg) in callee.structural_parameters.iter().zip(structural_args) {
+        if param.access != StructuralAccess::SharedBorrow
+            || param.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
+            || !param.qualifications.is_empty()
+            || !param.projected_qualifications.is_empty()
+            || !param.additional_input_qualifications.is_empty()
+            || !path_has_runtime_index(&arg.path)
+        {
+            continue;
+        }
+        if plain_copyable_aggregate_bytes(
+            structural_types,
+            callee,
+            param.place,
+            param.structural_type,
+        )
+        .is_none()
+        {
+            continue;
+        }
+        let Some(caller_root) = caller_roots.get(&arg.place) else {
+            continue;
+        };
+        if !is_materializable_shared_borrow_path(
+            structural_types,
+            caller_root,
+            &arg.path,
+            param.structural_type,
+        ) {
+            continue;
+        }
+        let (needs_materialization, forbids_materialization) =
+            callee_param_materialization_eligibility(callee, param.place, structural_types);
+        if needs_materialization && !forbids_materialization {
+            materialized.insert(param.place, ());
+        }
+    }
+    materialized
+}
+
 pub(super) fn call_site_arguments_compatible(
     callee: &AbstractFunction,
     structural_args: &[StructuralArgument],
@@ -494,11 +1166,20 @@ pub(super) fn call_site_arguments_compatible(
     caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
 ) -> bool {
+    let materialized_params = collect_materializable_shared_borrow_params(
+        callee,
+        structural_args,
+        caller_roots,
+        structural_types,
+    );
     let mut param_arg_by_place: DenseIdMap<
         PlaceId,
         (&StructuralParameterDeclaration, &StructuralArgument),
     > = DenseIdMap::new();
     for (param, arg) in callee.structural_parameters.iter().zip(structural_args) {
+        if materialized_params.contains_key(&param.place) {
+            continue;
+        }
         if let Some(param_decl) = find_structural_type(structural_types, param.structural_type)
             && param_decl.shape.is_view_descriptor()
         {

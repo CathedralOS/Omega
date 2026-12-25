@@ -100,6 +100,85 @@ pub(crate) fn copy(
         return Err(invalid());
     };
     let mut lookup = CopyLookup::new();
+    if let Some(vec_spec) = builder.transport.vector_ssa.spec(result.place)
+        && shape.byte_size == vec_spec.total_bytes
+        && !super::place_aliasing::is_view_descriptor(function, result.structural_type)
+    {
+        if indices.is_empty()
+            && (*byte_offset).is_multiple_of(vec_spec.chunk_bytes)
+            && builder.transport.forward_packed_vector_slice(
+                *source,
+                *byte_offset,
+                vec_spec.total_bytes,
+                result.place,
+            )
+        {
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().cloned());
+            return Ok(());
+        }
+        let resolved_load_source = match path {
+            operation_operands::structural_stores::StructuralCopyPath::Ordinary(segments)
+                if !segments.is_empty() =>
+            {
+                let geometry = lookup
+                    .ordinary_geometry(function, *source, segments, result.structural_type)
+                    .filter(|candidate| candidate.readable)
+                    .ok_or(invalid())?;
+                let (input, remaining) = projection_origin(
+                    function,
+                    builder,
+                    row,
+                    *source,
+                    *byte_offset,
+                    geometry.pointer_slots.as_slice(),
+                )?;
+                if let Some(input) = input {
+                    let (input, leaf_index) =
+                        cross_references(builder, row, *source, input, indices, remaining)?;
+                    let leaf_indices = indices.get(leaf_index..).ok_or(invalid())?;
+                    let scaled_input =
+                        scale(builder, row, *source, *byte_offset, input, leaf_indices)?;
+                    Some((scaled_input, leaf_indices))
+                } else {
+                    None
+                }
+            }
+            operation_operands::structural_stores::StructuralCopyPath::Ordinary(_)
+            | operation_operands::structural_stores::StructuralCopyPath::Case(_) => {
+                if *byte_offset == 0 && indices.is_empty() {
+                    builder
+                        .transport
+                        .pointers
+                        .iter()
+                        .find(|(place, _)| *place == *source)
+                        .map(|(_, pointer)| (*pointer, &[][..]))
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some((input, leaf_indices)) = resolved_load_source {
+            let load_provenance = super::super::provenance_for(builder, row);
+            super::super::vector_ssa::emit_load_into_packed_vectors(
+                builder,
+                crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
+                load_provenance,
+                CopyEnd {
+                    place: *source,
+                    pointer: input,
+                    byte_offset: *byte_offset,
+                    elements: leaf_indices,
+                },
+                result.place,
+                vec_spec,
+            )?;
+            return Ok(());
+        }
+    }
     // Try four zero-copy alias paths before allocating a fresh local slot:
     // 1) shared-borrow parameter descriptors,
     // 2) immutable plain aggregates (or constant-offset sub-fields),

@@ -359,7 +359,10 @@ pub(crate) fn select_function(
         .iter()
         .map(|block| block.instructions.len() + 1)
         .sum();
+    let inlined_origins = input.plan().inlined_origins_for(source.machine);
     let mut builder = Builder {
+        source_machine: source.machine,
+        inlined_origins,
         environment,
         call_key_index,
         call_tables: &call_tables,
@@ -399,9 +402,11 @@ pub(crate) fn select_function(
             Vec::new()
         },
         pending_provenance: SelectedInstructionProvenance::default(),
+        pending_attributed_obligations: 0,
         current_invocation_provenance: None,
         current_value_provenance: None,
         current_source_block: None,
+        current_operation_id: None,
         current_inlined_machine: None,
         required_values,
         class,
@@ -781,7 +786,6 @@ pub(crate) fn select_function(
             catalog,
             &mut builder.registers,
         )?;
-    let inlined_origins = input.plan().inlined_origins_for(source.machine);
     let mut blocks = Vec::with_capacity(order.len());
     for (block_index, source_index) in order.iter().copied().enumerate() {
         let block = &source.blocks[source_index];
@@ -805,10 +809,15 @@ pub(crate) fn select_function(
         let branch = &branch_plans[source_index];
         let branch_suffix = branch.start;
         for (operation_index, operation) in block.instructions.iter().enumerate() {
-            attribute_inlined_obligations(
+            attribute_pending_obligations(
+                builder.source_machine,
+                builder.inlined_origins,
+                builder.current_operation_id,
                 builder.current_inlined_machine,
                 &mut builder.pending_provenance,
+                &mut builder.pending_attributed_obligations,
             );
+            builder.current_operation_id = Some(operation.operation);
             builder.current_inlined_machine = inlined_origins.and_then(|origins| {
                 let (origin_machine, _) =
                     origins.resolve_operation(source.machine, operation.operation);
@@ -1258,10 +1267,15 @@ pub(crate) fn select_function(
                 .definitions
                 .push((result.value, output, result.definition_site, scalar_type));
         }
-        attribute_inlined_obligations(
+        attribute_pending_obligations(
+            builder.source_machine,
+            builder.inlined_origins,
+            builder.current_operation_id,
             builder.current_inlined_machine,
             &mut builder.pending_provenance,
+            &mut builder.pending_attributed_obligations,
         );
+        builder.current_operation_id = None;
         builder.current_inlined_machine = inlined_origins.and_then(|origins| {
             let (origin_machine, _) = origins.resolve_block(source.machine, block.id);
             (origin_machine != source.machine).then_some(origin_machine)
@@ -1341,6 +1355,7 @@ pub(crate) fn select_function(
             }
         }
     }
+    builder.current_operation_id = None;
     builder.current_inlined_machine = None;
     if !builder.implementation_blocks.is_empty() {
         blocks.append(&mut builder.implementation_blocks);
@@ -1757,6 +1772,9 @@ impl<T: KeyedByValueId> ValueDefinitionTable<T> {
 
 pub(crate) struct Builder<'a> {
     // Target, ABI, and pre-selection configuration (immutable during lowering).
+    pub(crate) source_machine: semantic_vocabulary::MachineId,
+    pub(crate) inlined_origins:
+        Option<&'a operation_operands::place_facts::InlinedProvenanceOrigins>,
     pub(crate) installations: &'a bound_installations::BoundInstallations,
     pub(crate) publication: Option<&'a target_vocabulary::NativeFunctionPublication>,
     pub(crate) backings:
@@ -1788,6 +1806,7 @@ pub(crate) struct Builder<'a> {
 
     // Per-function mutable emission and value-binding state.
     pub(crate) pending_provenance: SelectedInstructionProvenance, // Elided ops/work carried onto the next emitted instruction; must be empty at block close.
+    pub(crate) pending_attributed_obligations: usize, // Prefix of `pending_provenance.obligations` already attributed to its originating machine/obligation.
     pub(crate) current_invocation_provenance: Option<(
         semantic_vocabulary::InvocationSite,
         SelectedInstructionProvenance,
@@ -1797,6 +1816,7 @@ pub(crate) struct Builder<'a> {
         semantic_vocabulary::OperationId,
         semantic_vocabulary::BlockId,
     )>, // Tracks the owning source block for the active operation so `retain_result` resolves in O(1).
+    pub(crate) current_operation_id: Option<semantic_vocabulary::OperationId>,
     pub(crate) current_inlined_machine: Option<semantic_vocabulary::MachineId>,
     pub(crate) transport: structural::Transport,
     pub(crate) registers: Vec<VirtualRegister>, // Indexed by `VirtualRegisterId.0`.
@@ -1931,10 +1951,27 @@ impl Builder<'_> {
         &mut self,
         mut provenance: SelectedInstructionProvenance,
     ) -> SelectedInstructionProvenance {
-        attribute_inlined_obligations(self.current_inlined_machine, &mut provenance);
+        attribute_inlined_obligations(
+            self.source_machine,
+            self.inlined_origins,
+            self.current_operation_id,
+            self.current_inlined_machine,
+            &mut provenance,
+            0,
+        );
         if self.pending_provenance.is_empty() {
+            self.pending_attributed_obligations = 0;
             return provenance;
         }
+        attribute_pending_obligations(
+            self.source_machine,
+            self.inlined_origins,
+            self.current_operation_id,
+            self.current_inlined_machine,
+            &mut self.pending_provenance,
+            &mut self.pending_attributed_obligations,
+        );
+        self.pending_attributed_obligations = 0;
         let mut pending = std::mem::take(&mut self.pending_provenance);
         merge_selected_provenance(&mut pending, provenance);
         pending
@@ -2768,28 +2805,196 @@ fn merge_selected_provenance(
     }
 }
 
-fn attribute_inlined_obligations(
+fn attribute_pending_obligations(
+    source_machine: semantic_vocabulary::MachineId,
+    inlined_origins: Option<&operation_operands::place_facts::InlinedProvenanceOrigins>,
+    current_operation_id: Option<semantic_vocabulary::OperationId>,
     origin_machine: Option<semantic_vocabulary::MachineId>,
     provenance: &mut selected_instructions::SelectedInstructionProvenance,
+    attributed_prefix: &mut usize,
 ) {
+    let start_index = (*attributed_prefix).min(provenance.obligations.len());
+    attribute_inlined_obligations(
+        source_machine,
+        inlined_origins,
+        current_operation_id,
+        origin_machine,
+        provenance,
+        start_index,
+    );
+    *attributed_prefix = provenance.obligations.len();
+}
+
+fn attribute_inlined_obligations(
+    source_machine: semantic_vocabulary::MachineId,
+    inlined_origins: Option<&operation_operands::place_facts::InlinedProvenanceOrigins>,
+    current_operation_id: Option<semantic_vocabulary::OperationId>,
+    origin_machine: Option<semantic_vocabulary::MachineId>,
+    provenance: &mut selected_instructions::SelectedInstructionProvenance,
+    start_index: usize,
+) {
+    if start_index >= provenance.obligations.len() {
+        return;
+    }
+    if let (Some(origins), Some(operation_id)) = (inlined_origins, current_operation_id)
+        && !origins.obligations.is_empty()
+    {
+        let trailing = provenance.obligations.split_off(start_index);
+        for obligation in trailing {
+            let (resolved_machine, _, resolved_obligation) =
+                origins.resolve_obligation(source_machine, operation_id, obligation);
+            if resolved_machine == source_machine {
+                if !provenance.obligations.contains(&resolved_obligation) {
+                    provenance.obligations.push(resolved_obligation);
+                }
+            } else {
+                provenance.push_inlined_obligation(resolved_machine, resolved_obligation);
+            }
+        }
+        return;
+    }
     let Some(origin_machine) = origin_machine else {
         return;
     };
-    if provenance.obligations.is_empty() {
-        return;
-    }
-    let moved = std::mem::take(&mut provenance.obligations);
-    for obligation in moved {
+    let trailing = provenance.obligations.split_off(start_index);
+    for obligation in trailing {
         provenance.push_inlined_obligation(origin_machine, obligation);
     }
 }
 
 #[cfg(test)]
 mod provenance_tests {
-    use super::merge_selected_provenance;
+    use super::{
+        attribute_inlined_obligations, attribute_pending_obligations, merge_selected_provenance,
+    };
     use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use operation_operands::place_facts::{
+        InlinedObligationOrigin, InlinedOperationOrigin, InlinedProvenanceOrigins,
+    };
     use selected_instructions::{SelectedInstructionProvenance, SelectedInstructionProvenanceData};
     use semantic_vocabulary::{EdgeId, MachineId, ObligationId, OperationId, ValueId};
+
+    #[test]
+    fn attribute_inlined_obligations_resolves_spliced_obligation_origins() {
+        let caller_machine = MachineId::new(3).unwrap();
+        let callee_machine = MachineId::new(5).unwrap();
+        let outer_machine = MachineId::new(7).unwrap();
+        let materialized_copy_op = OperationId::new(101).unwrap();
+        let inlined_callee_op = OperationId::new(102).unwrap();
+        let caller_call_op = OperationId::new(10).unwrap();
+        let callee_source_op = OperationId::new(20).unwrap();
+        let synthetic_caller_obl = ObligationId::new(1_000_000_001).unwrap();
+        let synthetic_outer_obl = ObligationId::new(1_000_000_002).unwrap();
+        let real_caller_obl = ObligationId::new(41).unwrap();
+        let real_callee_obl = ObligationId::new(42).unwrap();
+        let real_outer_obl = ObligationId::new(43).unwrap();
+
+        let mut origins = InlinedProvenanceOrigins {
+            operations: vec![
+                InlinedOperationOrigin {
+                    operation: materialized_copy_op,
+                    origin_machine: caller_machine,
+                    origin_operation: caller_call_op,
+                },
+                InlinedOperationOrigin {
+                    operation: inlined_callee_op,
+                    origin_machine: callee_machine,
+                    origin_operation: callee_source_op,
+                },
+            ],
+            edges: Vec::new(),
+            blocks: Vec::new(),
+            obligations: vec![
+                InlinedObligationOrigin {
+                    operation: materialized_copy_op,
+                    obligation: synthetic_caller_obl,
+                    origin_machine: caller_machine,
+                    origin_operation: caller_call_op,
+                    origin_obligation: real_caller_obl,
+                },
+                InlinedObligationOrigin {
+                    operation: inlined_callee_op,
+                    obligation: synthetic_outer_obl,
+                    origin_machine: outer_machine,
+                    origin_operation: caller_call_op,
+                    origin_obligation: real_outer_obl,
+                },
+            ],
+        };
+        origins.sort_and_dedup();
+
+        // Synthesized caller copy rewrites synthetic obligation back to the caller's sealed ID.
+        let mut copy_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![materialized_copy_op],
+                obligations: vec![synthetic_caller_obl],
+                ..Default::default()
+            });
+        attribute_inlined_obligations(
+            caller_machine,
+            Some(&origins),
+            Some(materialized_copy_op),
+            None,
+            &mut copy_prov,
+            0,
+        );
+        assert_eq!(copy_prov.obligations, vec![real_caller_obl]);
+        assert!(copy_prov.inlined_obligations().is_empty());
+
+        // Inlined callee op attributes both a nested spliced obligation and a native callee obligation.
+        let mut callee_prov =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![inlined_callee_op],
+                obligations: vec![synthetic_outer_obl, real_callee_obl],
+                ..Default::default()
+            });
+        attribute_inlined_obligations(
+            caller_machine,
+            Some(&origins),
+            Some(inlined_callee_op),
+            Some(callee_machine),
+            &mut callee_prov,
+            0,
+        );
+        assert!(callee_prov.obligations.is_empty());
+        assert_eq!(
+            callee_prov.inlined_obligations(),
+            &[
+                (outer_machine, real_outer_obl),
+                (callee_machine, real_callee_obl),
+            ]
+        );
+
+        // Already-attributed caller pending obligations are not re-attributed by a later callee op.
+        let mut pending =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                operations: vec![materialized_copy_op],
+                obligations: vec![synthetic_caller_obl],
+                ..Default::default()
+            });
+        let mut attributed_prefix = 0usize;
+        attribute_pending_obligations(
+            caller_machine,
+            Some(&origins),
+            Some(materialized_copy_op),
+            None,
+            &mut pending,
+            &mut attributed_prefix,
+        );
+        assert_eq!(pending.obligations, vec![real_caller_obl]);
+        assert_eq!(attributed_prefix, 1);
+
+        attribute_pending_obligations(
+            caller_machine,
+            Some(&origins),
+            Some(inlined_callee_op),
+            Some(callee_machine),
+            &mut pending,
+            &mut attributed_prefix,
+        );
+        assert_eq!(pending.obligations, vec![real_caller_obl]);
+        assert!(pending.inlined_obligations().is_empty());
+    }
 
     #[test]
     fn merge_selected_provenance_preserves_inlined_metadata_and_coalesces_work() {

@@ -69,6 +69,8 @@ pub(crate) fn with_builder(
     let call_tables = crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables::empty();
     let installations = bound_installations::BoundInstallations::empty(program.psi);
     let mut builder = Builder {
+        source_machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+        inlined_origins: None,
         installations: &installations,
         publication: None,
         remainder_masks: Vec::new(),
@@ -86,9 +88,11 @@ pub(crate) fn with_builder(
         call_key_index: &call_key_index,
         call_tables: &call_tables,
         pending_provenance: SelectedInstructionProvenance::default(),
+        pending_attributed_obligations: 0,
         current_invocation_provenance: None,
         current_value_provenance: None,
         current_source_block: None,
+        current_operation_id: None,
         current_inlined_machine: None,
         required_values: Default::default(),
         transport: Default::default(),

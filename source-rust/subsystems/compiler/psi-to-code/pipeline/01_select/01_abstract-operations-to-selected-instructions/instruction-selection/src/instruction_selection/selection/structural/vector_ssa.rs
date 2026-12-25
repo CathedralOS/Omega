@@ -91,6 +91,11 @@ pub(super) enum CandidateKind {
         source_place: PlaceId,
         byte_offset: u32,
     },
+    MemoryLeafLoad {
+        def_block: usize,
+        def_op: OperationId,
+        source_place: PlaceId,
+    },
     HomogeneousSplat {
         def_block: usize,
         def_op: OperationId,
@@ -1138,6 +1143,79 @@ impl VectorSsaPlan {
                         ..
                     } if is_simd_place(result.place)
                         && is_vector_byte_size(shape.byte_size)
+                        && (!indices.is_empty()
+                            || (*byte_offset != 0 && !ordinary_vector_leaf_copy_path(path)))
+                        && result.claims.is_empty()
+                        && result.qualification_establishments.is_empty()
+                        && !place_aliasing::is_view_descriptor(source, result.structural_type)
+                        && !place_aliasing.is_fragment_eligible(*src_place) =>
+                    {
+                        let src_is_small_owned_param =
+                            crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                                source,
+                                *src_place,
+                            )
+                            .is_some_and(|parameter| {
+                                parameter.access == StructuralAccess::Owned
+                                    && source
+                                        .geometry()
+                                        .shape(parameter.structural_type)
+                                        .is_ok_and(|param_shape| param_shape.byte_size <= 16)
+                            });
+                        if !src_is_small_owned_param
+                            && let operation_operands::structural_stores::StructuralCopyPath::Ordinary(
+                                segments,
+                            ) = path
+                            && !segments.is_empty()
+                            && let Some(root_type) =
+                                crate::instruction_selection::selection::reference_input::root_type(
+                                    source,
+                                    *src_place,
+                                )
+                            && let Some(geometry) =
+                                crate::instruction_selection::structural_inputs::structural_reference_input::leaf_copy_geometry(
+                                    root_type,
+                                    crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                                        source,
+                                        *src_place,
+                                    ),
+                                    segments,
+                                    result.structural_type,
+                                    source.geometry(),
+                                )
+                            && geometry.readable
+                            && geometry.byte_offset == *byte_offset
+                            && !geometry
+                                .pointer_slots
+                                .iter()
+                                .any(|slot| slot.scalar_descriptor)
+                            && crate::instruction_selection::structural_inputs::runtime_indices_match(
+                                indices,
+                                &geometry.elements,
+                            )
+                            && let Some(spec) = choose_spec(shape.byte_size, b_idx, true)
+                        {
+                            candidates.push((
+                                result.place,
+                                spec,
+                                CandidateKind::MemoryLeafLoad {
+                                    def_block: b_idx,
+                                    def_op: row.operation,
+                                    source_place: *src_place,
+                                },
+                            ));
+                        }
+                    }
+                    LegalizedScalarInstructionKind::StructuralLeafCopy {
+                        result,
+                        source: src_place,
+                        byte_offset,
+                        shape,
+                        indices,
+                        path,
+                        ..
+                    } if is_simd_place(result.place)
+                        && is_vector_byte_size(shape.byte_size)
                         && indices.is_empty()
                         && result.claims.is_empty()
                         && result.qualification_establishments.is_empty() =>
@@ -1604,6 +1682,12 @@ impl VectorSsaPlan {
                             ok = false;
                         }
                     }
+                    CandidateKind::MemoryLeafLoad { source_place, .. } => {
+                        // Indexed or offset memory loads must read from a memory-backed source place.
+                        if lookup_active(&active, source_place).is_some() {
+                            ok = false;
+                        }
+                    }
                     CandidateKind::PackedOp { .. }
                     | CandidateKind::HomogeneousSplat { .. }
                     | CandidateKind::Gpr64Pair { .. }
@@ -1734,6 +1818,7 @@ impl VectorSsaPlan {
                 | CandidateKind::WrapperRecord { .. }
                 | CandidateKind::MultiFieldVectorRecord { .. }
                 | CandidateKind::LeafCopy { .. }
+                | CandidateKind::MemoryLeafLoad { .. }
                 | CandidateKind::HomogeneousSplat { .. }
                 | CandidateKind::Gpr64Pair { .. }
                 | CandidateKind::ZeroedVector { .. }
