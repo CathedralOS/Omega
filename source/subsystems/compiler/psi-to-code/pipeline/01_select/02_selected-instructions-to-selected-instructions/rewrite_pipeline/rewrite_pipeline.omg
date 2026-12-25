@@ -2648,7 +2648,7 @@ machine rewrite_blocks_loop(
     }
 }
 
-data FunctionWorkspace {
+public data FunctionWorkspace {
     use_counts: |branch_cfg|::FunctionUseCounts;
     comparisons: |available|::Analysis;
     flags: |flags|::Flow;
@@ -2661,7 +2661,7 @@ public data RewriteWorkspace {
     reserved: u8;
 }
 
-data RewriteLocalBuffers [linear] {
+public data RewriteLocalBuffers [linear] {
     tracks: |dyn|::DynamicBuffer<|ctrack|::VregTrack>;
     dirty_vregs: |dyn|::DynamicBuffer<u16>;
     incoming: |dyn|::DynamicBuffer<|available|::ConstantFlags>;
@@ -2671,7 +2671,7 @@ data RewriteLocalBuffers [linear] {
     bv_previous: |dyn|::DynamicBuffer<u16>;
 }
 
-data RewriteAnalysisBuffers [linear] {
+public data RewriteAnalysisBuffers [linear] {
     u_used: |dyn|::DynamicBuffer<bool8>;
     u_head: |dyn|::DynamicBuffer<u16>;
     u_defs: |dyn|::DynamicBuffer<|operands|::Definition>;
@@ -2685,7 +2685,7 @@ data RewriteAnalysisBuffers [linear] {
     a_queue: |dyn|::DynamicBuffer<u32>;
 }
 
-data RewriteCfgBuffers [linear] {
+public data RewriteCfgBuffers [linear] {
     dso_last: |dyn|::DynamicBuffer<u32>;
     dso_dirty: |dyn|::DynamicBuffer<u16>;
     dso_is_dirty: |dyn|::DynamicBuffer<bool8>;
@@ -5043,7 +5043,82 @@ public machine rewrite_selected_instructions(
     )
 }
 
-public machine rewrite_with_workspace(
+public data RewriteBuffers [linear] {
+    local: RewriteLocalBuffers;
+    analysis: RewriteAnalysisBuffers;
+    cfg: RewriteCfgBuffers;
+    constants: |ctrack|::ConstantTrackTable;
+    work: FunctionWorkspace;
+}
+
+public data RewriteBuffersOutcome {
+    case Failed;
+    case Ok(buffers: RewriteBuffers);
+}
+
+public machine alloc_rewrite_buffers(
+) -> RewriteBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    match alloc_local_buffers() {
+        LocalAllocOutcome::Failed -> RewriteBuffersOutcome::Failed,
+        LocalAllocOutcome::Ok { bufs as local_bufs } ->
+            match alloc_analysis_buffers() {
+                AnalysisAllocOutcome::Failed -> {
+                    release_local_buffers(move local_bufs);
+                    RewriteBuffersOutcome::Failed
+                },
+                AnalysisAllocOutcome::Ok { bufs as analysis_bufs } ->
+                    match alloc_cfg_buffers() {
+                        CfgAllocOutcome::Failed -> {
+                            release_local_buffers(move local_bufs);
+                            release_analysis_buffers(move analysis_bufs);
+                            RewriteBuffersOutcome::Failed
+                        },
+                        CfgAllocOutcome::Ok { bufs as cfg_bufs } -> {
+                            mutable empty_constants: |ctrack|::ConstantTrackTable;
+                            mutable empty_work: FunctionWorkspace;
+                            RewriteBuffersOutcome::Ok {
+                                buffers: RewriteBuffers {
+                                    local: move local_bufs,
+                                    analysis: move analysis_bufs,
+                                    cfg: move cfg_bufs,
+                                    constants: empty_constants,
+                                    work: empty_work
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine release_rewrite_buffers(
+    bufs: RewriteBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let RewriteBuffers { local, analysis, cfg, .. } = move bufs;
+    release_local_buffers(move local);
+    release_analysis_buffers(move analysis);
+    release_cfg_buffers(move cfg);
+}
+
+machine clear_threaded_flags(
+    fw_threaded: @mutable [bool8],
+    function_index: u64,
+    limit: u64
+)
+    requires function_index <= limit && limit <= fw_threaded.length
+    terminates by limit - function_index {
+    transition function_index < limit {
+        false -> {},
+        true -> {
+            fw_threaded[function_index] = false;
+            clear_threaded_flags(fw_threaded, function_index + 1u64, limit)
+        }
+    }
+}
+
+public machine rewrite_with_buffers(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -5053,9 +5128,9 @@ public machine rewrite_with_workspace(
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16],
     selections: |selections|::OptimizationSelections,
-    workspace: @mutable RewriteWorkspace
+    workspace: @mutable RewriteWorkspace,
+    bufs: @mutable RewriteBuffers
 ) -> u32
-    reaches |vm|::OsPageMemory
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -5063,6 +5138,7 @@ public machine rewrite_with_workspace(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let _ws: @mutable RewriteWorkspace = workspace;
     let arch: u8 = program.target_arch;
     let alpha: bool8 = arch == |selected_ir|::SEL_ARCH_ALPHA;
     let blocks: u64 = program.block_count;
@@ -5117,7 +5193,7 @@ public machine rewrite_with_workspace(
         !local && !cleanup ->
             finish_rewrite_packed(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, true),
         _ ->
-            run_rewrite_with_buffers(
+            run_rewrite_bound_borrowed(
                 program,
                 si_functions,
                 si_blocks,
@@ -5131,12 +5207,13 @@ public machine rewrite_with_workspace(
                 functions,
                 rules,
                 local,
-                cleanup
+                cleanup,
+                bufs
             )
     }
 }
 
-machine run_rewrite_with_buffers(
+public machine rewrite_with_workspace(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -5145,15 +5222,9 @@ machine run_rewrite_with_buffers(
     si_trapping: @mutable [|selected_ir|::TrappingInteger],
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16],
-    alpha: bool8,
-    blocks: u64,
-    functions: u64,
-    rules: |ctrack|::RewriteRules,
-    local: bool8,
-    cleanup: bool8
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable RewriteWorkspace
 ) -> u32
-    requires
-    blocks <= |selected_ir|::MAX_SELECTED_BLOCKS && functions <= |selected_ir|::MAX_SELECTED_FUNCTIONS
     reaches |vm|::OsPageMemory
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
@@ -5162,9 +5233,8 @@ machine run_rewrite_with_buffers(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    let local_out: LocalAllocOutcome = alloc_local_buffers();
-    transition local_out {
-        LocalAllocOutcome::Failed ->
+    match alloc_rewrite_buffers() {
+        RewriteBuffersOutcome::Failed ->
             |ctrack|::record_rewrite_refusal(
                 program,
                 si_functions,
@@ -5175,10 +5245,11 @@ machine run_rewrite_with_buffers(
                 si_arg_vregs,
                 si_arg_param_bits,
                 |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN,
-                blocks
+                program.block_count
             ),
-        LocalAllocOutcome::Ok { bufs as local_bufs } ->
-            run_rewrite_with_local(
+        RewriteBuffersOutcome::Ok { buffers as raw_bufs } -> {
+            mutable bufs: RewriteBuffers = move raw_bufs;
+            let status: u32 = rewrite_with_buffers(
                 program,
                 si_functions,
                 si_blocks,
@@ -5187,18 +5258,17 @@ machine run_rewrite_with_buffers(
                 si_trapping,
                 si_arg_vregs,
                 si_arg_param_bits,
-                alpha,
-                blocks,
-                functions,
-                rules,
-                local,
-                cleanup,
-                move local_bufs
-            )
+                selections,
+                workspace,
+                @mutable bufs
+            );
+            release_rewrite_buffers(move bufs);
+            status
+        }
     }
 }
 
-machine run_rewrite_with_local(
+machine run_rewrite_bound_borrowed(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -5213,11 +5283,10 @@ machine run_rewrite_with_local(
     rules: |ctrack|::RewriteRules,
     local: bool8,
     cleanup: bool8,
-    local_bufs: RewriteLocalBuffers
+    bufs: @mutable RewriteBuffers
 ) -> u32
     requires
     blocks <= |selected_ir|::MAX_SELECTED_BLOCKS && functions <= |selected_ir|::MAX_SELECTED_FUNCTIONS
-    reaches |vm|::OsPageMemory
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -5225,177 +5294,37 @@ machine run_rewrite_with_local(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    let analysis_out: AnalysisAllocOutcome = alloc_analysis_buffers();
-    transition analysis_out {
-        AnalysisAllocOutcome::Failed -> {
-            release_local_buffers(move local_bufs);
-            |ctrack|::record_rewrite_refusal(
-                program,
-                si_functions,
-                si_blocks,
-                si_instructions,
-                si_terminators,
-                si_trapping,
-                si_arg_vregs,
-                si_arg_param_bits,
-                |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN,
-                blocks
-            )
-        },
-        AnalysisAllocOutcome::Ok { bufs as analysis_bufs } ->
-            run_rewrite_with_analysis(
-                program,
-                si_functions,
-                si_blocks,
-                si_instructions,
-                si_terminators,
-                si_trapping,
-                si_arg_vregs,
-                si_arg_param_bits,
-                alpha,
-                blocks,
-                functions,
-                rules,
-                local,
-                cleanup,
-                move local_bufs,
-                move analysis_bufs
-            )
-    }
-}
-
-machine run_rewrite_with_analysis(
-    program: @mutable |selected_ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|selected_ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
-    alpha: bool8,
-    blocks: u64,
-    functions: u64,
-    rules: |ctrack|::RewriteRules,
-    local: bool8,
-    cleanup: bool8,
-    local_bufs: RewriteLocalBuffers,
-    analysis_bufs: RewriteAnalysisBuffers
-) -> u32
-    requires
-    blocks <= |selected_ir|::MAX_SELECTED_BLOCKS && functions <= |selected_ir|::MAX_SELECTED_FUNCTIONS
-    reaches |vm|::OsPageMemory
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    let cfg_out: CfgAllocOutcome = alloc_cfg_buffers();
-    transition cfg_out {
-        CfgAllocOutcome::Failed -> {
-            release_local_buffers(move local_bufs);
-            release_analysis_buffers(move analysis_bufs);
-            |ctrack|::record_rewrite_refusal(
-                program,
-                si_functions,
-                si_blocks,
-                si_instructions,
-                si_terminators,
-                si_trapping,
-                si_arg_vregs,
-                si_arg_param_bits,
-                |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN,
-                blocks
-            )
-        },
-        CfgAllocOutcome::Ok { bufs as cfg_bufs } ->
-            run_rewrite_bound(
-                program,
-                si_functions,
-                si_blocks,
-                si_instructions,
-                si_terminators,
-                si_trapping,
-                si_arg_vregs,
-                si_arg_param_bits,
-                alpha,
-                blocks,
-                functions,
-                rules,
-                local,
-                cleanup,
-                move local_bufs,
-                move analysis_bufs,
-                move cfg_bufs
-            )
-    }
-}
-
-machine run_rewrite_bound(
-    program: @mutable |selected_ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|selected_ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
-    alpha: bool8,
-    blocks: u64,
-    functions: u64,
-    rules: |ctrack|::RewriteRules,
-    local: bool8,
-    cleanup: bool8,
-    local_bufs_in: RewriteLocalBuffers,
-    analysis_bufs_in: RewriteAnalysisBuffers,
-    cfg_bufs_in: RewriteCfgBuffers
-) -> u32
-    requires
-    blocks <= |selected_ir|::MAX_SELECTED_BLOCKS && functions <= |selected_ir|::MAX_SELECTED_FUNCTIONS
-    reaches |vm|::OsPageMemory
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    mutable local_bufs: RewriteLocalBuffers = move local_bufs_in;
-    mutable analysis_bufs: RewriteAnalysisBuffers = move analysis_bufs_in;
-    mutable cfg_bufs: RewriteCfgBuffers = move cfg_bufs_in;
-    let tracks: @mutable [|ctrack|::VregTrack] = |dyn|::as_mut_slice::<|ctrack|::VregTrack>(@mutable local_bufs.tracks);
-    let dirty_vregs: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable local_bufs.dirty_vregs);
-    let incoming: @mutable [|available|::ConstantFlags] = |dyn|::as_mut_slice::<|available|::ConstantFlags>(@mutable local_bufs.incoming);
-    let bv_expressions: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable local_bufs.bv_expressions);
-    let bv_accesses: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable local_bufs.bv_accesses);
-    let bv_defined: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable local_bufs.bv_defined);
-    let bv_previous: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable local_bufs.bv_previous);
-    let u_used: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable analysis_bufs.u_used);
-    let u_head: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable analysis_bufs.u_head);
-    let u_defs: @mutable [|operands|::Definition] = |dyn|::as_mut_slice::<|operands|::Definition>(@mutable analysis_bufs.u_defs);
-    let u_pend: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable analysis_bufs.u_pend);
-    let f_blocks: @mutable [|flags|::Block] = |dyn|::as_mut_slice::<|flags|::Block>(@mutable analysis_bufs.f_blocks);
-    let f_prev: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable analysis_bufs.f_prev);
-    let f_queue: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable analysis_bufs.f_queue);
-    let a_defs: @mutable [|available|::Definition] = |dyn|::as_mut_slice::<|available|::Definition>(@mutable analysis_bufs.a_defs);
-    let a_reached: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable analysis_bufs.a_reached);
-    let a_input: @mutable [|available|::Condition] = |dyn|::as_mut_slice::<|available|::Condition>(@mutable analysis_bufs.a_input);
-    let a_queue: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable analysis_bufs.a_queue);
-    let dso_last: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable cfg_bufs.dso_last);
-    let dso_dirty: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable cfg_bufs.dso_dirty);
-    let dso_is_dirty: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable cfg_bufs.dso_is_dirty);
-    let succ_spans: @mutable [|reachability|::BlockSuccessorSpan] = |dyn|::as_mut_slice::<|reachability|::BlockSuccessorSpan>(@mutable cfg_bufs.succ_spans);
-    let succ_targets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable cfg_bufs.succ_targets);
-    let uc_inst: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable cfg_bufs.uc_inst);
-    let uc_term: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable cfg_bufs.uc_term);
-    let uc_dirty: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable cfg_bufs.uc_dirty);
-    let uc_mark: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable cfg_bufs.uc_mark);
-    let fw_reach: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable cfg_bufs.fw_reach);
-    let fw_work: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable cfg_bufs.fw_work);
-    let fw_routes: @mutable [|jumps|::Route] = |dyn|::as_mut_slice::<|jumps|::Route>(@mutable cfg_bufs.fw_routes);
-    let fw_threaded: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable cfg_bufs.fw_threaded);
+    let tracks: @mutable [|ctrack|::VregTrack] = |dyn|::as_mut_slice::<|ctrack|::VregTrack>(@mutable bufs.local.tracks);
+    let dirty_vregs: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.local.dirty_vregs);
+    let incoming: @mutable [|available|::ConstantFlags] = |dyn|::as_mut_slice::<|available|::ConstantFlags>(@mutable bufs.local.incoming);
+    let bv_expressions: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.local.bv_expressions);
+    let bv_accesses: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.local.bv_accesses);
+    let bv_defined: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.local.bv_defined);
+    let bv_previous: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.local.bv_previous);
+    let u_used: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.analysis.u_used);
+    let u_head: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.analysis.u_head);
+    let u_defs: @mutable [|operands|::Definition] = |dyn|::as_mut_slice::<|operands|::Definition>(@mutable bufs.analysis.u_defs);
+    let u_pend: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.analysis.u_pend);
+    let f_blocks: @mutable [|flags|::Block] = |dyn|::as_mut_slice::<|flags|::Block>(@mutable bufs.analysis.f_blocks);
+    let f_prev: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.analysis.f_prev);
+    let f_queue: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.analysis.f_queue);
+    let a_defs: @mutable [|available|::Definition] = |dyn|::as_mut_slice::<|available|::Definition>(@mutable bufs.analysis.a_defs);
+    let a_reached: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.analysis.a_reached);
+    let a_input: @mutable [|available|::Condition] = |dyn|::as_mut_slice::<|available|::Condition>(@mutable bufs.analysis.a_input);
+    let a_queue: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.analysis.a_queue);
+    let dso_last: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.cfg.dso_last);
+    let dso_dirty: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.cfg.dso_dirty);
+    let dso_is_dirty: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.cfg.dso_is_dirty);
+    let succ_spans: @mutable [|reachability|::BlockSuccessorSpan] = |dyn|::as_mut_slice::<|reachability|::BlockSuccessorSpan>(@mutable bufs.cfg.succ_spans);
+    let succ_targets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.cfg.succ_targets);
+    let uc_inst: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.cfg.uc_inst);
+    let uc_term: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.cfg.uc_term);
+    let uc_dirty: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.cfg.uc_dirty);
+    let uc_mark: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.cfg.uc_mark);
+    let fw_reach: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.cfg.fw_reach);
+    let fw_work: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.cfg.fw_work);
+    let fw_routes: @mutable [|jumps|::Route] = |dyn|::as_mut_slice::<|jumps|::Route>(@mutable bufs.cfg.fw_routes);
+    let fw_threaded: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.cfg.fw_threaded);
     let vregs: u64 = |ctrack|::MAX_REWRITE_VREGS;
     let blks: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
     let insts: u64 = |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
@@ -5409,10 +5338,7 @@ machine run_rewrite_bound(
         && uc_inst.length == vregs && uc_term.length == vregs && uc_dirty.length == vregs && uc_mark.length == vregs && fw_reach.length == blks
         && fw_work.length == blks && fw_routes.length == blks && fw_threaded.length == fns;
     transition ok_local && ok_analysis && ok_cfg {
-        false -> {
-            release_local_buffers(move local_bufs);
-            release_analysis_buffers(move analysis_bufs);
-            release_cfg_buffers(move cfg_bufs);
+        false ->
             |ctrack|::record_rewrite_refusal(
                 program,
                 si_functions,
@@ -5424,23 +5350,21 @@ machine run_rewrite_bound(
                 si_arg_param_bits,
                 |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN,
                 blocks
-            )
-        },
+            ),
         true -> {
-            mutable constants: |ctrack|::ConstantTrackTable;
-            mutable work: FunctionWorkspace;
-            constants.rules = rules;
+            bufs.constants.rules = rules;
+            clear_threaded_flags(fw_threaded, 0u64, functions);
             match local && blocks <= |selected_ir|::MAX_SELECTED_BLOCKS {
                 true -> {
-                    |ctrack|::init_constant_track(@mutable constants, tracks);
+                    |ctrack|::init_constant_track(@mutable bufs.constants, tracks);
                     |branch_cfg|::clear_incoming_flags(@mutable incoming[..blocks], 0);
                 },
                 false -> {}
             };
-            let status: u32 = match {
+            match {
                 !alpha && rules.leaf_inline && (!program.op_flags_valid || (program.batch_op_flags & |selected_ir|::SEL_BATCH_FLAG_DIRECT_CALL) != 0u8) && |leaf_inline|::inline_leaf_calls(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits) && pack_instructions(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits) != |selected_ir|::REWRITE_OK ->
                     program.refusal_code,
-                local && !rewrite_functions_local(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, 0, functions, @mutable constants, @mutable work, tracks, dirty_vregs, incoming, bv_expressions, bv_accesses, bv_defined, bv_previous, succ_spans, succ_targets, a_defs, a_reached, a_input, a_queue) ->
+                local && !rewrite_functions_local(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, 0, functions, @mutable bufs.constants, @mutable bufs.work, tracks, dirty_vregs, incoming, bv_expressions, bv_accesses, bv_defined, bv_previous, succ_spans, succ_targets, a_defs, a_reached, a_input, a_queue) ->
                     match program.admitted {
                         false -> program.refusal_code,
                         true ->
@@ -5457,7 +5381,7 @@ machine run_rewrite_bound(
                                 blocks
                             )
                     },
-                cleanup && !rewrite_functions_cleanup(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, 0, functions, rules, @mutable work, incoming, u_used, u_head, u_defs, u_pend, f_blocks, f_prev, f_queue, a_defs, a_reached, a_input, a_queue, dso_last, dso_dirty, dso_is_dirty, succ_spans, succ_targets, uc_inst, uc_term, uc_dirty, uc_mark, fw_reach, fw_work, fw_routes, fw_threaded) ->
+                cleanup && !rewrite_functions_cleanup(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, 0, functions, rules, @mutable bufs.work, incoming, u_used, u_head, u_defs, u_pend, f_blocks, f_prev, f_queue, a_defs, a_reached, a_input, a_queue, dso_last, dso_dirty, dso_is_dirty, succ_spans, succ_targets, uc_inst, uc_term, uc_dirty, uc_mark, fw_reach, fw_work, fw_routes, fw_threaded) ->
                     |ctrack|::record_rewrite_refusal(
                         program,
                         si_functions,
@@ -5532,11 +5456,7 @@ machine run_rewrite_bound(
                         si_arg_param_bits,
                         false
                     )
-            };
-            release_local_buffers(move local_bufs);
-            release_analysis_buffers(move analysis_bufs);
-            release_cfg_buffers(move cfg_bufs);
-            status
+            }
         }
     }
 }

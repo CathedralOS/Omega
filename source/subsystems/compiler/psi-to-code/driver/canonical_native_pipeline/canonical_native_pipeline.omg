@@ -84,7 +84,7 @@ public machine release_bounddynbufs(
 public machine alloc_bounddynbufs(
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::BoundFunctionEntry>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::BoundFunctionEntry>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             BoundDynAlloc::Failed
         },
@@ -103,7 +103,7 @@ machine alloc_bounddynbufs_1(
     functions: |dyn|::DynamicBuffer<|bound_ir|::BoundFunctionEntry>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::ParameterMove>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::ParameterMove>(|bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
             BoundDynAlloc::Failed
@@ -125,7 +125,7 @@ machine alloc_bounddynbufs_2(
     parameter_moves: |dyn|::DynamicBuffer<|bound_ir|::ParameterMove>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::BoundBlockEntry>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::BoundBlockEntry>(|bound_ir|::MAX_BOUND_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
             |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
@@ -150,7 +150,7 @@ machine alloc_bounddynbufs_3(
     blocks: |dyn|::DynamicBuffer<|bound_ir|::BoundBlockEntry>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::BoundInstructionEntry>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::BoundInstructionEntry>(|bound_ir|::MAX_BOUND_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
             |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
@@ -179,7 +179,7 @@ machine alloc_bounddynbufs_4(
     instructions: |dyn|::DynamicBuffer<|bound_ir|::BoundInstructionEntry>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::BoundTerminatorEntry>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::BoundTerminatorEntry>(|bound_ir|::MAX_BOUND_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
             |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
@@ -211,7 +211,7 @@ machine alloc_bounddynbufs_5(
     terminators: |dyn|::DynamicBuffer<|bound_ir|::BoundTerminatorEntry>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::TrappingInteger>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::TrappingInteger>(|bound_ir|::MAX_BOUND_TRAPPING) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
             |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
@@ -246,7 +246,7 @@ machine alloc_bounddynbufs_6(
     trapping: |dyn|::DynamicBuffer<|bound_ir|::TrappingInteger>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::CallArgument>(1u64) {
+    match |dyn|::allocate::<|bound_ir|::CallArgument>(|bound_ir|::MAX_BOUND_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::TrappingInteger>(move trapping);
             |dyn|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
@@ -315,7 +315,7 @@ public machine release_selecteddynbufs(
 public machine alloc_selecteddynbufs(
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::SelectedFunctionEntry>(1u64) {
+    match |dyn|::allocate::<|selected_ir|::SelectedFunctionEntry>(|selected_ir|::MAX_SELECTED_FUNCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             SelectedDynAlloc::Failed
         },
@@ -334,7 +334,7 @@ machine alloc_selecteddynbufs_1(
     functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::SelectedBlockEntry>(1u64) {
+    match |dyn|::allocate::<|selected_ir|::SelectedBlockEntry>(|selected_ir|::MAX_SELECTED_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
             SelectedDynAlloc::Failed
@@ -356,7 +356,7 @@ machine alloc_selecteddynbufs_2(
     blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::SelectedInstructionEntry>(1u64) {
+    match |dyn|::allocate::<|selected_ir|::SelectedInstructionEntry>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
             |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
@@ -381,7 +381,7 @@ machine alloc_selecteddynbufs_3(
     instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::SelectedTerminatorEntry>(1u64) {
+    match |dyn|::allocate::<|selected_ir|::SelectedTerminatorEntry>(|selected_ir|::MAX_SELECTED_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
             |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
@@ -410,7 +410,7 @@ machine alloc_selecteddynbufs_4(
     terminators: |dyn|::DynamicBuffer<|selected_ir|::SelectedTerminatorEntry>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::TrappingInteger>(1u64) {
+    match |dyn|::allocate::<|selected_ir|::TrappingInteger>(|selected_ir|::MAX_SELECTED_TRAPPING) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
             |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
@@ -442,7 +442,7 @@ machine alloc_selecteddynbufs_5(
     trapping: |dyn|::DynamicBuffer<|selected_ir|::TrappingInteger>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate::<u64>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
             |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
@@ -477,7 +477,7 @@ machine alloc_selecteddynbufs_6(
     arg_vregs: |dyn|::DynamicBuffer<u64>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u16>(1u64) {
+    match |dyn|::allocate::<u16>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move arg_vregs);
             |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
@@ -1169,40 +1169,7 @@ machine run_canonical_native_pipeline_with_bt(
                                         input.function_count,
                                         selected_profile
                                     );
-                                    let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_workspace(
-                                        input,
-                                        ad_types,
-                                        ad_bindings,
-                                        ad_args,
-                                        ad_ev_idx,
-                                        ad_ev_rows,
-                                        ad_fns,
-                                        ad_blks,
-                                        ad_ops,
-                                        0,
-                                        limit,
-                                        selections,
-                                        @mutable workspace.abstract_batch,
-                                        bt_functions,
-                                        bt_blocks,
-                                        bt_terminators,
-                                        bt_operations,
-                                        bt_arguments,
-                                        bt_bindings,
-                                        bt_facts,
-                                        bt_types,
-                                        @mutable workspace.selected_program,
-                                        s_si_fn,
-                                        s_si_bl,
-                                        s_si_in,
-                                        s_si_tm,
-                                        s_si_tr,
-                                        s_si_av,
-                                        s_si_ap,
-                                        @mutable workspace.front_half
-                                    );
-
-                                    mutable result: CanonicalNativeResult = compile_batches_dynamic(
+                                    mutable result: CanonicalNativeResult = run_canonical_batches_with_stage_bufs(
                                         input,
                                         ad_types,
                                         ad_bindings,
@@ -1231,15 +1198,8 @@ machine run_canonical_native_pipeline_with_bt(
                                         bt_facts,
                                         bt_types,
                                         image_output,
-                                        0,
-                                        limit,
-                                        front,
-                                        0,
-                                        0,
-                                        0,
-                                        input.function_count
+                                        limit
                                     );
-
                                     result.program_fingerprint = published.terminal.program_fingerprint;
                                     result
                                 }
@@ -2100,6 +2060,150 @@ machine alloc_canonical_emit_buffers_tail(
     }
 }
 
+machine run_canonical_batches_with_stage_bufs(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bt_arguments: @mutable [u32],
+    bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    bt_types: @mutable [u8],
+    image_output: @mutable [u8],
+    limit: u64
+) -> CanonicalNativeResult
+    requires limit <= input.function_count
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
+    match |front_half|::alloc_front_half_buffers() {
+        |front_half|::FrontHalfBuffersOutcome::Failed ->
+            CanonicalNativeResult {
+                admitted: false,
+                failed_stage: STAGE_SELECT,
+                status_code: |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                target_profile: selected_profile,
+                ..
+            },
+        |front_half|::FrontHalfBuffersOutcome::Ok { buffers as raw_front_bufs } ->
+            match |stage03_allocate|::alloc_buffers_new() {
+                |stage03_allocate|::AllocBuffersOutcome::Failed -> {
+                    |front_half|::release_front_half_buffers(move raw_front_bufs);
+                    CanonicalNativeResult {
+                        admitted: false,
+                        failed_stage: STAGE_ALLOCATE,
+                        status_code: |bound_ir|::ALLOC_REFUSAL_CAPACITY,
+                        target_profile: selected_profile,
+                        ..
+                    }
+                },
+                |stage03_allocate|::AllocBuffersOutcome::Ok { buffers as raw_alloc_bufs } -> {
+                    mutable front_bufs: |front_half|::FrontHalfBuffers = move raw_front_bufs;
+                    mutable alloc_bufs: |stage03_allocate|::AllocBuffers = move raw_alloc_bufs;
+                    let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_buffers(
+                        input,
+                        ad_types,
+                        ad_bindings,
+                        ad_args,
+                        ad_ev_idx,
+                        ad_ev_rows,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        0,
+                        limit,
+                        selections,
+                        @mutable workspace.abstract_batch,
+                        bt_functions,
+                        bt_blocks,
+                        bt_terminators,
+                        bt_operations,
+                        bt_arguments,
+                        bt_bindings,
+                        bt_facts,
+                        bt_types,
+                        @mutable workspace.selected_program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        @mutable workspace.front_half,
+                        @mutable front_bufs
+                    );
+                    let result: CanonicalNativeResult = compile_batches_dynamic(
+                        input,
+                        ad_types,
+                        ad_bindings,
+                        ad_args,
+                        ad_ev_idx,
+                        ad_ev_rows,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        selected_profile,
+                        selections,
+                        workspace,
+                        @mutable front_bufs,
+                        @mutable alloc_bufs,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        bt_functions,
+                        bt_blocks,
+                        bt_terminators,
+                        bt_operations,
+                        bt_arguments,
+                        bt_bindings,
+                        bt_facts,
+                        bt_types,
+                        image_output,
+                        0,
+                        limit,
+                        front,
+                        0,
+                        0,
+                        0,
+                        input.function_count
+                    );
+                    |stage03_allocate|::release_alloc_buffers(move alloc_bufs);
+                    |front_half|::release_front_half_buffers(move front_bufs);
+                    result
+                }
+            }
+    }
+}
+
 machine compile_batches_dynamic(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
@@ -2113,6 +2217,8 @@ machine compile_batches_dynamic(
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
+    front_bufs: @mutable |front_half|::FrontHalfBuffers,
+    alloc_bufs: @mutable |stage03_allocate|::AllocBuffers,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
     si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
@@ -2169,6 +2275,8 @@ machine compile_batches_dynamic(
                 selected_profile,
                 selections,
                 workspace,
+                front_bufs,
+                alloc_bufs,
                 si_functions,
                 si_blocks,
                 si_instructions,
@@ -2230,6 +2338,8 @@ machine run_with_canonical_emit_bufs(
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
+    front_bufs: @mutable |front_half|::FrontHalfBuffers,
+    alloc_bufs: @mutable |stage03_allocate|::AllocBuffers,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
     si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
@@ -2288,6 +2398,8 @@ machine run_with_canonical_emit_bufs(
                 selected_profile,
                 selections,
                 workspace,
+                front_bufs,
+                alloc_bufs,
                 si_functions,
                 si_blocks,
                 si_instructions,
@@ -2333,6 +2445,8 @@ machine call_compile_batches_checked(
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
+    front_bufs: @mutable |front_half|::FrontHalfBuffers,
+    alloc_bufs: @mutable |stage03_allocate|::AllocBuffers,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
     si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
@@ -2388,6 +2502,8 @@ machine call_compile_batches_checked(
         selected_profile,
         selections,
         workspace,
+        front_bufs,
+        alloc_bufs,
         s_bf_fn,
         s_bf_pm,
         s_bf_bl,
@@ -2435,6 +2551,8 @@ machine call_compile_batches_checked_inner(
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
+    front_bufs: @mutable |front_half|::FrontHalfBuffers,
+    alloc_bufs: @mutable |stage03_allocate|::AllocBuffers,
     s_bf_fn: @mutable [|bound_ir|::BoundFunctionEntry],
     s_bf_pm: @mutable [|bound_ir|::ParameterMove],
     s_bf_bl: @mutable [|bound_ir|::BoundBlockEntry],
@@ -2501,6 +2619,8 @@ machine call_compile_batches_checked_inner(
                 selected_profile,
                 selections,
                 workspace,
+                front_bufs,
+                alloc_bufs,
                 s_bf_fn,
                 s_bf_pm,
                 s_bf_bl,
@@ -2567,6 +2687,8 @@ machine compile_batches(
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     workspace: @mutable CanonicalNativeWorkspace,
+    front_bufs: @mutable |front_half|::FrontHalfBuffers,
+    alloc_bufs: @mutable |stage03_allocate|::AllocBuffers,
     bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
     bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
     bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
@@ -2649,7 +2771,7 @@ machine compile_batches(
             },
         false -> {
             let abi: u8 = abi_for_profile(selected_profile);
-            let alloc_status: u32 = |stage03_allocate|::allocate_with_state(
+            let alloc_status: u32 = |stage03_allocate|::allocate_with_buffers(
                 @workspace.selected_program,
                 si_functions,
                 si_blocks,
@@ -2667,7 +2789,8 @@ machine compile_batches(
                 bf_terminators,
                 bf_trapping,
                 bf_arg_rows,
-                @mutable workspace.allocation
+                @mutable workspace.allocation,
+                alloc_bufs
             );
             transition alloc_status != |bound_ir|::ALLOC_OK || !workspace.bound_program.admitted {
                 true ->
@@ -2735,7 +2858,7 @@ machine compile_batches(
                                 input.function_count,
                                 selected_profile
                             );
-                            let batch: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_workspace(
+                            let batch: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_buffers(
                                 input,
                                 ad_types,
                                 ad_bindings,
@@ -2765,7 +2888,8 @@ machine compile_batches(
                                 si_trapping,
                                 si_arg_vregs,
                                 si_arg_param_bits,
-                                @mutable workspace.front_half
+                                @mutable workspace.front_half,
+                                front_bufs
                             );
                             let selected: u64 = instructions +% front.selected_instruction_count;
                             let allocated: u64 = registers +% workspace.bound_program.allocated_vreg_count;
@@ -2785,6 +2909,8 @@ machine compile_batches(
                                         selected_profile,
                                         selections,
                                         workspace,
+                                        front_bufs,
+                                        alloc_bufs,
                                         bf_functions,
                                         bf_parameter_moves,
                                         bf_blocks,
