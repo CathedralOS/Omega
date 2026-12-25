@@ -10371,3 +10371,121 @@ fn packed_integer_lane_binary_ops_execute_bit_exact_on_alpha_vm() {
         assert_eq!(got, if a64 > b64 { -1 } else { 0 });
     }
 }
+
+#[test]
+fn packed_integer_unary_movemask_abs_shifts_and_reduce_execute_on_alpha_vm() {
+    use semantic_vocabulary::PackedIntegerUnaryOperation as UnOp;
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let p = |n: u64| PlaceId::new(n).unwrap();
+    let v = |n: u64| ValueId::new(n).unwrap();
+    let arg = |place: PlaceId| StructuralArgument {
+        place,
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+    let run_unary_16 = |op: UnOp, input: [u8; 16]| -> [u8; 16] {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 2)];
+        let lo = u64::from_le_bytes(input[0..8].try_into().unwrap());
+        let hi = u64::from_le_bytes(input[8..16].try_into().unwrap());
+        sel.local_address(p(1)).unwrap();
+        sel.code.extend([
+            Instruction::Imm(TEMP1, lo),
+            Instruction::Imm(TEMP2, hi),
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Store(SCRATCH, TEMP2),
+        ]);
+        sel.packed_integer_unary(p(2), op, &arg(p(1))).unwrap();
+        let mut lo_code = sel.code.clone();
+        lo_code.extend([
+            Instruction::LocalAddress(2),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let mut hi_code = sel.code;
+        hi_code.extend([
+            Instruction::LocalAddress(2),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 4).unwrap();
+        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 4).unwrap();
+        let mut out = [0u8; 16];
+        out[0..8].copy_from_slice(&rlo.to_le_bytes());
+        out[8..16].copy_from_slice(&rhi.to_le_bytes());
+        out
+    };
+
+    // 1. MovemaskU32x4 and MovemaskU64x2.
+    let mut u32_bytes = [0u8; 16];
+    let lanes32: [i32; 4] = [-1, 0, i32::MIN, 42];
+    for i in 0..4 {
+        u32_bytes[4 * i..4 * i + 4].copy_from_slice(&lanes32[i].to_le_bytes());
+    }
+    let mm32 = run_unary_16(UnOp::MovemaskU32x4, u32_bytes);
+    assert_eq!(u32::from_le_bytes(mm32[0..4].try_into().unwrap()), 0b0101);
+    let mm64 = run_unary_16(UnOp::MovemaskU64x2, u32_bytes);
+    assert_eq!(u32::from_le_bytes(mm64[0..4].try_into().unwrap()), 0b00);
+
+    // 2. AbsI16x8 and ShiftRightArithmeticI16x8.
+    let lanes16: [i16; 8] = [-1, -2, -3, -32768, 0, 1, 7, 32767];
+    let mut i16_bytes = [0u8; 16];
+    for i in 0..8 {
+        i16_bytes[2 * i..2 * i + 2].copy_from_slice(&lanes16[i].to_le_bytes());
+    }
+    let abs16 = run_unary_16(UnOp::AbsI16x8, i16_bytes);
+    let sra16 = run_unary_16(UnOp::ShiftRightArithmeticI16x8 { count: 1 }, i16_bytes);
+    let shl16 = run_unary_16(UnOp::ShiftLeftI16x8 { count: 3 }, i16_bytes);
+    for i in 0..8 {
+        let r = |buf: [u8; 16]| i16::from_le_bytes([buf[2 * i], buf[2 * i + 1]]);
+        assert_eq!(r(abs16), lanes16[i].wrapping_abs());
+        assert_eq!(r(sra16), lanes16[i] >> 1);
+        assert_eq!(r(shl16), lanes16[i].wrapping_shl(3));
+    }
+
+    // 3. ShiftLeftU64x2 and ShiftRightLogicalU64x2.
+    let lanes64: [u64; 2] = [0x8000_0000_0000_0001u64, 0x0123_4567_89ab_cdefu64];
+    let mut u64_bytes = [0u8; 16];
+    u64_bytes[0..8].copy_from_slice(&lanes64[0].to_le_bytes());
+    u64_bytes[8..16].copy_from_slice(&lanes64[1].to_le_bytes());
+    let shl64 = run_unary_16(UnOp::ShiftLeftU64x2 { count: 5 }, u64_bytes);
+    let shr64 = run_unary_16(UnOp::ShiftRightLogicalU64x2 { count: 5 }, u64_bytes);
+    for i in 0..2 {
+        assert_eq!(
+            u64::from_le_bytes(shl64[8 * i..8 * i + 8].try_into().unwrap()),
+            lanes64[i] << 5
+        );
+        assert_eq!(
+            u64::from_le_bytes(shr64[8 * i..8 * i + 8].try_into().unwrap()),
+            lanes64[i] >> 5
+        );
+    }
+
+    // 4. ReduceAddI16x8, ReduceMinI16x8, ReduceMaxU16x8, ReduceMinI32x4, ReduceMaxU32x4.
+    let r_add16 = run_unary_16(UnOp::ReduceAddI16x8, i16_bytes);
+    let r_min16 = run_unary_16(UnOp::ReduceMinI16x8, i16_bytes);
+    let r_max_u16 = run_unary_16(UnOp::ReduceMaxU16x8, i16_bytes);
+    assert_eq!(
+        i16::from_le_bytes([r_add16[0], r_add16[1]]),
+        lanes16.iter().copied().fold(0i16, i16::wrapping_add)
+    );
+    assert_eq!(
+        i16::from_le_bytes([r_min16[0], r_min16[1]]),
+        lanes16.iter().copied().min().unwrap()
+    );
+    assert_eq!(
+        u16::from_le_bytes([r_max_u16[0], r_max_u16[1]]),
+        lanes16.iter().map(|&x| x as u16).max().unwrap()
+    );
+    let r_min32 = run_unary_16(UnOp::ReduceMinI32x4, u32_bytes);
+    let r_max_u32 = run_unary_16(UnOp::ReduceMaxU32x4, u32_bytes);
+    assert_eq!(
+        i32::from_le_bytes(r_min32[0..4].try_into().unwrap()),
+        i32::MIN
+    );
+    assert_eq!(
+        u32::from_le_bytes(r_max_u32[0..4].try_into().unwrap()),
+        u32::MAX
+    );
+}

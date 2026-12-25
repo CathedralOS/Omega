@@ -9,7 +9,7 @@ use terminal_psi::StructuralArgument;
 use super::integer::BitwiseOp;
 use super::{
     AUXILIARY, FIRST_STAGING, Fixed, Instruction, RIGHT_SCRATCH, Register, SCRATCH, STRIDE,
-    Selector, TEMP1, TEMP2, TEMP3, TEMP4, TEMP5, TEMP6, TEMP7,
+    Selector, TEMP1, TEMP2, TEMP3, TEMP5, TEMP6, TEMP7,
 };
 
 const P0: Register = Fixed(FIRST_STAGING);
@@ -33,6 +33,21 @@ enum PackedLaneBinOp {
     CmpGe,
     AbsDiff,
     Avg,
+}
+
+#[derive(Clone, Copy)]
+enum PackedLaneUnaryOp {
+    Abs,
+    ShiftLeft(u8),
+    ShiftRightLogical(u8),
+    ShiftRightArithmetic(u8),
+}
+
+#[derive(Clone, Copy)]
+enum PackedLaneReduceOp {
+    Add,
+    Min,
+    Max,
 }
 
 impl Selector<'_> {
@@ -335,6 +350,231 @@ impl Selector<'_> {
         Ok(())
     }
 
+    fn emit_packed_movemask(
+        &mut self,
+        result_place: PlaceId,
+        source: &StructuralArgument,
+        lane_bytes: u8,
+        lane_count: usize,
+    ) -> Result<(), String> {
+        // For i = lane_count - 1 down to 0:
+        //   mask = (mask << 1) | ((src[i * lane_bytes + (lane_bytes - 1)] >= 128) ? 1 : 0).
+        // Stores the bitmask as a 4-byte little-endian `u32` in `result_place`.
+        self.resolve_packed_argument(source)?;
+        let loop_head = self.label();
+        let bit_set = self.label();
+        let bit_clear = self.label();
+        let done = self.label();
+        let last_msb_offset = (lane_count * usize::from(lane_bytes) - 1) as u64;
+        self.code.extend([
+            Instruction::Mov(P1, SCRATCH),
+            Instruction::Imm(SCRATCH, last_msb_offset),
+            Instruction::Add(P1, SCRATCH), // points at MSB byte of highest lane
+            Instruction::Imm(P0, 0),       // mask accumulator
+            Instruction::Imm(TEMP1, lane_count as u64),
+            Instruction::Imm(TEMP2, 1),
+            Instruction::Imm(TEMP3, u64::from(lane_bytes)),
+            Instruction::Imm(TEMP5, 127), // byte > 127 iff bit 7 set
+            Instruction::Label(loop_head),
+            Instruction::JumpZero(TEMP1, done),
+            Instruction::LoadByte(RIGHT_SCRATCH, P1),
+            Instruction::Add(P0, P0),
+            Instruction::JumpLess(TEMP5, RIGHT_SCRATCH, bit_set),
+            Instruction::Jump(bit_clear),
+            Instruction::Label(bit_set),
+            Instruction::Add(P0, TEMP2),
+            Instruction::Label(bit_clear),
+            Instruction::Sub(P1, TEMP3),
+            Instruction::Sub(TEMP1, TEMP2),
+            Instruction::Jump(loop_head),
+            Instruction::Label(done),
+        ]);
+        self.local_address(result_place)?;
+        self.store_le_bytes(P0, 4)
+    }
+
+    fn emit_packed_lane_unary(
+        &mut self,
+        result_place: PlaceId,
+        source: &StructuralArgument,
+        lane_bytes: u8,
+        lane_count: usize,
+        op: PackedLaneUnaryOp,
+    ) -> Result<(), String> {
+        let lane_bits = lane_bytes * 8;
+        match op {
+            PackedLaneUnaryOp::ShiftLeft(count)
+            | PackedLaneUnaryOp::ShiftRightLogical(count)
+            | PackedLaneUnaryOp::ShiftRightArithmetic(count) => {
+                if count >= lane_bits {
+                    return Err(format!(
+                        "unsupported Alpha packed shift count {count} for {lane_bits}-bit lane"
+                    ));
+                }
+            }
+            PackedLaneUnaryOp::Abs => {}
+        }
+        let signed_load = matches!(
+            op,
+            PackedLaneUnaryOp::Abs | PackedLaneUnaryOp::ShiftRightArithmetic(_)
+        );
+        self.resolve_packed_argument(source)?;
+        self.code.push(Instruction::Mov(P1, SCRATCH));
+        self.local_address(result_place)?;
+        self.code.push(Instruction::Mov(P2, SCRATCH));
+
+        let loop_head = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Imm(P0, lane_count as u64),
+            Instruction::Label(loop_head),
+            Instruction::JumpZero(P0, done),
+            Instruction::Mov(SCRATCH, P1),
+        ]);
+        self.load_le_bytes_to(P4, lane_bytes, signed_load)?;
+
+        match op {
+            PackedLaneUnaryOp::Abs => {
+                let is_neg = self.label();
+                let non_neg = self.label();
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, 0),
+                    Instruction::JumpLess(P4, SCRATCH, is_neg),
+                    Instruction::Jump(non_neg),
+                    Instruction::Label(is_neg),
+                    Instruction::Sub(SCRATCH, P4),
+                    Instruction::Mov(P4, SCRATCH),
+                    Instruction::Label(non_neg),
+                ]);
+            }
+            PackedLaneUnaryOp::ShiftLeft(count) => {
+                if count > 0 {
+                    if lane_bytes == 8 {
+                        self.code.push(Instruction::Mov(SCRATCH, P4));
+                        self.shift_left_const(count);
+                        self.code.push(Instruction::Mov(P4, SCRATCH));
+                    } else {
+                        self.code.extend([
+                            Instruction::Imm(SCRATCH, 1u64 << count),
+                            Instruction::Mul(P4, SCRATCH),
+                        ]);
+                    }
+                }
+            }
+            PackedLaneUnaryOp::ShiftRightLogical(count) => {
+                if count > 0 {
+                    if lane_bytes == 8 {
+                        self.code.push(Instruction::Mov(SCRATCH, P4));
+                        self.shift_right_const(count, false);
+                        self.code.push(Instruction::Mov(P4, SCRATCH));
+                    } else {
+                        self.code.extend([
+                            Instruction::Imm(SCRATCH, 1u64 << count),
+                            Instruction::Div(P4, SCRATCH),
+                        ]);
+                    }
+                }
+            }
+            PackedLaneUnaryOp::ShiftRightArithmetic(count) => {
+                if count > 0 {
+                    // For signed i16/i32 in i64: if x < 0, floor(x / 2^k) = (x - (2^k - 1)) / 2^k.
+                    let divisor = 1u64 << count;
+                    let bias = divisor - 1;
+                    let is_neg = self.label();
+                    let do_div = self.label();
+                    self.code.extend([
+                        Instruction::Imm(SCRATCH, 0),
+                        Instruction::JumpLess(P4, SCRATCH, is_neg),
+                        Instruction::Jump(do_div),
+                        Instruction::Label(is_neg),
+                        Instruction::Imm(SCRATCH, bias),
+                        Instruction::Sub(P4, SCRATCH),
+                        Instruction::Label(do_div),
+                        Instruction::Imm(SCRATCH, divisor),
+                        Instruction::Div(P4, SCRATCH),
+                    ]);
+                }
+            }
+        }
+
+        self.code.push(Instruction::Mov(SCRATCH, P2));
+        self.store_le_bytes(P4, lane_bytes)?;
+        let step_reg = if lane_bytes == 8 {
+            STRIDE
+        } else {
+            self.code
+                .push(Instruction::Imm(SCRATCH, u64::from(lane_bytes)));
+            SCRATCH
+        };
+        self.code.extend([
+            Instruction::Add(P1, step_reg),
+            Instruction::Add(P2, step_reg),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Sub(P0, RIGHT_SCRATCH),
+            Instruction::Jump(loop_head),
+            Instruction::Label(done),
+        ]);
+        Ok(())
+    }
+
+    fn emit_packed_lane_reduce(
+        &mut self,
+        result_place: PlaceId,
+        source: &StructuralArgument,
+        lane_bytes: u8,
+        lane_count: usize,
+        signed: bool,
+        op: PackedLaneReduceOp,
+    ) -> Result<(), String> {
+        self.resolve_packed_argument(source)?;
+        self.code.push(Instruction::Mov(P1, SCRATCH));
+        // Seed accumulator P4 with lane 0.
+        self.code.push(Instruction::Mov(SCRATCH, P1));
+        self.load_le_bytes_to(P4, lane_bytes, signed)?;
+        let loop_head = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Imm(SCRATCH, u64::from(lane_bytes)),
+            Instruction::Add(P1, SCRATCH),
+            Instruction::Imm(P0, (lane_count - 1) as u64),
+            Instruction::Label(loop_head),
+            Instruction::JumpZero(P0, done),
+            Instruction::Mov(SCRATCH, P1),
+        ]);
+        self.load_le_bytes_to(P5, lane_bytes, signed)?;
+        match op {
+            PackedLaneReduceOp::Add => {
+                self.code.push(Instruction::Add(P4, P5));
+            }
+            PackedLaneReduceOp::Min => {
+                let keep = self.label();
+                self.code.extend([
+                    Instruction::JumpLess(P4, P5, keep),
+                    Instruction::Mov(P4, P5),
+                    Instruction::Label(keep),
+                ]);
+            }
+            PackedLaneReduceOp::Max => {
+                let keep = self.label();
+                self.code.extend([
+                    Instruction::JumpLess(P5, P4, keep),
+                    Instruction::Mov(P4, P5),
+                    Instruction::Label(keep),
+                ]);
+            }
+        }
+        self.code.extend([
+            Instruction::Imm(SCRATCH, u64::from(lane_bytes)),
+            Instruction::Add(P1, SCRATCH),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Sub(P0, RIGHT_SCRATCH),
+            Instruction::Jump(loop_head),
+            Instruction::Label(done),
+        ]);
+        self.local_address(result_place)?;
+        self.store_le_bytes(P4, lane_bytes)
+    }
+
     pub(super) fn packed_integer_unary(
         &mut self,
         result_place: PlaceId,
@@ -368,91 +608,229 @@ impl Selector<'_> {
             | UnaryOp::BitcastI8x32ToU8x32
             | UnaryOp::BitcastU8x32ToI8x32
             | UnaryOp::LoadLeI32x8 => self.emit_packed_copy_words(result_place, source, 0, 4),
-            UnaryOp::MovemaskU8x16 => {
-                // For i = 15 down to 0: mask = (mask << 1) | ((src[i] >= 128) ? 1 : 0).
-                // Stores the 16-bit mask as a 4-byte little-endian `u32` in `result_place`.
-                self.resolve_packed_argument(source)?;
-                let loop_head = self.label();
-                let bit_set = self.label();
-                let bit_clear = self.label();
-                let done = self.label();
-                self.code.extend([
-                    Instruction::Mov(TEMP1, SCRATCH), // src base
-                    Instruction::Imm(P0, 0),          // mask accumulator
-                    Instruction::Imm(TEMP3, 16),      // remaining count (index = count - 1)
-                    Instruction::Imm(TEMP4, 1),       // constant 1
-                    Instruction::Imm(TEMP5, 127),     // threshold: byte > 127 iff bit 7 set
-                    Instruction::Label(loop_head),
-                    Instruction::JumpZero(TEMP3, done),
-                    Instruction::Sub(TEMP3, TEMP4), // i = 15 .. 0
-                    Instruction::Mov(SCRATCH, TEMP1),
-                    Instruction::Add(SCRATCH, TEMP3),
-                    Instruction::LoadByte(RIGHT_SCRATCH, SCRATCH),
-                    Instruction::Add(P0, P0), // mask <<= 1
-                    Instruction::JumpLess(TEMP5, RIGHT_SCRATCH, bit_set),
-                    Instruction::Jump(bit_clear),
-                    Instruction::Label(bit_set),
-                    Instruction::Add(P0, TEMP4),
-                    Instruction::Label(bit_clear),
-                    Instruction::Jump(loop_head),
-                    Instruction::Label(done),
-                ]);
-                self.local_address(result_place)?;
-                self.store_le_bytes(P0, 4)
-            }
-            UnaryOp::ShiftRightLogicalI16x8 { count } => {
-                if count > 15 {
-                    return Err(format!(
-                        "unsupported Alpha ShiftRightLogicalI16x8 shift count {count}"
-                    ));
-                }
-                let divisor = 1u64 << count;
-                self.resolve_packed_argument(source)?;
-                self.code.push(Instruction::Mov(P0, SCRATCH)); // src ptr
-                self.local_address(result_place)?;
-                self.code.extend([
-                    Instruction::Mov(TEMP6, P0),
-                    Instruction::Mov(TEMP7, SCRATCH), // dst ptr
-                ]);
+            UnaryOp::MovemaskU8x16 => self.emit_packed_movemask(result_place, source, 1, 16),
+            UnaryOp::MovemaskU8x32 => self.emit_packed_movemask(result_place, source, 1, 32),
+            UnaryOp::MovemaskU32x4 => self.emit_packed_movemask(result_place, source, 4, 4),
+            UnaryOp::MovemaskU64x2 => self.emit_packed_movemask(result_place, source, 8, 2),
 
-                let loop_head = self.label();
-                let done = self.label();
-                self.code.extend([
-                    Instruction::Imm(TEMP1, 8),       // 8 lanes
-                    Instruction::Imm(TEMP2, 1),       // constant 1
-                    Instruction::Imm(TEMP3, 256),     // byte multiplier / divisor
-                    Instruction::Imm(TEMP4, divisor), // 2^count
-                    Instruction::Label(loop_head),
-                    Instruction::JumpZero(TEMP1, done),
-                    // Load unsigned 16-bit lane: lo + hi * 256 (always in 0..=65535).
-                    Instruction::LoadByte(SCRATCH, TEMP6),
-                    Instruction::Add(TEMP6, TEMP2),
-                    Instruction::LoadByte(RIGHT_SCRATCH, TEMP6),
-                    Instruction::Add(TEMP6, TEMP2),
-                    Instruction::Mul(RIGHT_SCRATCH, TEMP3),
-                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                    // Logical right shift: exact since SCRATCH >= 0.
-                    Instruction::Div(SCRATCH, TEMP4),
-                    // Store little-endian 16-bit lane.
-                    Instruction::StoreByte(TEMP7, SCRATCH),
-                    Instruction::Add(TEMP7, TEMP2),
-                    Instruction::Div(SCRATCH, TEMP3),
-                    Instruction::StoreByte(TEMP7, SCRATCH),
-                    Instruction::Add(TEMP7, TEMP2),
-                    Instruction::Sub(TEMP1, TEMP2),
-                    Instruction::Jump(loop_head),
-                    Instruction::Label(done),
-                ]);
-                Ok(())
+            UnaryOp::AbsI8x16 => {
+                self.emit_packed_lane_unary(result_place, source, 1, 16, PackedLaneUnaryOp::Abs)
             }
-            UnaryOp::ShiftRightArithmeticI16x8 { .. }
-            | UnaryOp::WidenU8x8ToI16x8
+            UnaryOp::AbsI8x32 => {
+                self.emit_packed_lane_unary(result_place, source, 1, 32, PackedLaneUnaryOp::Abs)
+            }
+            UnaryOp::AbsI16x8 => {
+                self.emit_packed_lane_unary(result_place, source, 2, 8, PackedLaneUnaryOp::Abs)
+            }
+            UnaryOp::AbsI32x4 => {
+                self.emit_packed_lane_unary(result_place, source, 4, 4, PackedLaneUnaryOp::Abs)
+            }
+
+            UnaryOp::ShiftLeftI16x8 { count } => self.emit_packed_lane_unary(
+                result_place,
+                source,
+                2,
+                8,
+                PackedLaneUnaryOp::ShiftLeft(count),
+            ),
+            UnaryOp::ShiftLeftI16x16 { count } => self.emit_packed_lane_unary(
+                result_place,
+                source,
+                2,
+                16,
+                PackedLaneUnaryOp::ShiftLeft(count),
+            ),
+            UnaryOp::ShiftLeftU32x4 { count } | UnaryOp::ShiftLeftI32x4 { count } => self
+                .emit_packed_lane_unary(
+                    result_place,
+                    source,
+                    4,
+                    4,
+                    PackedLaneUnaryOp::ShiftLeft(count),
+                ),
+            UnaryOp::ShiftLeftU64x2 { count } => self.emit_packed_lane_unary(
+                result_place,
+                source,
+                8,
+                2,
+                PackedLaneUnaryOp::ShiftLeft(count),
+            ),
+
+            UnaryOp::ShiftRightLogicalI16x8 { count } => self.emit_packed_lane_unary(
+                result_place,
+                source,
+                2,
+                8,
+                PackedLaneUnaryOp::ShiftRightLogical(count),
+            ),
+            UnaryOp::ShiftRightLogicalI16x16 { count } => self.emit_packed_lane_unary(
+                result_place,
+                source,
+                2,
+                16,
+                PackedLaneUnaryOp::ShiftRightLogical(count),
+            ),
+            UnaryOp::ShiftRightLogicalU32x4 { count }
+            | UnaryOp::ShiftRightLogicalI32x4 { count } => self.emit_packed_lane_unary(
+                result_place,
+                source,
+                4,
+                4,
+                PackedLaneUnaryOp::ShiftRightLogical(count),
+            ),
+            UnaryOp::ShiftRightLogicalI32x8 { count } => self.emit_packed_lane_unary(
+                result_place,
+                source,
+                4,
+                8,
+                PackedLaneUnaryOp::ShiftRightLogical(count),
+            ),
+            UnaryOp::ShiftRightLogicalU64x2 { count } => self.emit_packed_lane_unary(
+                result_place,
+                source,
+                8,
+                2,
+                PackedLaneUnaryOp::ShiftRightLogical(count),
+            ),
+
+            UnaryOp::ShiftRightArithmeticI16x8 { count } => self.emit_packed_lane_unary(
+                result_place,
+                source,
+                2,
+                8,
+                PackedLaneUnaryOp::ShiftRightArithmetic(count),
+            ),
+            UnaryOp::ShiftRightArithmeticI16x16 { count } => self.emit_packed_lane_unary(
+                result_place,
+                source,
+                2,
+                16,
+                PackedLaneUnaryOp::ShiftRightArithmetic(count),
+            ),
+            UnaryOp::ShiftRightArithmeticI32x4 { count } => self.emit_packed_lane_unary(
+                result_place,
+                source,
+                4,
+                4,
+                PackedLaneUnaryOp::ShiftRightArithmetic(count),
+            ),
+            UnaryOp::ShiftRightArithmeticI32x8 { count } => self.emit_packed_lane_unary(
+                result_place,
+                source,
+                4,
+                8,
+                PackedLaneUnaryOp::ShiftRightArithmetic(count),
+            ),
+
+            UnaryOp::ReduceAddU8x16 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                1,
+                16,
+                false,
+                PackedLaneReduceOp::Add,
+            ),
+            UnaryOp::ReduceMinU8x16 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                1,
+                16,
+                false,
+                PackedLaneReduceOp::Min,
+            ),
+            UnaryOp::ReduceMaxU8x16 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                1,
+                16,
+                false,
+                PackedLaneReduceOp::Max,
+            ),
+            UnaryOp::ReduceAddI16x8 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                2,
+                8,
+                true,
+                PackedLaneReduceOp::Add,
+            ),
+            UnaryOp::ReduceMinI16x8 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                2,
+                8,
+                true,
+                PackedLaneReduceOp::Min,
+            ),
+            UnaryOp::ReduceMaxI16x8 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                2,
+                8,
+                true,
+                PackedLaneReduceOp::Max,
+            ),
+            UnaryOp::ReduceMinU16x8 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                2,
+                8,
+                false,
+                PackedLaneReduceOp::Min,
+            ),
+            UnaryOp::ReduceMaxU16x8 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                2,
+                8,
+                false,
+                PackedLaneReduceOp::Max,
+            ),
+            UnaryOp::ReduceAddI32x4 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                4,
+                4,
+                true,
+                PackedLaneReduceOp::Add,
+            ),
+            UnaryOp::ReduceMinI32x4 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                4,
+                4,
+                true,
+                PackedLaneReduceOp::Min,
+            ),
+            UnaryOp::ReduceMaxI32x4 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                4,
+                4,
+                true,
+                PackedLaneReduceOp::Max,
+            ),
+            UnaryOp::ReduceMinU32x4 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                4,
+                4,
+                false,
+                PackedLaneReduceOp::Min,
+            ),
+            UnaryOp::ReduceMaxU32x4 => self.emit_packed_lane_reduce(
+                result_place,
+                source,
+                4,
+                4,
+                false,
+                PackedLaneReduceOp::Max,
+            ),
+            UnaryOp::WidenU8x8ToI16x8
             | UnaryOp::NarrowI16x8ToU8x8Saturating
             | UnaryOp::LoadI16x4ZeroExtend
             | UnaryOp::WidenU8x4ToI16x8
             | UnaryOp::NarrowI16x8ToU8x4Saturating
-            | UnaryOp::AbsI16x8
-            | UnaryOp::ShiftRightArithmeticI32x4 { .. }
             | UnaryOp::WidenI16x4ToI32x4
             | UnaryOp::NarrowI32x4ToI16x4Saturating
             | UnaryOp::Deinterleave3U8x16
@@ -464,47 +842,16 @@ impl Selector<'_> {
             | UnaryOp::RoundingShiftRightArithmeticI32x4 { .. }
             | UnaryOp::WidenLowI16x8ToI32x4
             | UnaryOp::WidenHighI16x8ToI32x4
-            | UnaryOp::MovemaskU32x4
-            | UnaryOp::MovemaskU64x2
-            | UnaryOp::ShiftLeftU32x4 { .. }
-            | UnaryOp::ShiftRightLogicalU32x4 { .. }
-            | UnaryOp::ShiftLeftI16x8 { .. }
-            | UnaryOp::ShiftLeftU64x2 { .. }
-            | UnaryOp::ShiftRightLogicalU64x2 { .. }
-            | UnaryOp::AbsI8x16
-            | UnaryOp::AbsI32x4
             | UnaryOp::ShiftLeftBytesU8x16 { .. }
             | UnaryOp::ShiftRightBytesU8x16 { .. }
             | UnaryOp::ShuffleU32x4 { .. }
-            | UnaryOp::ShiftLeftI32x4 { .. }
-            | UnaryOp::ShiftRightLogicalI32x4 { .. }
             | UnaryOp::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
-            | UnaryOp::ShiftRightArithmeticI16x16 { .. }
-            | UnaryOp::ShiftRightArithmeticI32x8 { .. }
             | UnaryOp::WidenU8x16ToI16x16
             | UnaryOp::WidenI16x8ToI32x8
             | UnaryOp::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
-            | UnaryOp::ReduceAddU8x16
-            | UnaryOp::ReduceMinU8x16
-            | UnaryOp::ReduceMaxU8x16
-            | UnaryOp::ReduceAddI16x8
-            | UnaryOp::ReduceMinI16x8
-            | UnaryOp::ReduceMaxI16x8
-            | UnaryOp::ReduceMinU16x8
-            | UnaryOp::ReduceMaxU16x8
-            | UnaryOp::ReduceAddI32x4
-            | UnaryOp::ReduceMinI32x4
-            | UnaryOp::ReduceMaxI32x4
-            | UnaryOp::ReduceMinU32x4
-            | UnaryOp::ReduceMaxU32x4
             | UnaryOp::WidenLowInLanesU8x32ToI16x16
             | UnaryOp::WidenHighInLanesU8x32ToI16x16
-            | UnaryOp::WidenU8x8ToI32x8
-            | UnaryOp::ShiftRightLogicalI32x8 { .. }
-            | UnaryOp::ShiftLeftI16x16 { .. }
-            | UnaryOp::ShiftRightLogicalI16x16 { .. }
-            | UnaryOp::MovemaskU8x32
-            | UnaryOp::AbsI8x32 => Err(format!(
+            | UnaryOp::WidenU8x8ToI32x8 => Err(format!(
                 "unsupported Alpha PackedIntegerUnary operation {operation:?}"
             )),
         }
