@@ -215,53 +215,22 @@ public machine unit_stride_load_bytes(
     scale: u8,
     promoted: bool8
 ) -> u8 {
-    match kind == MEM_KIND_LOAD8_INDEXED {
-        true -> 1u8,
-        false ->
-            match kind == MEM_KIND_LOAD8_OFFSET {
-                true ->
-                    match byte_offset == 0u32 {
-                        true -> 1u8,
-                        false -> 0u8
-                    },
-                false ->
-                    match kind == MEM_KIND_LOAD16_INDEXED {
-                        true -> 2u8,
-                        false ->
-                            match kind == MEM_KIND_LOAD16_OFFSET {
-                                true ->
-                                    match byte_offset == 0u32 {
-                                        true -> 2u8,
-                                        false -> 0u8
-                                    },
-                                false ->
-                                    match kind == MEM_KIND_LOAD32_INDEXED {
-                                        true -> 4u8,
-                                        false ->
-                                            match kind == MEM_KIND_LOAD32_OFFSET {
-                                                true ->
-                                                    match byte_offset == 0u32 {
-                                                        true -> 4u8,
-                                                        false -> 0u8
-                                                    },
-                                                false ->
-                                                    match kind == MEM_KIND_LOAD_INDEXED {
-                                                        true -> {
-                                                            let offset_ok: bool8 = byte_offset == 0u32 || (promoted && byte_offset > 0u32);
-                                                            let width_ok: bool8 = byte_size == scale && (byte_size == 1u8 || byte_size == 2u8
-                                                                || byte_size == 4u8);
-                                                            match offset_ok && width_ok {
-                                                                true -> byte_size,
-                                                                false -> 0u8
-                                                            }
-                                                        },
-                                                        false -> 0u8
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+    transition {
+        kind == MEM_KIND_LOAD8_INDEXED -> 1u8,
+        kind == MEM_KIND_LOAD8_OFFSET && byte_offset == 0u32 -> 1u8,
+        kind == MEM_KIND_LOAD16_INDEXED -> 2u8,
+        kind == MEM_KIND_LOAD16_OFFSET && byte_offset == 0u32 -> 2u8,
+        kind == MEM_KIND_LOAD32_INDEXED -> 4u8,
+        kind == MEM_KIND_LOAD32_OFFSET && byte_offset == 0u32 -> 4u8,
+        kind == MEM_KIND_LOAD_INDEXED -> {
+            let offset_ok: bool8 = byte_offset == 0u32 || (promoted && byte_offset > 0u32);
+            let width_ok: bool8 = byte_size == scale && (byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8);
+            match offset_ok && width_ok {
+                true -> byte_size,
+                false -> 0u8
             }
+        },
+        _ -> 0u8
     }
 }
 

@@ -382,75 +382,64 @@ machine scan_recurrence_rev_loop(
                 false -> {
                     let defines_result: bool8 = !found && body[index].has_def && body[index].def_vreg == result_vreg;
                     match defines_result {
-                        true ->
-                            match body[index].kind == RED_INST_COPY_I64 {
-                                true ->
-                                    match inst_uses_vreg(@body[index], accumulator) {
-                                        true -> recurrence_fail(),
-                                        false ->
+                        true -> {
+                            transition {
+                                body[index].kind == RED_INST_COPY_I64 && inst_uses_vreg(@body[index], accumulator) -> recurrence_fail(),
+                                body[index].kind == RED_INST_COPY_I64 ->
+                                    scan_recurrence_rev_loop(
+                                        body,
+                                        index,
+                                        accumulator,
+                                        normalize_inst_kind,
+                                        normalize_tag,
+                                        body[index].in0_vreg,
+                                        normalized,
+                                        false,
+                                        0u32,
+                                        0u32
+                                    ),
+                                body[index].kind == normalize_inst_kind && !normalized && inst_uses_vreg(@body[index], accumulator) -> recurrence_fail(),
+                                body[index].kind == normalize_inst_kind && !normalized ->
+                                    scan_recurrence_rev_loop(
+                                        body,
+                                        index,
+                                        accumulator,
+                                        normalize_inst_kind,
+                                        normalize_tag,
+                                        body[index].in0_vreg,
+                                        true,
+                                        false,
+                                        0u32,
+                                        0u32
+                                    ),
+                                body[index].kind == RED_INST_WRAPPING_ADD_I64 && normalized && body[index].has_in1 && !body[index].has_obligations -> {
+                                    let l_acc: bool8 = body[index].in0_vreg == accumulator;
+                                    let r_acc: bool8 = body[index].in1_vreg == accumulator;
+                                    match l_acc != r_acc {
+                                        false -> recurrence_fail(),
+                                        true -> {
+                                            let target: u32 = match l_acc {
+                                                true -> body[index].in1_vreg,
+                                                false -> body[index].in0_vreg
+                                            };
                                             scan_recurrence_rev_loop(
                                                 body,
                                                 index,
                                                 accumulator,
                                                 normalize_inst_kind,
                                                 normalize_tag,
-                                                body[index].in0_vreg,
-                                                normalized,
-                                                false,
-                                                0u32,
-                                                0u32
+                                                result_vreg,
+                                                true,
+                                                true,
+                                                body[index].inst_id,
+                                                target
                                             )
-                                    },
-                                false ->
-                                    match body[index].kind == normalize_inst_kind && !normalized {
-                                        true ->
-                                            match inst_uses_vreg(@body[index], accumulator) {
-                                                true -> recurrence_fail(),
-                                                false ->
-                                                    scan_recurrence_rev_loop(
-                                                        body,
-                                                        index,
-                                                        accumulator,
-                                                        normalize_inst_kind,
-                                                        normalize_tag,
-                                                        body[index].in0_vreg,
-                                                        true,
-                                                        false,
-                                                        0u32,
-                                                        0u32
-                                                    )
-                                            },
-                                        false ->
-                                            match body[index].kind == RED_INST_WRAPPING_ADD_I64 && normalized && body[index].has_in1 && !body[index].has_obligations {
-                                                true -> {
-                                                    let l_acc: bool8 = body[index].in0_vreg == accumulator;
-                                                    let r_acc: bool8 = body[index].in1_vreg == accumulator;
-                                                    match l_acc != r_acc {
-                                                        false -> recurrence_fail(),
-                                                        true -> {
-                                                            let target: u32 = match l_acc {
-                                                                true -> body[index].in1_vreg,
-                                                                false -> body[index].in0_vreg
-                                                            };
-                                                            scan_recurrence_rev_loop(
-                                                                body,
-                                                                index,
-                                                                accumulator,
-                                                                normalize_inst_kind,
-                                                                normalize_tag,
-                                                                result_vreg,
-                                                                true,
-                                                                true,
-                                                                body[index].inst_id,
-                                                                target
-                                                            )
-                                                        }
-                                                    }
-                                                },
-                                                false -> recurrence_fail()
-                                            }
+                                        }
                                     }
-                            },
+                                },
+                                _ -> recurrence_fail()
+                            }
+                        },
                         false ->
                             match inst_uses_vreg(@body[index], accumulator) {
                                 true -> recurrence_fail(),

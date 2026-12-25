@@ -98,43 +98,16 @@ public machine classify_victim_role(
 public machine classify_immediate_u64_eligibility(
     input: VictimEligibilityInput
 ) -> u8 {
-    transition (!is_fixed_unsigned_u64(input.scalar)) {
-        true -> CLASS_NO_UNSUPPORTED_SCALAR_TYPE,
-        false -> {
-            transition (input.origin == ORIGIN_ENTRY_PARAMETER) {
-                true -> CLASS_NO_ENTRY_PARAMETER,
-                false -> {
-                    transition (input.origin != ORIGIN_INSTRUCTION_RESULT) {
-                        true -> CLASS_NO_UNSUPPORTED_RANGE_SHAPE,
-                        false -> {
-                            transition (input.has_edge_use || input.fragment_count != 1u64 || input.fragment_block != input.choice_block || input.edge_connector_count != 0u64) {
-                                true -> CLASS_NO_UNSUPPORTED_RANGE_SHAPE,
-                                false -> {
-                                    transition (input.has_future_fixed_use) {
-                                        true -> CLASS_NO_FUTURE_FIXED_USE,
-                                        false -> {
-                                            transition (input.def_kind == DEF_KIND_PROOF_BEARING) {
-                                                true -> CLASS_NO_PROOF_BEARING_DEF,
-                                                false -> {
-                                                    transition (input.def_kind != DEF_KIND_MATERIALIZE_I64) {
-                                                        true -> CLASS_NO_NON_MATERIALIZE_DEF,
-                                                        false -> {
-                                                            transition (input.future_use_count == 0u64) {
-                                                                true -> CLASS_NO_FUTURE_USE,
-                                                                false -> CLASS_ADMITTED_IMMEDIATE_U64_REMAT
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    transition {
+        !is_fixed_unsigned_u64(input.scalar) -> CLASS_NO_UNSUPPORTED_SCALAR_TYPE,
+        input.origin == ORIGIN_ENTRY_PARAMETER -> CLASS_NO_ENTRY_PARAMETER,
+        input.origin != ORIGIN_INSTRUCTION_RESULT -> CLASS_NO_UNSUPPORTED_RANGE_SHAPE,
+        input.has_edge_use || input.fragment_count != 1u64 || input.fragment_block != input.choice_block || input.edge_connector_count != 0u64 ->
+            CLASS_NO_UNSUPPORTED_RANGE_SHAPE,
+        input.has_future_fixed_use -> CLASS_NO_FUTURE_FIXED_USE,
+        input.def_kind == DEF_KIND_PROOF_BEARING -> CLASS_NO_PROOF_BEARING_DEF,
+        input.def_kind != DEF_KIND_MATERIALIZE_I64 -> CLASS_NO_NON_MATERIALIZE_DEF,
+        input.future_use_count == 0u64 -> CLASS_NO_FUTURE_USE,
+        _ -> CLASS_ADMITTED_IMMEDIATE_U64_REMAT
     }
 }
