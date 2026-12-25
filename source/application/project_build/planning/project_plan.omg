@@ -42,6 +42,7 @@ use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as executio
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/inputs/build_sources.omg;
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use project_build/inputs/source_position.omg as diagnostics;
@@ -369,10 +370,10 @@ public machine handoff(
     }
 }
 
-public machine advance<'source, 'catalog, 'library, 'entries, 'plan, 'candidates>(
+public machine advance<'source, 'catalog, 'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
     outcome: BuildInputResult,
     origin: |build_sources|::Retained<'source, 'catalog>,
-    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+    supply: Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
     target: u8,
     chain: @mutable |successor|::ClosedChain,
     arguments: @|capture|::BuildArguments,
@@ -382,8 +383,10 @@ public machine advance<'source, 'catalog, 'library, 'entries, 'plan, 'candidates
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> Handoff
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let joined: u64 = match supply {
@@ -422,9 +425,25 @@ public machine advance<'source, 'catalog, 'library, 'entries, 'plan, 'candidates
                                 publication,
                                 artifact,
                                 runtime,
-                                vm
+                                vm,
+                                session_buffers
                             );
-                            advance(next, origin, Supply::None, target, chain, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm)
+                            advance(
+                                next,
+                                origin,
+                                Supply::None,
+                                target,
+                                chain,
+                                arguments,
+                                inputs,
+                                slabs,
+                                frontend_workspace,
+                                publication,
+                                artifact,
+                                runtime,
+                                vm,
+                                session_buffers
+                            )
                         },
                         |build_sources|::Successor::Refused { reason } ->
                             Handoff::Stop {
@@ -452,11 +471,13 @@ public machine evaluate_child(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> BuildInputResult
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    |installed|::clear(@mutable runtime.dependencies);
+    |installed|::clear(@mutable runtime.dependencies, session_buffers);
     let path: @[u8] = match entry {
         |member|::EntryPath::Build { .. } -> "build.omg",
         |member|::EntryPath::Main { .. } -> "main.omg",
@@ -471,16 +492,30 @@ public machine evaluate_child(
         true -> BuildInputResult::InvalidSelection,
         false -> {
             let retained: |batch|::BatchResult = |build_sources|::retain_child(path, file, bytes, entries, @mutable frontend_workspace.parsed, inputs, slabs);
-            evaluate_retained(retained, path, target, Supply::None, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm)
+            evaluate_retained(
+                retained,
+                path,
+                target,
+                Supply::None,
+                arguments,
+                inputs,
+                slabs,
+                frontend_workspace,
+                publication,
+                artifact,
+                runtime,
+                vm,
+                session_buffers
+            )
         }
     }
 }
 
-machine evaluate_retained<'library, 'entries, 'plan, 'candidates>(
+machine evaluate_retained<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
     retained: |batch|::BatchResult,
     path: @[u8],
     target: u8,
-    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+    supply: Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
@@ -488,23 +523,25 @@ machine evaluate_retained<'library, 'entries, 'plan, 'candidates>(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> BuildInputResult
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     transition retained {
         |batch|::BatchResult::Complete { .. } ->
-            evaluate_captured(path, target, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm),
+            evaluate_captured(path, target, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm, session_buffers),
         |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
         |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
         |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error }
     }
 }
 
-machine evaluate_captured<'library, 'entries, 'plan, 'candidates>(
+machine evaluate_captured<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
     path: @[u8],
     target: u8,
-    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+    supply: Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
@@ -512,8 +549,10 @@ machine evaluate_captured<'library, 'entries, 'plan, 'candidates>(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> BuildInputResult
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let size: u64 = inputs.source_length;
@@ -526,16 +565,16 @@ machine evaluate_captured<'library, 'entries, 'plan, 'candidates>(
             let stage: |planner|::SelectedStage = |facade|::select_target_stage(roots, path, target, request);
             transition stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root {
                 false -> BuildInputResult::InvalidSelection,
-                true -> evaluate_stage(@stage, path, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm)
+                true -> evaluate_stage(@stage, path, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm, session_buffers)
             }
         }
     }
 }
 
-machine evaluate_stage<'library, 'entries, 'plan, 'candidates>(
+machine evaluate_stage<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
-    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+    supply: Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
@@ -543,8 +582,10 @@ machine evaluate_stage<'library, 'entries, 'plan, 'candidates>(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     runtime: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> BuildInputResult
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     transition |build_sources|::prepare(plan, logical_path, inputs, slabs) {
@@ -577,7 +618,8 @@ machine evaluate_stage<'library, 'entries, 'plan, 'candidates>(
                                             arguments,
                                             runtime,
                                             @mutable slabs.dec_scratch[..],
-                                            vm
+                                            vm,
+                                            session_buffers
                                         )
                                     }
                                 }
@@ -885,7 +927,9 @@ public machine plan_children<'stage>(
     host: @|requests|::Host,
     candidates: @mutable |children|::Workspace,
     manifest: @mutable |planner|::ParsedBuildManifest,
-    plan: @mutable |planner|::ValidatedBuildPlan
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+    plan: @mutable |planner|::ValidatedBuildPlan,
+    plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> ChildStep<'stage>
     terminates?
     crashes? Trap {
@@ -930,7 +974,9 @@ public machine plan_children<'stage>(
                 host,
                 candidates,
                 manifest,
-                plan
+                manifest_buffers,
+                plan,
+                plan_buffers
             );
             transition planned {
                 |joined|::Result::InvalidReturn -> ChildStep::Refused {
@@ -941,10 +987,11 @@ public machine plan_children<'stage>(
                 |joined|::Result::Ready { count } -> {
                     let entry: |planner|::ManifestTextSpan = plan.entry_path;
                     let limit: u64 = plan.normalized_pool_len;
+                    let pool: @[u8] = |planner|::plan_text_slice(plan_buffers);
                     transition {
-                        entry.length == 0 || limit > plan.normalized_pool.length || entry.offset > limit || entry.length > limit - entry.offset ->
+                        entry.length == 0 || limit > pool.length || entry.offset > limit || entry.length > limit - entry.offset ->
                             ChildStep::Refused { reason: "invalid planned successor path" },
-                        entry.length != next || entry.length > text.length || !|targets|::bytes_eq(@plan.normalized_pool[entry.offset..entry.offset + entry.length], @text[..entry.length]) ->
+                        entry.length != next || entry.length > text.length || !|targets|::bytes_eq(@pool[entry.offset..entry.offset + entry.length], @text[..entry.length]) ->
                             ChildStep::Refused { reason: "invalid planned successor path" },
                         _ -> ChildStep::Joined { count: count }
                     }
@@ -956,13 +1003,20 @@ public machine plan_children<'stage>(
 
 // A join supplies source pages to this Build, never host calls to the
 // next one. Only the checked publication installs outbound request sites.
-public data Supply<'library, 'entries, 'plan, 'candidates> [copy] {
+public data Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates> [copy] {
     case None;
-    case Bundles(opened: bool8, view: |bundled|::View<'library>, plan: @'plan |planner|::ValidatedBuildPlan, candidates: @'candidates |children|::Workspace);
+    case Bundles(
+        opened: bool8,
+        view: |bundled|::View<'library>,
+        plan: @'plan |planner|::ValidatedBuildPlan,
+        plan_buffers: @'plan_bufs |planner|::DynamicPlanBuffers,
+        candidates: @'candidates |children|::Workspace
+    );
     case Request(
         bytes: @'library [u8],
         entries: @'entries [|member|::Entry],
         plan: @'plan |planner|::ValidatedBuildPlan,
+        plan_buffers: @'plan_bufs |planner|::DynamicPlanBuffers,
         candidates: @'candidates |children|::Workspace
     );
 }
@@ -982,8 +1036,8 @@ public data Libraries [copy] {
 
 // The preparing receiver still owns its aliases here. bind authenticates
 // all registrations against the snapshot, including unused dependencies.
-public machine bind_libraries<'library, 'entries, 'plan, 'candidates>(
-    supply: Supply<'library, 'entries, 'plan, 'candidates>,
+public machine bind_libraries<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
+    supply: Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace,
@@ -992,9 +1046,10 @@ public machine bind_libraries<'library, 'entries, 'plan, 'candidates>(
     crashes? Trap {
     transition supply {
         Supply::None -> Libraries::Selected,
-        Supply::Request { bytes, entries, plan, candidates } ->
-            bind_catalog(|libraries|::Catalog::Request, bytes, entries, plan, candidates, host, parsed, inputs, slabs),
-        Supply::Bundles { opened, view, plan, candidates } -> bind_installed(opened, view, plan, candidates, host, parsed, inputs, slabs)
+        Supply::Request { bytes, entries, plan, plan_buffers, candidates } ->
+            bind_catalog(|libraries|::Catalog::Request, bytes, entries, plan, plan_buffers, candidates, host, parsed, inputs, slabs),
+        Supply::Bundles { opened, view, plan, plan_buffers, candidates } ->
+            bind_installed(opened, view, plan, plan_buffers, candidates, host, parsed, inputs, slabs)
     }
 }
 
@@ -1002,6 +1057,7 @@ machine bind_installed<'library>(
     opened: bool8,
     view: |bundled|::View<'library>,
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     candidates: @|children|::Workspace,
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
@@ -1019,6 +1075,7 @@ machine bind_installed<'library>(
                         @view.bytes[..used],
                         @view.records[..count],
                         plan,
+                        plan_buffers,
                         candidates,
                         host,
                         parsed,
@@ -1036,6 +1093,7 @@ machine bind_catalog(
     bytes: @[u8],
     entries: @[|member|::Entry],
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     candidates: @|children|::Workspace,
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
@@ -1048,11 +1106,11 @@ machine bind_catalog(
         count == 0 || count > inputs.requests.packages.length -> Libraries::Invalid,
         |supply|::requires_providers(host) -> Libraries::NeedsServices,
         _ -> {
-            let aliases: Libraries = check_aliases(plan, parsed, slabs, @inputs.requests, catalog in |libraries|::Catalog::Request, true, 0);
+            let aliases: Libraries = check_aliases(plan, plan_buffers, parsed, slabs, @inputs.requests, catalog in |libraries|::Catalog::Request, true, 0);
             transition aliases {
                 Libraries::Deferred -> Libraries::Selected,
                 Libraries::Selected -> {
-                    transition |bundles|::bind(plan, candidates, catalog, bytes, entries, host, parsed, inputs, slabs) {
+                    transition |bundles|::bind(plan, plan_buffers, candidates, catalog, bytes, entries, host, parsed, inputs, slabs) {
                         |pages|::Result::Absent { .. } -> Libraries::MissingFile,
                         |pages|::Result::Capacity -> Libraries::Capacity,
                         |pages|::Result::Refused -> Libraries::InvalidMember,
@@ -1073,6 +1131,7 @@ machine bind_catalog(
 // The bundle adapter checks the full supply, including unused children.
 machine check_aliases(
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     parsed: @|syntax|::ParsedText,
     slabs: @mutable |slab_views|::PageSlabs,
     requests: @|authored|::EntryImports,
@@ -1089,7 +1148,7 @@ machine check_aliases(
                 false -> Libraries::Selected
             },
         _ ->
-            match |supplied|::select(plan, requests, index) {
+            match |supplied|::select(plan, plan_buffers, requests, index) {
                 |supplied|::Selection::Missing ->
                     match slabs.scratch.length > 0 && |bundles|::is_description_only(
                             parsed,
@@ -1098,14 +1157,15 @@ machine check_aliases(
                             requests,
                             index
                         ) {
-                        true -> check_aliases(plan, parsed, slabs, requests, captured, all_deferred, index + 1),
+                        true -> check_aliases(plan, plan_buffers, parsed, slabs, requests, captured, all_deferred, index + 1),
                         false -> Libraries::Missing
                     },
                 |supplied|::Selection::Invalid -> Libraries::Invalid,
-                |supplied|::Selection::Direct { dependency,.. } ->
+                |supplied|::Selection::Direct { dependency,.. } -> {
+                    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
                     match {
-                        dependency >= plan.resolved_dependencies.length -> Libraries::Invalid,
-                        !captured && plan.resolved_dependencies[dependency].source_kind == |planner|::DEP_SOURCE_PATH ->
+                        dependency >= plan_deps.length -> Libraries::Invalid,
+                        !captured && plan_deps[dependency].source_kind == |planner|::DEP_SOURCE_PATH ->
                             match slabs.scratch.length > 0 && |bundles|::is_description_only(
                                     parsed,
                                     @slabs.additional[..],
@@ -1113,11 +1173,12 @@ machine check_aliases(
                                     requests,
                                     index
                                 ) {
-                                true -> check_aliases(plan, parsed, slabs, requests, captured, all_deferred, index + 1),
+                                true -> check_aliases(plan, plan_buffers, parsed, slabs, requests, captured, all_deferred, index + 1),
                                 false -> Libraries::NeedsLocal
                             },
-                        _ -> check_aliases(plan, parsed, slabs, requests, captured, false, index + 1)
+                        _ -> check_aliases(plan, plan_buffers, parsed, slabs, requests, captured, false, index + 1)
                     }
+                }
             }
     }
 }
@@ -1280,7 +1341,8 @@ public machine check_snapshot(
     pages: @mutable |build_sources|::Workspace,
     children: @|child_selections|::Retained,
     product: @mutable |bound|::Workspace,
-    bound_pool: @[u8]
+    bound_pool: @[u8],
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> |bound|::Preparation
     terminates?
     crashes? Trap {
@@ -1300,7 +1362,7 @@ public machine check_snapshot(
     );
     transition prepared in |bound|::Preparation::Ready {
         false -> prepared,
-        true -> |bound|::select_entry(inputs, inputs_pool, roots, pages, slabs, target, product, bound_pool)
+        true -> |bound|::select_entry(inputs, inputs_pool, roots, pages, slabs, target, product, bound_pool, plan_buffers)
     }
 }
 

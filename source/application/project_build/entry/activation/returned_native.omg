@@ -48,6 +48,7 @@ public machine clear(
 public machine retain(
     companion: @|source|::Companions,
     host: @|tickets|::Activation,
+    buffers: @|tickets|::ActivationBuffers,
     bindings: @|sites|::Bindings,
     invocation: u64,
     root: u64,
@@ -58,20 +59,22 @@ public machine retain(
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.native_count;
     let used: u64 = bindings.pool.used;
+    let pairs_view: @[|tickets|::Pair] = |tickets|::pairs_slice(buffers);
+    let native_view: @[|tickets|::Native] = |tickets|::native_slice(buffers);
     transition {
         count == 0 && bindings.count == 0 && host.native_sites == 0 -> used == 0,
         companion.refused || !|tickets|::returned_to(host, owner) -> false,
         host.original.root != root || host.original.record_type != receiver -> false,
         bindings.owner.invocation != invocation || !|closed|::digest32_eq(@bindings.owner.fingerprint, @owner.fingerprint) -> false,
         bindings.count != host.native_sites || bindings.count > bindings.selections.length -> false,
-        count > host.native_rows.length || count > bindings.locators.length || count > output.rows.length -> false,
+        count > native_view.length || count > bindings.locators.length || count > output.rows.length -> false,
         used > bindings.pool.bytes.length || used > output.pool.bytes.length -> false,
-        host.count > host.pairs.length || bindings.count > output.formations.length -> false,
-        !preserve(@host.pairs[..host.count], bindings, output, 0, 0) -> {
+        host.count > pairs_view.length || bindings.count > output.formations.length -> false,
+        !preserve(@pairs_view[..host.count], bindings, output, 0, 0) -> {
             clear(output);
             false
         },
-        !collect(bindings, @host.native_rows[..count], @bindings.pool.bytes[..used], output, 0, 0) -> {
+        !collect(bindings, @native_view[..count], @bindings.pool.bytes[..used], output, 0, 0) -> {
             clear(output);
             false
         },

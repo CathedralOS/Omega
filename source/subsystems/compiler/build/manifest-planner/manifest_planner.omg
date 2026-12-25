@@ -41,6 +41,8 @@ use {compiler_foundation}/optimization-selections/catalog.omg as opt_catalog;
 use {product_publication}/output.omg as pub_output;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
 use {build_time_evaluation}/scalars.omg as build_scalars;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // The compiler's semantics package alone registers over 200 sources.
 // Normalization retains the full project-relative locator and its alias.
@@ -50,9 +52,6 @@ public const MAX_MANIFEST_SERVICES: u64 = 1024u64;
 const MAX_DIRECT_PACKAGES: u64 = MAX_MANIFEST_DEPS + 1u64;
 public const MAX_DIRECT_OFFSETS: u64 = MAX_DIRECT_PACKAGES + 1u64;
 public const MAX_AUTHORED_BINDINGS: u64 = 128u64;
-public const MAX_GRAPH_PACKAGES: u64 = MAX_DIRECT_PACKAGES;
-public const MAX_GRAPH_EDGES: u64 = MAX_MANIFEST_DEPS;
-const MAX_PATH_COMPONENTS: u64 = 64u64;
 
 // Product declaration tags parsed from `builder.product = BuildProduct::...`.
 public const PRODUCT_KIND_NONE: u8 = 0u8;
@@ -159,7 +158,6 @@ public data SelectedStage [copy] {
 }
 
 public data ParsedBuildManifest {
-    text_pool: [u8; MAX_MANIFEST_TEXT_BYTES];
     text_len: u64;
     free_build_machine_count: u64;
     declares_build_plan: bool8;
@@ -184,7 +182,6 @@ public data ParsedBuildManifest {
     tests_disabled: bool8;
     test_group_count: u64;
     bound_profiles_mask: u16;
-    authored_bindings: [AuthoredBinding; MAX_AUTHORED_BINDINGS];
     authored_binding_count: u64;
     has_invalid_bound_target: bool8;
     has_invalid_root_slot: bool8;
@@ -194,8 +191,6 @@ public data ParsedBuildManifest {
     has_invalid_product_kind: bool8;
     has_invalid_dependency: bool8;
     has_capacity_overflow: bool8;
-    dependencies: [ManifestDependencyRow; MAX_MANIFEST_DEPS];
-    services: [|reach|::ServiceByteSpan; MAX_MANIFEST_SERVICES];
     service_count: u64;
     dependency_count: u64;
 }
@@ -236,25 +231,302 @@ public data ValidatedBuildPlan {
     selected_target_profile: u8;
     default_main_slot: |target_prof|::EntrySlotInfo;
     entry_contracts: |contracts|::EntryContractSelection;
-    binding_indices: [u64; MAX_AUTHORED_BINDINGS];
     binding_count: u64;
     target_check_plan: |checked_prod|::TargetCheckPlan;
     evaluated_settings: |settings_norm|::EvaluatedBuildSettings;
     optimization_report_request: u8;
     root_owner_digest: [u8; 32];
     root_package_digest: |dep_graph|::PackageKeyDigest;
-    resolved_dependencies: [ResolvedDependencyPlan; MAX_MANIFEST_DEPS];
-    services: [|reach|::ServiceByteSpan; MAX_MANIFEST_SERVICES];
     service_count: u64;
     dependency_count: u64;
     path_dependency_count: u64;
     bundled_dependency_count: u64;
     test_group_count: u64;
-    normalized_pool: [u8; MAX_MANIFEST_TEXT_BYTES];
     normalized_pool_len: u64;
     measurement_current: bool8;
     build_time_status: u8;
     can_retain_psi: bool8;
+}
+
+public data DynamicManifestBuffers [linear] {
+    text_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    authored_bindings: |dynamic_buffer|::DynamicBuffer<AuthoredBinding>;
+    dependencies: |dynamic_buffer|::DynamicBuffer<ManifestDependencyRow>;
+    services: |dynamic_buffer|::DynamicBuffer<|reach|::ServiceByteSpan>;
+}
+
+public data DynamicManifestBuffersOutcome {
+    case Ok(buffers: DynamicManifestBuffers);
+    case Failed;
+}
+
+public machine allocate_dynamic_manifest_buffers(
+) -> DynamicManifestBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    match |dynamic_buffer|::allocate::<u8>(4096u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DynamicManifestBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as text_pool } ->
+            match |dynamic_buffer|::allocate::<AuthoredBinding>(64u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move text_pool);
+                    DynamicManifestBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as authored_bindings } ->
+                    match |dynamic_buffer|::allocate::<ManifestDependencyRow>(32u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move text_pool);
+                            |dynamic_buffer|::release::<AuthoredBinding>(move authored_bindings);
+                            DynamicManifestBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as dependencies } ->
+                            match |dynamic_buffer|::allocate::<|reach|::ServiceByteSpan>(64u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move text_pool);
+                                    |dynamic_buffer|::release::<AuthoredBinding>(move authored_bindings);
+                                    |dynamic_buffer|::release::<ManifestDependencyRow>(move dependencies);
+                                    DynamicManifestBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as services } ->
+                                    DynamicManifestBuffersOutcome::Ok {
+                                        buffers: DynamicManifestBuffers {
+                                            text_pool: move text_pool,
+                                            authored_bindings: move authored_bindings,
+                                            dependencies: move dependencies,
+                                            services: move services
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine clear_dynamic_manifest_buffers(
+    buffers: @mutable DynamicManifestBuffers
+)
+    reaches none {
+    |dynamic_buffer|::clear::<u8>(@mutable buffers.text_pool);
+    |dynamic_buffer|::clear::<AuthoredBinding>(@mutable buffers.authored_bindings);
+    |dynamic_buffer|::clear::<ManifestDependencyRow>(@mutable buffers.dependencies);
+    |dynamic_buffer|::clear::<|reach|::ServiceByteSpan>(@mutable buffers.services);
+}
+
+public machine manifest_text_slice(
+    buffers: @DynamicManifestBuffers
+) -> @[u8]
+    reaches none {
+    |dynamic_buffer|::as_slice::<u8>(@buffers.text_pool)
+}
+
+public machine manifest_bindings_slice(
+    buffers: @DynamicManifestBuffers
+) -> @[AuthoredBinding]
+    reaches none {
+    |dynamic_buffer|::as_slice::<AuthoredBinding>(@buffers.authored_bindings)
+}
+
+public machine manifest_bindings_mut(
+    buffers: @mutable DynamicManifestBuffers
+) -> @mutable [AuthoredBinding]
+    reaches none {
+    |dynamic_buffer|::as_mut_slice::<AuthoredBinding>(@mutable buffers.authored_bindings)
+}
+
+public machine manifest_deps_slice(
+    buffers: @DynamicManifestBuffers
+) -> @[ManifestDependencyRow]
+    reaches none {
+    |dynamic_buffer|::as_slice::<ManifestDependencyRow>(@buffers.dependencies)
+}
+
+public machine manifest_deps_mut(
+    buffers: @mutable DynamicManifestBuffers
+) -> @mutable [ManifestDependencyRow]
+    reaches none {
+    |dynamic_buffer|::as_mut_slice::<ManifestDependencyRow>(@mutable buffers.dependencies)
+}
+
+public machine manifest_services_slice(
+    buffers: @DynamicManifestBuffers
+) -> @[|reach|::ServiceByteSpan]
+    reaches none {
+    |dynamic_buffer|::as_slice::<|reach|::ServiceByteSpan>(@buffers.services)
+}
+
+public machine manifest_services_mut(
+    buffers: @mutable DynamicManifestBuffers
+) -> @mutable [|reach|::ServiceByteSpan]
+    reaches none {
+    |dynamic_buffer|::as_mut_slice::<|reach|::ServiceByteSpan>(@mutable buffers.services)
+}
+
+public machine release_dynamic_manifest_buffers(
+    buffers: DynamicManifestBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let { text_pool, authored_bindings, dependencies, services } = move buffers;
+    |dynamic_buffer|::release::<u8>(move text_pool);
+    |dynamic_buffer|::release::<AuthoredBinding>(move authored_bindings);
+    |dynamic_buffer|::release::<ManifestDependencyRow>(move dependencies);
+    |dynamic_buffer|::release::<|reach|::ServiceByteSpan>(move services);
+}
+
+public data DynamicPlanBuffers [linear] {
+    binding_indices: |dynamic_buffer|::DynamicBuffer<u64>;
+    resolved_dependencies: |dynamic_buffer|::DynamicBuffer<ResolvedDependencyPlan>;
+    services: |dynamic_buffer|::DynamicBuffer<|reach|::ServiceByteSpan>;
+    normalized_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data DynamicPlanBuffersOutcome {
+    case Ok(buffers: DynamicPlanBuffers);
+    case Failed;
+}
+
+public machine allocate_dynamic_plan_buffers(
+) -> DynamicPlanBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    match |dynamic_buffer|::allocate::<u64>(64u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DynamicPlanBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as binding_indices } ->
+            match |dynamic_buffer|::allocate::<ResolvedDependencyPlan>(32u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move binding_indices);
+                    DynamicPlanBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as resolved_dependencies } ->
+                    match |dynamic_buffer|::allocate::<|reach|::ServiceByteSpan>(64u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move binding_indices);
+                            |dynamic_buffer|::release::<ResolvedDependencyPlan>(move resolved_dependencies);
+                            DynamicPlanBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as services } ->
+                            match |dynamic_buffer|::allocate::<u8>(4096u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move binding_indices);
+                                    |dynamic_buffer|::release::<ResolvedDependencyPlan>(move resolved_dependencies);
+                                    |dynamic_buffer|::release::<|reach|::ServiceByteSpan>(move services);
+                                    DynamicPlanBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as normalized_pool } ->
+                                    DynamicPlanBuffersOutcome::Ok {
+                                        buffers: DynamicPlanBuffers {
+                                            binding_indices: move binding_indices,
+                                            resolved_dependencies: move resolved_dependencies,
+                                            services: move services,
+                                            normalized_pool: move normalized_pool
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine clear_dynamic_plan_buffers(
+    buffers: @mutable DynamicPlanBuffers
+)
+    reaches none {
+    |dynamic_buffer|::clear::<u64>(@mutable buffers.binding_indices);
+    |dynamic_buffer|::clear::<ResolvedDependencyPlan>(@mutable buffers.resolved_dependencies);
+    |dynamic_buffer|::clear::<|reach|::ServiceByteSpan>(@mutable buffers.services);
+    |dynamic_buffer|::clear::<u8>(@mutable buffers.normalized_pool);
+}
+
+public machine plan_binding_indices_slice(
+    buffers: @DynamicPlanBuffers
+) -> @[u64]
+    reaches none {
+    |dynamic_buffer|::as_slice::<u64>(@buffers.binding_indices)
+}
+
+public machine plan_deps_slice(
+    buffers: @DynamicPlanBuffers
+) -> @[ResolvedDependencyPlan]
+    reaches none {
+    |dynamic_buffer|::as_slice::<ResolvedDependencyPlan>(@buffers.resolved_dependencies)
+}
+
+public machine plan_deps_mut(
+    buffers: @mutable DynamicPlanBuffers
+) -> @mutable [ResolvedDependencyPlan]
+    reaches none {
+    |dynamic_buffer|::as_mut_slice::<ResolvedDependencyPlan>(@mutable buffers.resolved_dependencies)
+}
+
+public machine plan_services_slice(
+    buffers: @DynamicPlanBuffers
+) -> @[|reach|::ServiceByteSpan]
+    reaches none {
+    |dynamic_buffer|::as_slice::<|reach|::ServiceByteSpan>(@buffers.services)
+}
+
+public machine plan_text_slice(
+    buffers: @DynamicPlanBuffers
+) -> @[u8]
+    reaches none {
+    |dynamic_buffer|::as_slice::<u8>(@buffers.normalized_pool)
+}
+
+public machine plan_text_mut(
+    buffers: @mutable DynamicPlanBuffers
+) -> @mutable [u8]
+    reaches none {
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.normalized_pool)
+}
+
+public machine release_dynamic_plan_buffers(
+    buffers: DynamicPlanBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        binding_indices,
+        resolved_dependencies,
+        services,
+        normalized_pool
+    } = move buffers;
+    |dynamic_buffer|::release::<u64>(move binding_indices);
+    |dynamic_buffer|::release::<ResolvedDependencyPlan>(move resolved_dependencies);
+    |dynamic_buffer|::release::<|reach|::ServiceByteSpan>(move services);
+    |dynamic_buffer|::release::<u8>(move normalized_pool);
+}
+
+public data DynamicGraphScratch [linear] {
+    sorted_packages: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageKeyDigest>;
+    sorted_edges: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageDependencyEdge>;
+    offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    targets: |dynamic_buffer|::DynamicBuffer<u64>;
+    inbound: |dynamic_buffer|::DynamicBuffer<u64>;
+    visited: |dynamic_buffer|::DynamicBuffer<bool8>;
+    stack: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data DynamicGraphScratchOutcome {
+    case Ok(scratch: DynamicGraphScratch);
+    case Failed;
+}
+
+public machine release_dynamic_graph_scratch(
+    scratch: DynamicGraphScratch
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        sorted_packages,
+        sorted_edges,
+        offsets,
+        targets,
+        inbound,
+        visited,
+        stack
+    } = move scratch;
+    |dynamic_buffer|::release::<|dep_graph|::PackageKeyDigest>(move sorted_packages);
+    |dynamic_buffer|::release::<|dep_graph|::PackageDependencyEdge>(move sorted_edges);
+    |dynamic_buffer|::release::<u64>(move offsets);
+    |dynamic_buffer|::release::<u64>(move targets);
+    |dynamic_buffer|::release::<u64>(move inbound);
+    |dynamic_buffer|::release::<bool8>(move visited);
+    |dynamic_buffer|::release::<u64>(move stack);
 }
 
 public data GraphEdgeInput [copy] {
@@ -418,23 +690,57 @@ machine copy_bytes_into(
 
 public machine manifest_append_text(
     manifest: @mutable ParsedBuildManifest,
+    buffers: @mutable DynamicManifestBuffers,
     source_bytes: @[u8]
-) -> TextAppendResult {
+) -> TextAppendResult
+    reaches |vm|::OsPageMemory {
     let start_offset: u64 = manifest.text_len;
-    transition start_offset <= MAX_MANIFEST_TEXT_BYTES && source_bytes.length <= MAX_MANIFEST_TEXT_BYTES - start_offset {
-        false -> {
-            manifest.has_capacity_overflow = true;
-            TextAppendResult {
-                ok: false,
-                span: ManifestTextSpan { offset: 0u64, length: 0u64 }
-            }
-        },
-        true -> {
-            copy_bytes_into(@mutable manifest.text_pool[..], start_offset, source_bytes, 0u64);
-            manifest.text_len = start_offset + source_bytes.length;
-            TextAppendResult {
+    transition source_bytes.length == 0u64 {
+        true -> TextAppendResult {
                 ok: true,
-                span: ManifestTextSpan { offset: start_offset, length: source_bytes.length }
+                span: ManifestTextSpan { offset: start_offset, length: 0u64 }
+            },
+        false -> {
+            transition source_bytes.length <= 0xFFFF_FFFF_FFFF_FFFFu64 -| start_offset && start_offset <= 0x7FFF_FFFF_FFFF_FFFFu64 {
+                false -> {
+                    manifest.has_capacity_overflow = true;
+                    TextAppendResult {
+                        ok: false,
+                        span: ManifestTextSpan { offset: 0u64, length: 0u64 }
+                    }
+                },
+                true -> {
+                    let needed: u64 = start_offset +| source_bytes.length;
+                    transition |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.text_pool, needed) {
+                        false -> {
+                            manifest.has_capacity_overflow = true;
+                            TextAppendResult {
+                                ok: false,
+                                span: ManifestTextSpan { offset: 0u64, length: 0u64 }
+                            }
+                        },
+                        true -> {
+                            let pool_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.text_pool);
+                            transition start_offset <= pool_mut.length && source_bytes.length <= pool_mut.length - start_offset {
+                                false -> {
+                                    manifest.has_capacity_overflow = true;
+                                    TextAppendResult {
+                                        ok: false,
+                                        span: ManifestTextSpan { offset: 0u64, length: 0u64 }
+                                    }
+                                },
+                                true -> {
+                                    copy_bytes_into(pool_mut, start_offset, source_bytes, 0u64);
+                                    manifest.text_len = start_offset + source_bytes.length;
+                                    TextAppendResult {
+                                        ok: true,
+                                        span: ManifestTextSpan { offset: start_offset, length: source_bytes.length }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -442,25 +748,27 @@ public machine manifest_append_text(
 
 public machine manifest_add_dependency(
     manifest: @mutable ParsedBuildManifest,
+    buffers: @mutable DynamicManifestBuffers,
     source_kind: u8,
     purpose: u8,
     locator_bytes: @[u8],
     has_explicit_alias: bool8,
     alias_bytes: @[u8]
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let slot_index: u64 = manifest.dependency_count;
-    transition slot_index < MAX_MANIFEST_DEPS {
+    transition slot_index < 0x7FFF_FFFF_FFFF_FFFFu64 {
         false -> {
             manifest.has_capacity_overflow = true;
             false
         },
         true -> {
-            let locator_res: TextAppendResult = manifest_append_text(manifest, locator_bytes);
+            let locator_res: TextAppendResult = manifest_append_text(manifest, buffers, locator_bytes);
             transition locator_res.ok {
                 false -> false,
                 true -> {
                     let alias_res: TextAppendResult = match has_explicit_alias {
-                        true -> manifest_append_text(manifest, alias_bytes),
+                        true -> manifest_append_text(manifest, buffers, alias_bytes),
                         false -> TextAppendResult {
                                 ok: true,
                                 span: ManifestTextSpan { offset: 0u64, length: 0u64 }
@@ -469,17 +777,34 @@ public machine manifest_add_dependency(
                     transition alias_res.ok {
                         false -> false,
                         true -> {
-                            manifest.dependencies[slot_index] = ManifestDependencyRow {
-                                identity: DependencyIdentity::Provisional,
-                                source_kind: source_kind,
-                                purpose: purpose,
-                                locator: locator_res.span,
-                                alias: alias_res.span,
-                                has_explicit_alias: has_explicit_alias,
-                                service_end: manifest.service_count
-                            };
-                            manifest.dependency_count = slot_index + 1u64;
-                            true
+                            transition |dynamic_buffer|::ensure_len_zeroed_in_place::<ManifestDependencyRow>(@mutable buffers.dependencies, slot_index + 1u64) {
+                                false -> {
+                                    manifest.has_capacity_overflow = true;
+                                    false
+                                },
+                                true -> {
+                                    let deps_mut: @mutable [ManifestDependencyRow] = |dynamic_buffer|::as_mut_slice::<ManifestDependencyRow>(@mutable buffers.dependencies);
+                                    transition slot_index < deps_mut.length {
+                                        false -> {
+                                            manifest.has_capacity_overflow = true;
+                                            false
+                                        },
+                                        true -> {
+                                            deps_mut[slot_index] = ManifestDependencyRow {
+                                                identity: DependencyIdentity::Provisional,
+                                                source_kind: source_kind,
+                                                purpose: purpose,
+                                                locator: locator_res.span,
+                                                alias: alias_res.span,
+                                                has_explicit_alias: has_explicit_alias,
+                                                service_end: manifest.service_count
+                                            };
+                                            manifest.dependency_count = slot_index + 1u64;
+                                            true
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -493,18 +818,21 @@ public machine manifest_add_dependency(
 // invalidates the manifest so a truncated ceiling cannot become a grant.
 public machine manifest_add_service(
     manifest: @mutable ParsedBuildManifest,
+    buffers: @mutable DynamicManifestBuffers,
     dependency: u64,
     name: @[u8],
     deferred: bool8
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let index: u64 = manifest.service_count;
     let start: u64 = manifest.text_len;
+    let deps_view: @[ManifestDependencyRow] = |dynamic_buffer|::as_slice::<ManifestDependencyRow>(@buffers.dependencies);
     transition {
-        dependency >= manifest.dependencies.length || dependency + 1 != manifest.dependency_count || manifest.dependencies[dependency].service_end != index || name.length == 0 -> {
+        dependency >= deps_view.length || dependency + 1 != manifest.dependency_count || deps_view[dependency].service_end != index || name.length == 0 || index >= 0x7FFF_FFFF_FFFF_FFFFu64 -> {
             manifest.has_invalid_dependency = true;
             false
         },
-        index >= manifest.services.length || (deferred && !manifest_append_text(manifest, |reach|::deferred_service_prefix()).ok) || !manifest_append_text(manifest, name).ok || (deferred && !manifest_append_text(manifest, ")").ok) -> {
+        (deferred && !manifest_append_text(manifest, buffers, |reach|::deferred_service_prefix()).ok) || !manifest_append_text(manifest, buffers, name).ok || (deferred && !manifest_append_text(manifest, buffers, ")").ok) -> {
             manifest.text_len = start;
             manifest.has_capacity_overflow = true;
             false
@@ -514,10 +842,30 @@ public machine manifest_add_service(
             false
         },
         _ -> {
-            manifest.services[index] = |reach|::ServiceByteSpan { offset: start, length: manifest.text_len - start };
-            manifest.dependencies[dependency].service_end = index + 1;
-            manifest.service_count = index + 1;
-            true
+            transition |dynamic_buffer|::ensure_len_zeroed_in_place::<|reach|::ServiceByteSpan>(@mutable buffers.services, index + 1u64) {
+                false -> {
+                    manifest.text_len = start;
+                    manifest.has_capacity_overflow = true;
+                    false
+                },
+                true -> {
+                    let services_mut: @mutable [|reach|::ServiceByteSpan] = |dynamic_buffer|::as_mut_slice::<|reach|::ServiceByteSpan>(@mutable buffers.services);
+                    let deps_mut: @mutable [ManifestDependencyRow] = |dynamic_buffer|::as_mut_slice::<ManifestDependencyRow>(@mutable buffers.dependencies);
+                    transition index < services_mut.length && dependency < deps_mut.length {
+                        false -> {
+                            manifest.text_len = start;
+                            manifest.has_capacity_overflow = true;
+                            false
+                        },
+                        true -> {
+                            services_mut[index] = |reach|::ServiceByteSpan { offset: start, length: manifest.text_len - start };
+                            deps_mut[dependency].service_end = index + 1;
+                            manifest.service_count = index + 1;
+                            true
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -554,11 +902,13 @@ public machine manifest_emit_optimization_report(
 
 public machine manifest_bind_target(
     manifest: @mutable ParsedBuildManifest,
+    buffers: @mutable DynamicManifestBuffers,
     target_name: @[u8],
     slot_name: @[u8],
     implementation_index: u32,
     implementation_generation: u32
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let profile: u8 = |target_prof|::profile_from_root_slot_owner(target_name);
     let slot: |target_prof|::EntrySlotInfo = |target_prof|::profile_required_root_slot(profile, slot_name);
     let index: u64 = manifest.authored_binding_count;
@@ -575,19 +925,36 @@ public machine manifest_bind_target(
             manifest.has_malformed_statement = true;
             false
         },
-        index >= MAX_AUTHORED_BINDINGS -> {
+        index >= 0x7FFF_FFFF_FFFF_FFFFu64 -> {
             manifest.has_capacity_overflow = true;
             false
         },
         _ -> {
-            manifest.authored_bindings[index] = AuthoredBinding {
-                slot: slot,
-                implementation_index: implementation_index,
-                implementation_generation: implementation_generation
-            };
-            manifest.authored_binding_count = index + 1;
-            manifest.bound_profiles_mask = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(profile);
-            true
+            transition |dynamic_buffer|::ensure_len_zeroed_in_place::<AuthoredBinding>(@mutable buffers.authored_bindings, index + 1u64) {
+                false -> {
+                    manifest.has_capacity_overflow = true;
+                    false
+                },
+                true -> {
+                    let bindings_mut: @mutable [AuthoredBinding] = |dynamic_buffer|::as_mut_slice::<AuthoredBinding>(@mutable buffers.authored_bindings);
+                    transition index < bindings_mut.length {
+                        false -> {
+                            manifest.has_capacity_overflow = true;
+                            false
+                        },
+                        true -> {
+                            bindings_mut[index] = AuthoredBinding {
+                                slot: slot,
+                                implementation_index: implementation_index,
+                                implementation_generation: implementation_generation
+                            };
+                            manifest.authored_binding_count = index + 1;
+                            manifest.bound_profiles_mask = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(profile);
+                            true
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -597,37 +964,65 @@ public machine manifest_bind_target(
 // binding index. Neither list establishes that a Build call executed.
 machine select_product_entries(
     manifest: @ParsedBuildManifest,
+    manifest_buffers: @DynamicManifestBuffers,
     plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers,
     profile: u8,
     implicit_main: bool8
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let status: u8 = |contracts|::select_product_entries(implicit_main, manifest.test_group_count > 0, @mutable plan.entry_contracts);
-    status == |contracts|::SEED_OK && select_binding_indices(manifest, plan, profile, 0)
+    status == |contracts|::SEED_OK && select_binding_indices(manifest, manifest_buffers, plan, plan_buffers, profile, 0)
 }
 
 machine select_binding_indices(
     manifest: @ParsedBuildManifest,
+    manifest_buffers: @DynamicManifestBuffers,
     plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers,
     profile: u8,
     index: u64
 ) -> bool8
-    requires index <= MAX_AUTHORED_BINDINGS
-    terminates by MAX_AUTHORED_BINDINGS - index {
-    transition index < manifest.authored_binding_count && index < MAX_AUTHORED_BINDINGS {
-        false -> true,
-        true -> {
-            let slot: |target_prof|::EntrySlotInfo = manifest.authored_bindings[index].slot;
+    requires index <= manifest.authored_binding_count
+    reaches |vm|::OsPageMemory
+    terminates by manifest.authored_binding_count - index {
+    let bindings_view: @[AuthoredBinding] = |dynamic_buffer|::as_slice::<AuthoredBinding>(@manifest_buffers.authored_bindings);
+    transition {
+        index == manifest.authored_binding_count -> true,
+        index >= bindings_view.length -> false,
+        _ -> {
+            let slot: |target_prof|::EntrySlotInfo = bindings_view[index].slot;
             let status: u8 = |contracts|::select_entry_slot(@mutable plan.entry_contracts, slot, plan.product_kind == PRODUCT_KIND_SHARED_LIBRARY);
-            match slot.owner == profile && plan.binding_count < MAX_AUTHORED_BINDINGS {
-                true -> {
-                    plan.binding_indices[plan.binding_count] = index;
-                    plan.binding_count = plan.binding_count + 1;
-                },
-                false -> {}
+            let appended: bool8 = match slot.owner == profile {
+                false -> true,
+                true -> append_binding_index(plan, plan_buffers, index)
             };
-            transition status == |contracts|::SEED_OK {
-                true -> select_binding_indices(manifest, plan, profile, index + 1),
+            transition status == |contracts|::SEED_OK && appended {
+                true -> select_binding_indices(manifest, manifest_buffers, plan, plan_buffers, profile, index + 1),
                 false -> false
+            }
+        }
+    }
+
+    machine append_binding_index(
+        plan: @mutable ValidatedBuildPlan,
+        plan_buffers: @mutable DynamicPlanBuffers,
+        binding_index: u64
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
+        let count: u64 = plan.binding_count;
+        transition count < 0x7FFF_FFFF_FFFF_FFFFu64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable plan_buffers.binding_indices, count + 1u64) {
+            false -> false,
+            true -> {
+                let indices_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable plan_buffers.binding_indices);
+                transition count < indices_mut.length {
+                    false -> false,
+                    true -> {
+                        indices_mut[count] = binding_index;
+                        plan.binding_count = count + 1u64;
+                        true
+                    }
+                }
             }
         }
     }
@@ -651,20 +1046,48 @@ machine span_is_valid(
 
 machine append_plan_text(
     plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers,
     source_bytes: @[u8]
-) -> TextAppendResult {
+) -> TextAppendResult
+    reaches |vm|::OsPageMemory {
     let start_offset: u64 = plan.normalized_pool_len;
-    transition start_offset <= MAX_MANIFEST_TEXT_BYTES && source_bytes.length <= MAX_MANIFEST_TEXT_BYTES - start_offset {
-        false -> TextAppendResult {
-                ok: false,
-                span: ManifestTextSpan { offset: 0u64, length: 0u64 }
-            },
-        true -> {
-            copy_bytes_into(@mutable plan.normalized_pool[..], start_offset, source_bytes, 0u64);
-            plan.normalized_pool_len = start_offset + source_bytes.length;
-            TextAppendResult {
+    transition source_bytes.length == 0u64 {
+        true -> TextAppendResult {
                 ok: true,
-                span: ManifestTextSpan { offset: start_offset, length: source_bytes.length }
+                span: ManifestTextSpan { offset: start_offset, length: 0u64 }
+            },
+        false -> {
+            transition start_offset <= 0x7FFF_FFFF_FFFF_FFFFu64 && source_bytes.length <= 0x7FFF_FFFF_FFFF_FFFFu64 - start_offset {
+                false -> TextAppendResult {
+                        ok: false,
+                        span: ManifestTextSpan { offset: 0u64, length: 0u64 }
+                    },
+                true -> {
+                    let needed: u64 = start_offset + source_bytes.length;
+                    transition |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable plan_buffers.normalized_pool, needed) {
+                        false -> TextAppendResult {
+                                ok: false,
+                                span: ManifestTextSpan { offset: 0u64, length: 0u64 }
+                            },
+                        true -> {
+                            let pool_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable plan_buffers.normalized_pool);
+                            transition start_offset <= pool_mut.length && source_bytes.length <= pool_mut.length - start_offset {
+                                false -> TextAppendResult {
+                                        ok: false,
+                                        span: ManifestTextSpan { offset: 0u64, length: 0u64 }
+                                    },
+                                true -> {
+                                    copy_bytes_into(pool_mut, start_offset, source_bytes, 0u64);
+                                    plan.normalized_pool_len = start_offset + source_bytes.length;
+                                    TextAppendResult {
+                                        ok: true,
+                                        span: ManifestTextSpan { offset: start_offset, length: source_bytes.length }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -743,27 +1166,35 @@ machine has_forbidden_path_prefix_or_sep(
     }
 }
 
-data ComponentStackEntry [copy] {
-    parent: bool8;
-    from_base: bool8;
-    start_offset: u64;
-    segment_length: u64;
+machine find_last_segment_start(
+    buffer: @[u8],
+    end_offset: u64
+) -> u64
+    requires end_offset <= buffer.length
+    ensures result <= end_offset {
+    let slash: u64 = find_last_slash(@buffer[0u64..end_offset], 0u64, end_offset);
+    match slash < end_offset {
+        true -> slash + 1u64,
+        false -> 0u64
+    }
 }
 
-machine apply_relative_segments(
-    from_base: bool8,
+machine apply_relative_segments_into_buffer(
     relative_path: @[u8],
     byte_offset: u64,
-    stack: @mutable [ComponentStackEntry],
-    depth: u64,
+    output_buffer: @mutable [u8],
+    write_offset: u64,
     extra_base_depth: u64
 ) -> NormalizePathOutcome
     requires byte_offset <= relative_path.length
-    requires depth <= MAX_PATH_COMPONENTS
-    requires stack.length == MAX_PATH_COMPONENTS
+    requires write_offset <= output_buffer.length
     terminates by relative_path.length - byte_offset {
     transition byte_offset == relative_path.length {
-        true -> NormalizePathOutcome { status: PLAN_OK, normalized_len: depth, .. },
+        true -> NormalizePathOutcome {
+                status: PLAN_OK,
+                normalized_len: write_offset,
+                is_self_directory: false
+            },
         false -> {
             let end: u64 = find_next_slash(relative_path, byte_offset);
             let part: @[u8] = @relative_path[byte_offset..end];
@@ -775,26 +1206,53 @@ machine apply_relative_segments(
             transition {
                 end == byte_offset || next <= byte_offset || next > relative_path.length ->
                     NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
-                |target_prof|::bytes_eq(part, ".") -> apply_relative_segments(from_base, relative_path, next, stack, depth, extra_base_depth),
-                parent && depth > 0 && !stack[depth - 1].parent -> apply_relative_segments(from_base, relative_path, next, stack, depth - 1, extra_base_depth),
-                // A parent beyond the visible base consumes one enclosing
-                // directory. Keep its spelling so ../lib and lib remain distinct.
-                parent && extra_base_depth == 0 -> NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_PATH_ESCAPE, .. },
-                !parent && |portable_paths|::validate_portable_component(part) != |portable_paths|::PATH_OK ->
+                |target_prof|::bytes_eq(part, ".") -> apply_relative_segments_into_buffer(relative_path, next, output_buffer, write_offset, extra_base_depth),
+                parent -> {
+                    let last_start: u64 = match write_offset > 0u64 {
+                        true -> find_last_segment_start(@output_buffer[..], write_offset),
+                        false -> 0u64
+                    };
+                    let last_is_parent: bool8 = write_offset > 0u64 && |target_prof|::bytes_eq(@output_buffer[last_start..write_offset], "..");
+                    transition {
+                        write_offset > 0u64 && !last_is_parent -> {
+                            let popped_offset: u64 = match last_start > 0u64 {
+                                true -> last_start - 1u64,
+                                false -> 0u64
+                            };
+                            apply_relative_segments_into_buffer(relative_path, next, output_buffer, popped_offset, extra_base_depth)
+                        },
+                        extra_base_depth == 0u64 -> NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_PATH_ESCAPE, .. },
+                        _ -> {
+                            let step: NormalizePathOutcome = serialize_one_segment(
+                                relative_path,
+                                byte_offset,
+                                end - byte_offset,
+                                write_offset > 0u64,
+                                output_buffer,
+                                write_offset
+                            );
+                            transition step.status != PLAN_OK || step.normalized_len > output_buffer.length {
+                                true -> step,
+                                false -> apply_relative_segments_into_buffer(relative_path, next, output_buffer, step.normalized_len, extra_base_depth - 1u64)
+                            }
+                        }
+                    }
+                },
+                |portable_paths|::validate_portable_component(part) != |portable_paths|::PATH_OK ->
                     NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
-                depth >= MAX_PATH_COMPONENTS -> NormalizePathOutcome { status: PLAN_ERR_CAPACITY_EXCEEDED, .. },
                 _ -> {
-                    stack[depth] = ComponentStackEntry {
-                        parent: parent,
-                        from_base: from_base,
-                        start_offset: byte_offset,
-                        segment_length: end - byte_offset
-                    };
-                    let remaining: u64 = match parent && extra_base_depth > 0 {
-                        true -> extra_base_depth - 1,
-                        false -> extra_base_depth
-                    };
-                    apply_relative_segments(from_base, relative_path, next, stack, depth + 1, remaining)
+                    let step: NormalizePathOutcome = serialize_one_segment(
+                        relative_path,
+                        byte_offset,
+                        end - byte_offset,
+                        write_offset > 0u64,
+                        output_buffer,
+                        write_offset
+                    );
+                    transition step.status != PLAN_OK || step.normalized_len > output_buffer.length {
+                        true -> step,
+                        false -> apply_relative_segments_into_buffer(relative_path, next, output_buffer, step.normalized_len, extra_base_depth)
+                    }
                 }
             }
         }
@@ -863,41 +1321,8 @@ machine serialize_one_segment(
     }
 }
 
-machine serialize_stack_components(
-    base_dir: @[u8],
-    relative_path: @[u8],
-    stack: @[ComponentStackEntry],
-    entry_index: u64,
-    entry_count: u64,
-    output_buffer: @mutable [u8],
-    write_offset: u64
-) -> NormalizePathOutcome
-    requires entry_count <= stack.length && entry_index <= entry_count
-    requires write_offset <= output_buffer.length
-    terminates by entry_count - entry_index {
-    transition entry_index < entry_count {
-        false -> NormalizePathOutcome {
-                status: PLAN_OK,
-                normalized_len: write_offset,
-                is_self_directory: false
-            },
-        true -> {
-            let entry: ComponentStackEntry = stack[entry_index];
-            let needs_slash: bool8 = entry_index > 0u64;
-            let step: NormalizePathOutcome = match entry.from_base {
-                true -> serialize_one_segment(base_dir, entry.start_offset, entry.segment_length, needs_slash, output_buffer, write_offset),
-                false -> serialize_one_segment(relative_path, entry.start_offset, entry.segment_length, needs_slash, output_buffer, write_offset)
-            };
-            transition step.status != PLAN_OK || step.normalized_len > output_buffer.length {
-                true -> step,
-                false -> serialize_stack_components(base_dir, relative_path, stack, entry_index + 1u64, entry_count, output_buffer, step.normalized_len)
-            }
-        }
-    }
-}
-
-// The base and its relative request share one bounded component stack.
-// Dropping even one component would change which sibling ".." selects.
+// Normalizes `relative_path` against `base_dir` directly inside `output_buffer`
+// with O(1) extra memory and no component-depth cap.
 public machine normalize_relative_dependency_path(
     base_dir: @[u8],
     extra_base_depth: u64,
@@ -910,46 +1335,28 @@ public machine normalize_relative_dependency_path(
         relative_path.length == 0 || relative_path[0] == 47u8 || relative_path[relative_path.length - 1] == 47u8 || has_forbidden_path_prefix_or_sep(relative_path, 0) || !|build_decls|::is_valid_utf8(relative_path) ->
             NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
         _ -> {
-            mutable stack: [ComponentStackEntry; MAX_PATH_COMPONENTS];
-            let base: NormalizePathOutcome = apply_relative_segments(true, base_dir, 0, @mutable stack[..], 0, 0);
+            let base: NormalizePathOutcome = apply_relative_segments_into_buffer(base_dir, 0u64, output_buffer, 0u64, 0u64);
             transition {
-                base.status != PLAN_OK -> base,
-                base.normalized_len > MAX_PATH_COMPONENTS -> NormalizePathOutcome { status: PLAN_ERR_CAPACITY_EXCEEDED, .. },
+                base.status != PLAN_OK || base.normalized_len > output_buffer.length -> base,
                 _ -> {
-                    let applied: NormalizePathOutcome = apply_relative_segments(
-                        false,
+                    let result: NormalizePathOutcome = apply_relative_segments_into_buffer(
                         relative_path,
-                        0,
-                        @mutable stack[..],
+                        0u64,
+                        output_buffer,
                         base.normalized_len,
                         extra_base_depth
                     );
                     transition {
-                        applied.status != PLAN_OK -> applied,
-                        applied.normalized_len > MAX_PATH_COMPONENTS -> NormalizePathOutcome { status: PLAN_ERR_CAPACITY_EXCEEDED, .. },
-                        applied.normalized_len == 0 && base_dir.length > 0 && extra_base_depth == 0 ->
+                        result.status != PLAN_OK -> result,
+                        result.normalized_len > output_buffer.length -> NormalizePathOutcome { status: PLAN_ERR_CAPACITY_EXCEEDED, .. },
+                        result.normalized_len == 0u64 && base_dir.length > 0u64 && extra_base_depth == 0u64 ->
                             NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
-                        _ -> {
-                            let result: NormalizePathOutcome = serialize_stack_components(
-                                base_dir,
-                                relative_path,
-                                @stack[..],
-                                0,
-                                applied.normalized_len,
-                                output_buffer,
-                                0
-                            );
-                            transition {
-                                result.status != PLAN_OK -> result,
-                                result.normalized_len > output_buffer.length -> NormalizePathOutcome { status: PLAN_ERR_CAPACITY_EXCEEDED, .. },
-                                _ ->
-                                    NormalizePathOutcome {
-                                        status: PLAN_OK,
-                                        normalized_len: result.normalized_len,
-                                        is_self_directory: |target_prof|::bytes_eq(@output_buffer[..result.normalized_len], base_dir)
-                                    }
+                        _ ->
+                            NormalizePathOutcome {
+                                status: PLAN_OK,
+                                normalized_len: result.normalized_len,
+                                is_self_directory: |target_prof|::bytes_eq(@output_buffer[..result.normalized_len], base_dir)
                             }
-                        }
                     }
                 }
             }
@@ -1133,7 +1540,7 @@ machine alias_slot_insert(
     slot: u64,
     steps_left: u64
 )
-    requires dependency_index < MAX_MANIFEST_DEPS && slot < ALIAS_TABLE_SLOTS
+    requires dependency_index < 65534u64 && slot < ALIAS_TABLE_SLOTS
     terminates by steps_left {
     transition steps_left == 0u64 {
         true -> {},
@@ -1177,22 +1584,30 @@ machine duplicate_alias(
 
 machine resolve_manifest_dependencies(
     manifest: @ParsedBuildManifest,
+    manifest_buffers: @DynamicManifestBuffers,
     base_dir: @[u8],
     extra_base_depth: u64,
     plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers,
     dependency_index: u64,
     buckets: @mutable AliasBuckets,
     first_service: u64
 ) -> u8
-    requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES
-    requires manifest.dependency_count <= MAX_MANIFEST_DEPS && dependency_index <= manifest.dependency_count
+    requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
+    requires dependency_index <= manifest.dependency_count
+    reaches |vm|::OsPageMemory
     terminates by manifest.dependency_count - dependency_index {
+    let manifest_deps: @[ManifestDependencyRow] = |dynamic_buffer|::as_slice::<ManifestDependencyRow>(@manifest_buffers.dependencies);
+    let manifest_services: @[|reach|::ServiceByteSpan] = |dynamic_buffer|::as_slice::<|reach|::ServiceByteSpan>(@manifest_buffers.services);
+    let manifest_text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@manifest_buffers.text_pool);
     transition {
-        first_service > manifest.service_count || manifest.service_count > manifest.services.length -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+        first_service > manifest.service_count || manifest.service_count > manifest_services.length || manifest.text_len > manifest_text.length ->
+            PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
         dependency_index == manifest.dependency_count && first_service != manifest.service_count -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
-        dependency_index == manifest.dependency_count -> derive_dependency_identities(manifest, plan, 0, dependency_index),
+        dependency_index == manifest.dependency_count -> derive_dependency_identities(manifest, manifest_buffers, plan, plan_buffers, 0, dependency_index),
+        dependency_index >= manifest_deps.length -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
         _ -> {
-            let row: ManifestDependencyRow = manifest.dependencies[dependency_index];
+            let row: ManifestDependencyRow = manifest_deps[dependency_index];
             let end: u64 = row.service_end;
             transition {
                 |build_decls|::dependency_purpose_canonical_tag(row.purpose) == 255 -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
@@ -1200,25 +1615,37 @@ machine resolve_manifest_dependencies(
                 !span_is_valid(manifest.text_len, row.locator) || (row.has_explicit_alias && !span_is_valid(manifest.text_len, row.alias)) ->
                     PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                 _ -> {
-                    let locator: @[u8] = @manifest.text_pool[row.locator.offset..row.locator.offset + row.locator.length];
+                    let locator: @[u8] = @manifest_text[row.locator.offset..row.locator.offset + row.locator.length];
                     let alias: @[u8] = match row.has_explicit_alias && span_is_valid(manifest.text_len, row.alias) {
-                        true -> @manifest.text_pool[row.alias.offset..row.alias.offset + row.alias.length],
+                        true -> @manifest_text[row.alias.offset..row.alias.offset + row.alias.length],
                         false -> locator
                     };
                     let status: u8 = resolve_source(
                         buckets,
                         plan,
+                        plan_buffers,
                         row,
                         base_dir,
                         extra_base_depth,
                         locator,
                         alias,
-                        @manifest.text_pool[..manifest.text_len],
-                        @manifest.services[first_service..end]
+                        @manifest_text[..manifest.text_len],
+                        @manifest_services[first_service..end]
                     );
                     transition status == PLAN_OK {
                         false -> status,
-                        true -> resolve_manifest_dependencies(manifest, base_dir, extra_base_depth, plan, dependency_index + 1, buckets, end)
+                        true ->
+                            resolve_manifest_dependencies(
+                                manifest,
+                                manifest_buffers,
+                                base_dir,
+                                extra_base_depth,
+                                plan,
+                                plan_buffers,
+                                dependency_index + 1,
+                                buckets,
+                                end
+                            )
                     }
                 }
             }
@@ -1230,36 +1657,51 @@ machine resolve_manifest_dependencies(
 // invalidates the entire plan, including every preceding dependency.
 machine derive_dependency_identities(
     manifest: @ParsedBuildManifest,
+    manifest_buffers: @DynamicManifestBuffers,
     plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers,
     index: u64,
     count: u64
 ) -> u8
-    requires index <= count && count <= MAX_MANIFEST_DEPS
+    requires index <= count
     terminates by count - index {
-    transition index < count {
-        false -> PLAN_OK,
-        true -> {
-            let row: ResolvedDependencyPlan = plan.resolved_dependencies[index];
+    let manifest_deps: @[ManifestDependencyRow] = |dynamic_buffer|::as_slice::<ManifestDependencyRow>(@manifest_buffers.dependencies);
+    let plan_deps_mut: @mutable [ResolvedDependencyPlan] = |dynamic_buffer|::as_mut_slice::<ResolvedDependencyPlan>(@mutable plan_buffers.resolved_dependencies);
+    let plan_text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@plan_buffers.normalized_pool);
+    transition {
+        index == count -> PLAN_OK,
+        index >= plan_deps_mut.length || index >= manifest_deps.length -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+        _ -> {
+            let row: ResolvedDependencyPlan = plan_deps_mut[index];
             let span: ManifestTextSpan = row.normalized_locator;
-            transition !span_is_valid(plan.normalized_pool.length, span) {
-                true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
-                false -> {
-                    let selected: DependencyIdentity = manifest.dependencies[index].identity;
-                    let digest: |dep_graph|::PackageKeyDigest = match selected {
-                        DependencyIdentity::Acquired { digest as key } -> |dep_graph|::PackageKeyDigest { bytes: key },
-                        DependencyIdentity::Provisional -> {
-                            let locator: @[u8] = @plan.normalized_pool[span.offset..span.offset + span.length];
-                            match row.source_kind == DEP_SOURCE_PATH {
-                                true -> derive_package_identity("OMEGA-PATH-PACKAGE-V1\0", locator),
-                                false -> derive_package_identity("OMEGA-BUNDLED-PACKAGE-V1\0", locator)
-                            }
-                        }
-                    };
-                    transition |provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: digest.bytes }) {
+            let text_len: u64 = plan_text.length;
+            let start: u64 = span.offset;
+            let len: u64 = span.length;
+            transition start <= text_len {
+                false -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+                true -> {
+                    transition len <= text_len - start {
                         false -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                         true -> {
-                            plan.resolved_dependencies[index].package_digest = digest;
-                            derive_dependency_identities(manifest, plan, index + 1, count)
+                            let end: u64 = start + len;
+                            let selected: DependencyIdentity = manifest_deps[index].identity;
+                            let digest: |dep_graph|::PackageKeyDigest = match selected {
+                                DependencyIdentity::Acquired { digest as key } -> |dep_graph|::PackageKeyDigest { bytes: key },
+                                DependencyIdentity::Provisional -> {
+                                    let locator: @[u8] = @plan_text[start..end];
+                                    match row.source_kind == DEP_SOURCE_PATH {
+                                        true -> derive_package_identity("OMEGA-PATH-PACKAGE-V1\0", locator),
+                                        false -> derive_package_identity("OMEGA-BUNDLED-PACKAGE-V1\0", locator)
+                                    }
+                                }
+                            };
+                            transition |provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: digest.bytes }) {
+                                false -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+                                true -> {
+                                    plan_deps_mut[index].package_digest = digest;
+                                    derive_dependency_identities(manifest, manifest_buffers, plan, plan_buffers, index + 1, count)
+                                }
+                            }
                         }
                     }
                 }
@@ -1271,6 +1713,7 @@ machine derive_dependency_identities(
 machine resolve_source(
     buckets: @mutable AliasBuckets,
     plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers,
     row: ManifestDependencyRow,
     base_dir: @[u8],
     extra_base_depth: u64,
@@ -1278,12 +1721,13 @@ machine resolve_source(
     alias: @[u8],
     pool: @[u8],
     services: @[|reach|::ServiceByteSpan]
-) -> u8 {
+) -> u8
+    reaches |vm|::OsPageMemory {
     transition {
         row.source_kind == DEP_SOURCE_BUNDLED -> {
             transition |build_decls|::project_name_is_valid(locator) {
                 false -> PLAN_ERR_INVALID_BUNDLED_NAME,
-                true -> store_dependency(buckets, plan, row, locator, alias, pool, services)
+                true -> store_dependency(buckets, plan, plan_buffers, row, locator, alias, pool, services)
             }
         },
         row.source_kind != DEP_SOURCE_PATH -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
@@ -1299,12 +1743,12 @@ machine resolve_source(
                     mutable fallback: [u8; 256];
                     transition {
                         row.has_explicit_alias && alias.length > fallback.length -> PLAN_ERR_CLOSURE_INVALID,
-                        row.has_explicit_alias -> store_dependency(buckets, plan, row, source, alias, pool, services),
+                        row.has_explicit_alias -> store_dependency(buckets, plan, plan_buffers, row, source, alias, pool, services),
                         _ -> {
                             let size: u64 = sanitize_default_alias(source, @mutable fallback[..]);
                             transition size <= fallback.length {
                                 false -> PLAN_ERR_CLOSURE_INVALID,
-                                true -> store_dependency(buckets, plan, row, source, @fallback[..size], pool, services)
+                                true -> store_dependency(buckets, plan, plan_buffers, row, source, @fallback[..size], pool, services)
                             }
                         }
                     }
@@ -1317,56 +1761,102 @@ machine resolve_source(
 machine store_dependency(
     buckets: @mutable AliasBuckets,
     plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers,
     row: ManifestDependencyRow,
     locator: @[u8],
     alias: @[u8],
     pool: @[u8],
     services: @[|reach|::ServiceByteSpan]
-) -> u8 {
+) -> u8
+    reaches |vm|::OsPageMemory {
     let index: u64 = plan.dependency_count;
     let start: u64 = plan.service_count;
     let bucket: u64 = alias_bucket_hash_loop(row.purpose, alias, 0u64, 0u64);
+    let resolved_view: @[ResolvedDependencyPlan] = |dynamic_buffer|::as_slice::<ResolvedDependencyPlan>(@plan_buffers.resolved_dependencies);
+    let pool_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@plan_buffers.normalized_pool);
+    let has_dup: bool8 = match plan.normalized_pool_len <= pool_view.length && index <= resolved_view.length {
+        false -> true,
+        true ->
+            match index < ALIAS_TABLE_SLOTS - 1u64 {
+                true ->
+                    alias_slot_has_duplicate(
+                        buckets,
+                        resolved_view,
+                        @pool_view[..plan.normalized_pool_len],
+                        index,
+                        row.purpose,
+                        alias,
+                        bucket,
+                        ALIAS_TABLE_SLOTS
+                    ),
+                false -> duplicate_alias(resolved_view, @pool_view[..plan.normalized_pool_len], index, row.purpose, alias, 0u64)
+            }
+    };
     transition {
         !|dep_graph|::is_snake_case(alias) -> PLAN_ERR_CLOSURE_INVALID,
-        index >= plan.resolved_dependencies.length || index >= MAX_MANIFEST_DEPS || start > plan.services.length || plan.normalized_pool_len > plan.normalized_pool.length ->
+        index >= 0x7FFF_FFFF_FFFF_FFFFu64 || start > 0x7FFF_FFFF_FFFF_FFFFu64 || services.length > 0x7FFF_FFFF_FFFF_FFFFu64 - start ->
             PLAN_ERR_CAPACITY_EXCEEDED,
-        alias_slot_has_duplicate(buckets, @plan.resolved_dependencies[..], @plan.normalized_pool[..plan.normalized_pool_len], index, row.purpose, alias, bucket, ALIAS_TABLE_SLOTS) ->
-            PLAN_ERR_DUPLICATE_DEPENDENCY,
+        has_dup -> PLAN_ERR_DUPLICATE_DEPENDENCY,
         _ -> {
-            alias_slot_insert(buckets, index, bucket, ALIAS_TABLE_SLOTS);
-            let source: TextAppendResult = append_plan_text(plan, locator);
-            let name: TextAppendResult = append_plan_text(plan, alias);
-            mutable checked_count: u64 = 0u64;
-            let result: u8 = |reach|::dependency_reach_from_checked_into(pool, services, @mutable plan.services[start..], @mutable checked_count);
+            match index < ALIAS_TABLE_SLOTS - 1u64 {
+                true -> {
+                    alias_slot_insert(buckets, index, bucket, ALIAS_TABLE_SLOTS);
+                },
+                false -> {}
+            };
+            let source: TextAppendResult = append_plan_text(plan, plan_buffers, locator);
+            let name: TextAppendResult = append_plan_text(plan, plan_buffers, alias);
+            let svc_cap: u64 = start + services.length;
             transition {
-                !source.ok || !name.ok || result == |reach|::REACH_ERR_CAPACITY_EXCEEDED || checked_count > plan.services.length - start ->
+                !source.ok || !name.ok || !|dynamic_buffer|::ensure_len_zeroed_in_place::<ResolvedDependencyPlan>(@mutable plan_buffers.resolved_dependencies, index + 1u64) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|reach|::ServiceByteSpan>(@mutable plan_buffers.services, svc_cap) ->
                     PLAN_ERR_CAPACITY_EXCEEDED,
-                result != |reach|::REACH_OK -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                 _ -> {
-                    let status: u8 = copy_services_in_place(plan, pool, start, checked_count, 0);
-                    transition {
-                        status != PLAN_OK -> status,
-                        plan.path_dependency_count >= MAX_MANIFEST_DEPS || plan.bundled_dependency_count >= MAX_MANIFEST_DEPS -> PLAN_ERR_CAPACITY_EXCEEDED,
-                        _ -> {
-                            plan.resolved_dependencies[index] = ResolvedDependencyPlan {
-                                source_kind: row.source_kind,
-                                purpose: row.purpose,
-                                normalized_locator: source.span,
-                                alias: name.span,
-                                package_digest: |dep_graph|::PackageKeyDigest { .. },
-                                service_start: start,
-                                service_count: checked_count
-                            };
-                            plan.dependency_count = index + 1;
-                            match row.source_kind == DEP_SOURCE_PATH {
-                                true -> {
-                                    plan.path_dependency_count = plan.path_dependency_count + 1;
-                                },
-                                false -> {
-                                    plan.bundled_dependency_count = plan.bundled_dependency_count + 1;
+                    mutable checked_count: u64 = 0u64;
+                    let svc_mut: @mutable [|reach|::ServiceByteSpan] = |dynamic_buffer|::as_mut_slice::<|reach|::ServiceByteSpan>(@mutable plan_buffers.services);
+                    transition start <= svc_mut.length {
+                        false -> PLAN_ERR_CAPACITY_EXCEEDED,
+                        true -> {
+                            let result: u8 = |reach|::dependency_reach_from_checked_into(pool, services, @mutable svc_mut[start..], @mutable checked_count);
+                            transition {
+                                result == |reach|::REACH_ERR_CAPACITY_EXCEEDED || checked_count > svc_mut.length - start || checked_count > 0x7FFF_FFFF_FFFF_FFFFu64 - start ->
+                                    PLAN_ERR_CAPACITY_EXCEEDED,
+                                result != |reach|::REACH_OK -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+                                _ -> {
+                                    let status: u8 = copy_services_in_place(plan, plan_buffers, pool, start, checked_count, 0);
+                                    transition {
+                                        status != PLAN_OK -> status,
+                                        plan.path_dependency_count >= 0x7FFF_FFFF_FFFF_FFFFu64 || plan.bundled_dependency_count >= 0x7FFF_FFFF_FFFF_FFFFu64 ->
+                                            PLAN_ERR_CAPACITY_EXCEEDED,
+                                        _ -> {
+                                            let resolved_mut: @mutable [ResolvedDependencyPlan] = |dynamic_buffer|::as_mut_slice::<ResolvedDependencyPlan>(@mutable plan_buffers.resolved_dependencies);
+                                            transition index < resolved_mut.length {
+                                                false -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                                true -> {
+                                                    resolved_mut[index] = ResolvedDependencyPlan {
+                                                        source_kind: row.source_kind,
+                                                        purpose: row.purpose,
+                                                        normalized_locator: source.span,
+                                                        alias: name.span,
+                                                        package_digest: |dep_graph|::PackageKeyDigest { .. },
+                                                        service_start: start,
+                                                        service_count: checked_count
+                                                    };
+                                                    plan.dependency_count = index + 1;
+                                                    match row.source_kind == DEP_SOURCE_PATH {
+                                                        true -> {
+                                                            plan.path_dependency_count = plan.path_dependency_count + 1;
+                                                        },
+                                                        false -> {
+                                                            plan.bundled_dependency_count = plan.bundled_dependency_count + 1;
+                                                        }
+                                                    };
+                                                    PLAN_OK
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                            };
-                            PLAN_OK
+                            }
                         }
                     }
                 }
@@ -1377,37 +1867,50 @@ machine store_dependency(
 
 machine copy_services_in_place(
     plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers,
     pool: @[u8],
     start: u64,
     count: u64,
     index: u64
 ) -> u8
-    requires start <= MAX_MANIFEST_SERVICES
-    requires count <= MAX_MANIFEST_SERVICES
-    requires count <= MAX_MANIFEST_SERVICES - start
+    requires start <= 0x7FFF_FFFF_FFFF_FFFFu64
+    requires count <= 0x7FFF_FFFF_FFFF_FFFFu64 - start
     requires index <= count
+    reaches |vm|::OsPageMemory
     terminates by count - index {
     transition index == count {
         true -> PLAN_OK,
         false -> {
             let slot: u64 = start + index;
-            let service: |reach|::ServiceByteSpan = plan.services[slot];
-            let offset: u64 = service.offset;
-            let length: u64 = service.length;
-            transition length == 0u64 || offset > pool.length {
-                true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+            let svc_view: @[|reach|::ServiceByteSpan] = |dynamic_buffer|::as_slice::<|reach|::ServiceByteSpan>(@plan_buffers.services);
+            transition slot >= svc_view.length {
+                true -> PLAN_ERR_CAPACITY_EXCEEDED,
                 false -> {
-                    transition length > pool.length - offset {
+                    let service: |reach|::ServiceByteSpan = svc_view[slot];
+                    let offset: u64 = service.offset;
+                    let length: u64 = service.length;
+                    transition length == 0u64 || offset > pool.length {
                         true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                         false -> {
-                            let end: u64 = offset + length;
-                            let stored: TextAppendResult = append_plan_text(plan, @pool[offset..end]);
-                            transition stored.ok {
-                                false -> PLAN_ERR_CAPACITY_EXCEEDED,
-                                true -> {
-                                    plan.services[slot] = |reach|::ServiceByteSpan { offset: stored.span.offset, length: stored.span.length };
-                                    plan.service_count = slot + 1;
-                                    copy_services_in_place(plan, pool, start, count, index + 1)
+                            transition length > pool.length - offset {
+                                true -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
+                                false -> {
+                                    let end: u64 = offset + length;
+                                    let stored: TextAppendResult = append_plan_text(plan, plan_buffers, @pool[offset..end]);
+                                    transition stored.ok {
+                                        false -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                        true -> {
+                                            let svc_mut: @mutable [|reach|::ServiceByteSpan] = |dynamic_buffer|::as_mut_slice::<|reach|::ServiceByteSpan>(@mutable plan_buffers.services);
+                                            transition slot < svc_mut.length && slot < 0x7FFF_FFFF_FFFF_FFFFu64 {
+                                                false -> PLAN_ERR_CAPACITY_EXCEEDED,
+                                                true -> {
+                                                    svc_mut[slot] = |reach|::ServiceByteSpan { offset: stored.span.offset, length: stored.span.length };
+                                                    plan.service_count = slot + 1;
+                                                    copy_services_in_place(plan, plan_buffers, pool, start, count, index + 1)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1775,41 +2278,94 @@ machine sort_edges_heapsort(
 }
 
 machine validate_plan_closure(
-    plan: @ValidatedBuildPlan
-) -> u8 {
-    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; MAX_DIRECT_PACKAGES];
-    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; MAX_MANIFEST_DEPS];
-    sorted_packages[0u64] = plan.root_package_digest;
+    plan: @ValidatedBuildPlan,
+    plan_buffers: @DynamicPlanBuffers
+) -> u8
+    reaches |vm|::OsPageMemory {
     let dep_count: u64 = plan.dependency_count;
-    transition dep_count > MAX_MANIFEST_DEPS || plan.normalized_pool_len > MAX_MANIFEST_TEXT_BYTES {
+    transition dep_count >= 0x7FFF_FFFF_FFFF_FFFFu64 {
         true -> PLAN_ERR_CAPACITY_EXCEEDED,
         false -> {
-            let raw_pkg_count: u64 = collect_raw_packages(@plan.resolved_dependencies[..], dep_count, @mutable sorted_packages[..], 1u64, 0u64);
-            let pkg_count: u64 = sort_dedup_digests_heapsort(@mutable sorted_packages[..], raw_pkg_count);
-            let edge_count: u64 = collect_raw_edges(plan.root_package_digest, @plan.resolved_dependencies[..], dep_count, @mutable sorted_edges[..], 0u64, 0u64);
-            sort_edges_heapsort(@mutable sorted_edges[..], @plan.normalized_pool[0u64..plan.normalized_pool_len], edge_count);
-            mutable offsets: [u64; MAX_DIRECT_OFFSETS];
-            mutable targets: [u64; MAX_MANIFEST_DEPS];
-            mutable inbound: [u64; MAX_DIRECT_PACKAGES];
-            mutable visited: [bool8; MAX_DIRECT_PACKAGES];
-            mutable stack: [u64; MAX_DIRECT_PACKAGES];
-            let closure_code: u8 = |dep_graph|::validate_canonical_closure(
-                @plan.root_package_digest,
-                plan.declaration_kind,
-                @sorted_packages[0u64..pkg_count],
-                @sorted_edges[0u64..edge_count],
-                @plan.normalized_pool[0u64..plan.normalized_pool_len],
-                @mutable offsets[..],
-                @mutable targets[..],
-                @mutable inbound[..],
-                @mutable visited[..],
-                @mutable stack[..]
-            );
-            match closure_code {
-                |dep_graph|::CLOSURE_OK -> PLAN_OK,
-                |dep_graph|::CLOSURE_ERR_CYCLE -> PLAN_ERR_DEPENDENCY_CYCLE,
-                |dep_graph|::CLOSURE_ERR_WORKSPACE_ROOT -> PLAN_ERR_WORKSPACE_NO_PRODUCT,
-                _ -> PLAN_ERR_CLOSURE_INVALID
+            let pkg_cap: u64 = dep_count + 1u64;
+            let off_cap: u64 = pkg_cap + 1u64;
+            let edge_cap: u64 = match dep_count > 0u64 {
+                true -> dep_count,
+                false -> 1u64
+            };
+            transition allocate_dynamic_graph_scratch(pkg_cap, edge_cap, off_cap) {
+                DynamicGraphScratchOutcome::Failed -> PLAN_ERR_CAPACITY_EXCEEDED,
+                DynamicGraphScratchOutcome::Ok { scratch as initial_scratch } -> {
+                    mutable scratch: DynamicGraphScratch = move initial_scratch;
+                    transition size_dynamic_graph_scratch(@mutable scratch, pkg_cap, edge_cap, off_cap) {
+                        false -> {
+                            release_dynamic_graph_scratch(move scratch);
+                            PLAN_ERR_CAPACITY_EXCEEDED
+                        },
+                        true -> {
+                            let status: u8 = run_plan_closure_with_scratch(
+                                plan,
+                                plan_buffers,
+                                dep_count,
+                                |dynamic_buffer|::as_mut_slice::<|dep_graph|::PackageKeyDigest>(@mutable scratch.sorted_packages),
+                                |dynamic_buffer|::as_mut_slice::<|dep_graph|::PackageDependencyEdge>(@mutable scratch.sorted_edges),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.offsets),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.targets),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.inbound),
+                                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable scratch.visited),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.stack)
+                            );
+                            release_dynamic_graph_scratch(move scratch);
+                            status
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_plan_closure_with_scratch(
+        plan: @ValidatedBuildPlan,
+        plan_buffers: @DynamicPlanBuffers,
+        dep_count: u64,
+        sorted_packages: @mutable [|dep_graph|::PackageKeyDigest],
+        sorted_edges: @mutable [|dep_graph|::PackageDependencyEdge],
+        offsets: @mutable [u64],
+        targets: @mutable [u64],
+        inbound: @mutable [u64],
+        visited: @mutable [bool8],
+        stack: @mutable [u64]
+    ) -> u8
+        requires dep_count < 0x7FFF_FFFF_FFFF_FFFFu64 {
+        let resolved_view: @[ResolvedDependencyPlan] = |dynamic_buffer|::as_slice::<ResolvedDependencyPlan>(@plan_buffers.resolved_dependencies);
+        let pool_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@plan_buffers.normalized_pool);
+        transition dep_count > resolved_view.length || plan.normalized_pool_len > pool_view.length || sorted_packages.length < dep_count + 1u64
+                || sorted_edges.length < dep_count || offsets.length < dep_count + 2u64 || targets.length < dep_count || inbound.length < dep_count + 1u64
+                || visited.length < dep_count + 1u64 || stack.length < dep_count + 1u64 {
+            true -> PLAN_ERR_CAPACITY_EXCEEDED,
+            false -> {
+                sorted_packages[0u64] = plan.root_package_digest;
+                let raw_pkg_count: u64 = collect_raw_packages(resolved_view, dep_count, sorted_packages, 1u64, 0u64);
+                let pkg_count: u64 = sort_dedup_digests_heapsort(sorted_packages, raw_pkg_count);
+                let edge_count: u64 = collect_raw_edges(plan.root_package_digest, resolved_view, dep_count, sorted_edges, 0u64, 0u64);
+                sort_edges_heapsort(sorted_edges, @pool_view[0u64..plan.normalized_pool_len], edge_count);
+                let closure_code: u8 = |dep_graph|::validate_canonical_closure(
+                    @plan.root_package_digest,
+                    plan.declaration_kind,
+                    @sorted_packages[0u64..pkg_count],
+                    @sorted_edges[0u64..edge_count],
+                    @pool_view[0u64..plan.normalized_pool_len],
+                    offsets,
+                    targets,
+                    inbound,
+                    visited,
+                    stack
+                );
+                match closure_code {
+                    |dep_graph|::CLOSURE_OK -> PLAN_OK,
+                    |dep_graph|::CLOSURE_ERR_CYCLE -> PLAN_ERR_DEPENDENCY_CYCLE,
+                    |dep_graph|::CLOSURE_ERR_WORKSPACE_ROOT -> PLAN_ERR_WORKSPACE_NO_PRODUCT,
+                    _ -> PLAN_ERR_CLOSURE_INVALID
+                }
             }
         }
     }
@@ -1821,15 +2377,16 @@ machine validate_plan_closure(
         pkg_count: u64,
         dep_index: u64
     ) -> u64
+        requires limit <= 0x7FFF_FFFF_FFFF_FFFFu64
         requires limit <= deps.length && dep_index <= limit && pkg_count <= out_packages.length
-        requires limit <= MAX_MANIFEST_DEPS && out_packages.length == MAX_DIRECT_PACKAGES && pkg_count <= dep_index + 1u64
-        ensures result <= MAX_DIRECT_PACKAGES
+        requires out_packages.length >= limit + 1u64 && pkg_count <= dep_index + 1u64
+        ensures result <= out_packages.length
         terminates by limit - dep_index {
         transition dep_index < limit {
             false -> pkg_count,
             true -> {
                 let row: ResolvedDependencyPlan = deps[dep_index];
-                transition row.purpose == |build_decls|::PURPOSE_PRODUCT && pkg_count < MAX_DIRECT_PACKAGES {
+                transition row.purpose == |build_decls|::PURPOSE_PRODUCT && pkg_count < out_packages.length {
                     true -> {
                         out_packages[pkg_count] = row.package_digest;
                         collect_raw_packages(deps, limit, out_packages, pkg_count + 1u64, dep_index + 1u64)
@@ -1849,14 +2406,14 @@ machine validate_plan_closure(
         dep_index: u64
     ) -> u64
         requires limit <= deps.length && dep_index <= limit && edge_count <= dep_index
-        requires limit <= MAX_MANIFEST_DEPS && out_edges.length == MAX_MANIFEST_DEPS
-        ensures result <= MAX_MANIFEST_DEPS
+        requires out_edges.length >= limit
+        ensures result <= out_edges.length
         terminates by limit - dep_index {
         transition dep_index < limit {
             false -> edge_count,
             true -> {
                 let row: ResolvedDependencyPlan = deps[dep_index];
-                transition row.purpose == |build_decls|::PURPOSE_PRODUCT && edge_count < MAX_MANIFEST_DEPS {
+                transition row.purpose == |build_decls|::PURPOSE_PRODUCT && edge_count < out_edges.length {
                     true -> {
                         out_edges[edge_count] = |dep_graph|::PackageDependencyEdge {
                             requester: root_digest,
@@ -1992,16 +2549,197 @@ public machine plan_package_graph_slices(
     }
 }
 
-// Multi-package graph validation (catches transitive cycles, unreachable nodes,
-// and non-canonical aliases via canonical `validate_canonical_closure`).
+machine allocate_dynamic_graph_scratch(
+    pkg_cap: u64,
+    edge_cap: u64,
+    off_cap: u64
+) -> DynamicGraphScratchOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<|dep_graph|::PackageKeyDigest>(pkg_cap) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DynamicGraphScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as sp_buf } -> allocate_edges(sp_buf, pkg_cap, edge_cap, off_cap)
+    }
+
+    machine allocate_edges(
+        sp_buf: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageKeyDigest>,
+        pkg_cap: u64,
+        edge_cap: u64,
+        off_cap: u64
+    ) -> DynamicGraphScratchOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dynamic_buffer|::allocate::<|dep_graph|::PackageDependencyEdge>(edge_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|dep_graph|::PackageKeyDigest>(move sp_buf);
+                DynamicGraphScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as se_buf } -> allocate_offsets(sp_buf, se_buf, pkg_cap, edge_cap, off_cap)
+        }
+    }
+
+    machine allocate_offsets(
+        sp_buf: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageKeyDigest>,
+        se_buf: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageDependencyEdge>,
+        pkg_cap: u64,
+        edge_cap: u64,
+        off_cap: u64
+    ) -> DynamicGraphScratchOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dynamic_buffer|::allocate::<u64>(off_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|dep_graph|::PackageDependencyEdge>(move se_buf);
+                |dynamic_buffer|::release::<|dep_graph|::PackageKeyDigest>(move sp_buf);
+                DynamicGraphScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as off_buf } -> allocate_targets(sp_buf, se_buf, off_buf, pkg_cap, edge_cap)
+        }
+    }
+
+    machine allocate_targets(
+        sp_buf: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageKeyDigest>,
+        se_buf: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageDependencyEdge>,
+        off_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        pkg_cap: u64,
+        edge_cap: u64
+    ) -> DynamicGraphScratchOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dynamic_buffer|::allocate::<u64>(edge_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u64>(move off_buf);
+                |dynamic_buffer|::release::<|dep_graph|::PackageDependencyEdge>(move se_buf);
+                |dynamic_buffer|::release::<|dep_graph|::PackageKeyDigest>(move sp_buf);
+                DynamicGraphScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as tgt_buf } -> allocate_inbound(sp_buf, se_buf, off_buf, tgt_buf, pkg_cap)
+        }
+    }
+
+    machine allocate_inbound(
+        sp_buf: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageKeyDigest>,
+        se_buf: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageDependencyEdge>,
+        off_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        tgt_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        pkg_cap: u64
+    ) -> DynamicGraphScratchOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dynamic_buffer|::allocate::<u64>(pkg_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u64>(move tgt_buf);
+                |dynamic_buffer|::release::<u64>(move off_buf);
+                |dynamic_buffer|::release::<|dep_graph|::PackageDependencyEdge>(move se_buf);
+                |dynamic_buffer|::release::<|dep_graph|::PackageKeyDigest>(move sp_buf);
+                DynamicGraphScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as inb_buf } -> allocate_visited(sp_buf, se_buf, off_buf, tgt_buf, inb_buf, pkg_cap)
+        }
+    }
+
+    machine allocate_visited(
+        sp_buf: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageKeyDigest>,
+        se_buf: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageDependencyEdge>,
+        off_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        tgt_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        inb_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        pkg_cap: u64
+    ) -> DynamicGraphScratchOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dynamic_buffer|::allocate::<bool8>(pkg_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u64>(move inb_buf);
+                |dynamic_buffer|::release::<u64>(move tgt_buf);
+                |dynamic_buffer|::release::<u64>(move off_buf);
+                |dynamic_buffer|::release::<|dep_graph|::PackageDependencyEdge>(move se_buf);
+                |dynamic_buffer|::release::<|dep_graph|::PackageKeyDigest>(move sp_buf);
+                DynamicGraphScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as vis_buf } -> allocate_stack(sp_buf, se_buf, off_buf, tgt_buf, inb_buf, vis_buf, pkg_cap)
+        }
+    }
+
+    machine allocate_stack(
+        sp_buf: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageKeyDigest>,
+        se_buf: |dynamic_buffer|::DynamicBuffer<|dep_graph|::PackageDependencyEdge>,
+        off_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        tgt_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        inb_buf: |dynamic_buffer|::DynamicBuffer<u64>,
+        vis_buf: |dynamic_buffer|::DynamicBuffer<bool8>,
+        pkg_cap: u64
+    ) -> DynamicGraphScratchOutcome
+        reaches |vm|::OsPageMemory {
+        transition |dynamic_buffer|::allocate::<u64>(pkg_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<bool8>(move vis_buf);
+                |dynamic_buffer|::release::<u64>(move inb_buf);
+                |dynamic_buffer|::release::<u64>(move tgt_buf);
+                |dynamic_buffer|::release::<u64>(move off_buf);
+                |dynamic_buffer|::release::<|dep_graph|::PackageDependencyEdge>(move se_buf);
+                |dynamic_buffer|::release::<|dep_graph|::PackageKeyDigest>(move sp_buf);
+                DynamicGraphScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as stk_buf } ->
+                DynamicGraphScratchOutcome::Ok {
+                    scratch: DynamicGraphScratch {
+                        sorted_packages: move sp_buf,
+                        sorted_edges: move se_buf,
+                        offsets: move off_buf,
+                        targets: move tgt_buf,
+                        inbound: move inb_buf,
+                        visited: move vis_buf,
+                        stack: move stk_buf
+                    }
+                }
+        }
+    }
+}
+
+machine size_dynamic_graph_scratch(
+    scratch: @mutable DynamicGraphScratch,
+    pkg_cap: u64,
+    edge_cap: u64,
+    off_cap: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition !|dynamic_buffer|::resize_zeroed_in_place::<|dep_graph|::PackageKeyDigest>(@mutable scratch.sorted_packages, pkg_cap) {
+        true -> false,
+        false -> {
+            transition !|dynamic_buffer|::resize_zeroed_in_place::<|dep_graph|::PackageDependencyEdge>(@mutable scratch.sorted_edges, edge_cap) {
+                true -> false,
+                false -> {
+                    transition !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.offsets, off_cap) {
+                        true -> false,
+                        false -> {
+                            transition !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.targets, edge_cap) {
+                                true -> false,
+                                false -> {
+                                    transition !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.inbound, pkg_cap) {
+                                        true -> false,
+                                        false -> {
+                                            transition !|dynamic_buffer|::resize_zeroed_in_place::<bool8>(@mutable scratch.visited, pkg_cap) {
+                                                true -> false,
+                                                false -> |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.stack, pkg_cap)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Multi-package graph validation backed by growable `DynamicBuffer<T>`
+// scratch — zero fixed package/edge caps.
 public machine plan_package_graph(
     root_role: u8,
     package_digests: @[|dep_graph|::PackageKeyDigest],
     root_package_index: u64,
     graph_edges: @[GraphEdgeInput],
     alias_pool: @[u8]
-) -> GraphPlanOutcome {
-    transition package_digests.length == 0u64 || package_digests.length > MAX_GRAPH_PACKAGES || graph_edges.length > MAX_GRAPH_EDGES || root_package_index >= package_digests.length {
+) -> GraphPlanOutcome
+    reaches |vm|::OsPageMemory {
+    transition package_digests.length == 0u64 || package_digests.length == 18446744073709551615u64 || root_package_index >= package_digests.length {
         true ->
             GraphPlanOutcome {
                 status: PLAN_ERR_CAPACITY_EXCEEDED,
@@ -2010,27 +2748,48 @@ public machine plan_package_graph(
                 edge_count: graph_edges.length
             },
         false -> {
-            mutable sorted_packages: [|dep_graph|::PackageKeyDigest; MAX_GRAPH_PACKAGES];
-            mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; MAX_GRAPH_EDGES];
-            mutable offsets: [u64; MAX_GRAPH_PACKAGES + 1u64];
-            mutable targets: [u64; MAX_GRAPH_EDGES];
-            mutable inbound: [u64; MAX_GRAPH_PACKAGES];
-            mutable visited: [bool8; MAX_GRAPH_PACKAGES];
-            mutable stack: [u64; MAX_GRAPH_PACKAGES];
-            plan_package_graph_slices(
-                root_role,
-                package_digests,
-                root_package_index,
-                graph_edges,
-                alias_pool,
-                @mutable sorted_packages[..],
-                @mutable sorted_edges[..],
-                @mutable offsets[..],
-                @mutable targets[..],
-                @mutable inbound[..],
-                @mutable visited[..],
-                @mutable stack[..]
-            )
+            let pkg_cap: u64 = package_digests.length;
+            let off_cap: u64 = pkg_cap + 1u64;
+            let edge_cap: u64 = match graph_edges.length > 0u64 {
+                true -> graph_edges.length,
+                false -> 1u64
+            };
+            let fail_outcome: GraphPlanOutcome = GraphPlanOutcome {
+                status: PLAN_ERR_CAPACITY_EXCEEDED,
+                closure_code: |dep_graph|::CLOSURE_ERR_SCRATCH_TOO_SMALL,
+                package_count: package_digests.length,
+                edge_count: graph_edges.length
+            };
+            transition allocate_dynamic_graph_scratch(pkg_cap, edge_cap, off_cap) {
+                DynamicGraphScratchOutcome::Failed -> fail_outcome,
+                DynamicGraphScratchOutcome::Ok { scratch as initial_scratch } -> {
+                    mutable scratch: DynamicGraphScratch = move initial_scratch;
+                    transition size_dynamic_graph_scratch(@mutable scratch, pkg_cap, edge_cap, off_cap) {
+                        false -> {
+                            release_dynamic_graph_scratch(move scratch);
+                            fail_outcome
+                        },
+                        true -> {
+                            let outcome: GraphPlanOutcome = plan_package_graph_slices(
+                                root_role,
+                                package_digests,
+                                root_package_index,
+                                graph_edges,
+                                alias_pool,
+                                |dynamic_buffer|::as_mut_slice::<|dep_graph|::PackageKeyDigest>(@mutable scratch.sorted_packages),
+                                |dynamic_buffer|::as_mut_slice::<|dep_graph|::PackageDependencyEdge>(@mutable scratch.sorted_edges),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.offsets),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.targets),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.inbound),
+                                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable scratch.visited),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.stack)
+                            );
+                            release_dynamic_graph_scratch(move scratch);
+                            outcome
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -2130,15 +2889,16 @@ data DecodedSettings [copy] {
 
 machine decode_manifest_settings(
     manifest: @ParsedBuildManifest,
+    manifest_text: @[u8],
     disable_all: bool8
 ) -> DecodedSettings
-    requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES {
+    requires manifest.text_len <= manifest_text.length {
     mutable settings: |settings_norm|::EvaluatedBuildSettings = |settings_norm|::evaluated_build_settings_default();
     settings.tests_disabled = manifest.tests_disabled;
     transition {
-        !read_deployment_claim(manifest, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_X86_CLAIM },
-        !read_subsystem(manifest, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_SUBSYSTEM },
-        !read_identifier(manifest, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_IDENTIFIER },
+        !read_deployment_claim(manifest, manifest_text, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_X86_CLAIM },
+        !read_subsystem(manifest, manifest_text, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_SUBSYSTEM },
+        !read_identifier(manifest, manifest_text, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_IDENTIFIER },
         _ -> {
             let limit: |build_config|::ProofWorkDecodeResult = |build_config|::decode_proof_work_limit(
                 manifest.has_proof_terms,
@@ -2156,16 +2916,17 @@ machine decode_manifest_settings(
 
     machine read_deployment_claim(
         manifest: @ParsedBuildManifest,
+        manifest_text: @[u8],
         settings: @mutable |settings_norm|::EvaluatedBuildSettings
     ) -> bool8
-        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES {
+        requires manifest.text_len <= manifest_text.length {
         let span: ManifestTextSpan = manifest.x86_claim_variant;
         transition {
             !manifest.has_x86_claim -> true,
             !span_is_valid(manifest.text_len, span) -> false,
             _ -> {
                 let claim: |build_config|::X86ClaimDecodeResult = |build_config|::decode_x86_deployment_claim(
-                    @manifest.text_pool[span.offset..span.offset + span.length],
+                    @manifest_text[span.offset..span.offset + span.length],
                     false
                 );
                 settings.x86_deployment_claim = claim.claim;
@@ -2176,16 +2937,17 @@ machine decode_manifest_settings(
 
     machine read_subsystem(
         manifest: @ParsedBuildManifest,
+        manifest_text: @[u8],
         settings: @mutable |settings_norm|::EvaluatedBuildSettings
     ) -> bool8
-        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES {
+        requires manifest.text_len <= manifest_text.length {
         let span: ManifestTextSpan = manifest.subsystem_variant;
         transition {
             !manifest.has_subsystem -> !manifest.has_subsystem_unspec_value,
             !span_is_valid(manifest.text_len, span) -> false,
             _ -> {
                 let subsystem: |build_config|::SubsystemDecodeResult = |build_config|::decode_subsystem(
-                    @manifest.text_pool[span.offset..span.offset + span.length],
+                    @manifest_text[span.offset..span.offset + span.length],
                     manifest.has_subsystem_unspec_value,
                     manifest.subsystem_unspec_value
                 );
@@ -2198,9 +2960,10 @@ machine decode_manifest_settings(
 
     machine read_identifier(
         manifest: @ParsedBuildManifest,
+        manifest_text: @[u8],
         settings: @mutable |settings_norm|::EvaluatedBuildSettings
     ) -> bool8
-        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES {
+        requires manifest.text_len <= manifest_text.length {
         let span: ManifestTextSpan = manifest.identifier;
         transition {
             !manifest.has_identifier -> true,
@@ -2208,7 +2971,7 @@ machine decode_manifest_settings(
             _ -> {
                 let identifier: |build_config|::IdentifierDecodeResult = |build_config|::decode_application_identifier(
                     true,
-                    @manifest.text_pool[span.offset..span.offset + span.length]
+                    @manifest_text[span.offset..span.offset + span.length]
                 );
                 settings.has_application_identifier = identifier.has_identifier;
                 settings.application_identifier_len = identifier.len;
@@ -2284,37 +3047,45 @@ machine fail_plan(
 // all `compiler_build` rules and populates `out_plan`.
 public machine plan_build_manifest(
     manifest: @ParsedBuildManifest,
+    manifest_buffers: @DynamicManifestBuffers,
     manifest_relative_path: @[u8],
     requested_target_name: @[u8],
     request: BuildPlanRequest,
-    out_plan: @mutable ValidatedBuildPlan
-) {
+    out_plan: @mutable ValidatedBuildPlan,
+    plan_buffers: @mutable DynamicPlanBuffers
+)
+    reaches |vm|::OsPageMemory {
     clear_plan_outputs(out_plan);
+    clear_dynamic_plan_buffers(plan_buffers);
     out_plan.product_kind = PRODUCT_KIND_NONE;
     out_plan.selected_target_profile = |target_prof|::PROFILE_NONE;
     out_plan.test_group_count = manifest.test_group_count;
 
     // 1. Fail closed on parser/extractor-flagged malformed constructs or capacity overflow.
     transition {
-        manifest.has_capacity_overflow || manifest.authored_binding_count > MAX_AUTHORED_BINDINGS -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
+        manifest.has_capacity_overflow -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
         manifest.has_malformed_statement -> fail_plan(out_plan, PLAN_ERR_SYNTAX_OR_MALFORMED),
         manifest.has_invalid_product_kind -> fail_plan(out_plan, PLAN_ERR_INVALID_PRODUCT_KIND),
         manifest.has_invalid_dependency -> fail_plan(out_plan, PLAN_ERR_INVALID_DEPENDENCY_SOURCE),
         manifest.has_invalid_bound_target -> fail_plan(out_plan, PLAN_ERR_INVALID_TARGET),
         manifest.has_invalid_root_slot -> fail_plan(out_plan, PLAN_ERR_INVALID_ROOT_SLOT),
         manifest.has_invalid_optimization -> fail_plan(out_plan, PLAN_ERR_INVALID_OPTIMIZATION),
-        manifest.text_len > MAX_MANIFEST_TEXT_BYTES || manifest.dependency_count > MAX_MANIFEST_DEPS -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
-        _ -> continue_stage_selection(manifest, manifest_relative_path, requested_target_name, request, out_plan)
+        manifest.text_len > 0x7FFF_FFFF_FFFF_FFFFu64 || manifest.text_len > |dynamic_buffer|::as_slice::<u8>(@manifest_buffers.text_pool).length ->
+            fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
+        _ -> continue_stage_selection(manifest, manifest_buffers, manifest_relative_path, requested_target_name, request, out_plan, plan_buffers)
     }
 
     machine continue_stage_selection(
         manifest: @ParsedBuildManifest,
+        manifest_buffers: @DynamicManifestBuffers,
         manifest_relative_path: @[u8],
         requested_target_name: @[u8],
         request: BuildPlanRequest,
-        out_plan: @mutable ValidatedBuildPlan
+        out_plan: @mutable ValidatedBuildPlan,
+        plan_buffers: @mutable DynamicPlanBuffers
     )
-        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS {
+        requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
+        reaches |vm|::OsPageMemory {
         let stage: SelectedStage = select_stage(manifest_entries(manifest), manifest_relative_path, requested_target_name, request);
         out_plan.stage_selection = stage.stage_selection;
         out_plan.selected_target_profile = stage.selected_target_profile;
@@ -2328,14 +3099,14 @@ public machine plan_build_manifest(
                     manifest.product_count != 0u64 || manifest.bound_profiles_mask != 0u16 || manifest.dependency_count != 0u64 || manifest.test_group_count != 0 ->
                         fail_plan(out_plan, PLAN_ERR_SYNTAX_OR_MALFORMED),
                     _ -> {
-                        let stored_entry: TextAppendResult = append_plan_text(out_plan, manifest_relative_path);
+                        let stored_entry: TextAppendResult = append_plan_text(out_plan, plan_buffers, manifest_relative_path);
                         transition stored_entry.ok {
                             false -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
                             true -> {
                                 out_plan.product_kind = PRODUCT_KIND_APPLICATION;
                                 out_plan.declaration_kind = |build_decls|::BUILD_DECL_APPLICATION;
                                 out_plan.entry_path = stored_entry.span;
-                                continue_targets_and_settings(manifest, manifest_relative_path, request, out_plan)
+                                continue_targets_and_settings(manifest, manifest_buffers, manifest_relative_path, request, out_plan, plan_buffers)
                             }
                         }
                     }
@@ -2346,86 +3117,66 @@ public machine plan_build_manifest(
             manifest.product_kind == PRODUCT_KIND_WORKSPACE -> fail_plan(out_plan, PLAN_ERR_WORKSPACE_NO_PRODUCT),
             manifest.product_kind == PRODUCT_KIND_NONE || manifest.product_kind > PRODUCT_KIND_INTERPRETED_BUILD ->
                 fail_plan(out_plan, PLAN_ERR_INVALID_PRODUCT_KIND),
-            _ -> continue_product_and_root(manifest, manifest_relative_path, request, out_plan)
+            _ -> continue_product_and_root(manifest, manifest_buffers, manifest_relative_path, request, out_plan, plan_buffers)
         }
     }
 
     machine continue_product_and_root(
         manifest: @ParsedBuildManifest,
+        manifest_buffers: @DynamicManifestBuffers,
         manifest_relative_path: @[u8],
         request: BuildPlanRequest,
-        out_plan: @mutable ValidatedBuildPlan
+        out_plan: @mutable ValidatedBuildPlan,
+        plan_buffers: @mutable DynamicPlanBuffers
     )
-        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS {
-        // 3. Validate product name / interpreted-build entry and `package_root`.
-        out_plan.product_kind = manifest.product_kind;
-        out_plan.declaration_kind = match {
-            manifest.product_kind == PRODUCT_KIND_PACKAGE -> |build_decls|::BUILD_DECL_PACKAGE,
-            manifest.product_kind == PRODUCT_KIND_APPLICATION -> |build_decls|::BUILD_DECL_APPLICATION,
-            manifest.product_kind == PRODUCT_KIND_SHARED_LIBRARY -> |build_decls|::BUILD_DECL_SHARED_LIBRARY,
-            manifest.product_kind == PRODUCT_KIND_WORKSPACE -> |build_decls|::BUILD_DECL_WORKSPACE,
-            _ -> |build_decls|::BUILD_DECL_PACKAGE
-        };
-        let product_valid_status: u8 = match manifest.product_kind == PRODUCT_KIND_INTERPRETED_BUILD {
-            true ->
-                match span_is_valid(manifest.text_len, manifest.entry_path) {
-                    false -> PLAN_ERR_INVALID_ENTRY_PATH,
-                    true -> {
-                        let entry_bytes: @[u8] = @manifest.text_pool[manifest.entry_path.offset..manifest.entry_path.offset + manifest.entry_path.length];
-                        match |build_decls|::build_entry_is_valid(entry_bytes) && |portable_paths|::validate_canonical_relative_path(entry_bytes) == |portable_paths|::PATH_OK {
+        requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
+        reaches |vm|::OsPageMemory {
+        let manifest_text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@manifest_buffers.text_pool);
+        transition manifest.text_len > manifest_text.length {
+            true -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
+            false -> {
+                // 3. Validate product name / interpreted-build entry and `package_root`.
+                out_plan.product_kind = manifest.product_kind;
+                out_plan.declaration_kind = match {
+                    manifest.product_kind == PRODUCT_KIND_PACKAGE -> |build_decls|::BUILD_DECL_PACKAGE,
+                    manifest.product_kind == PRODUCT_KIND_APPLICATION -> |build_decls|::BUILD_DECL_APPLICATION,
+                    manifest.product_kind == PRODUCT_KIND_SHARED_LIBRARY -> |build_decls|::BUILD_DECL_SHARED_LIBRARY,
+                    manifest.product_kind == PRODUCT_KIND_WORKSPACE -> |build_decls|::BUILD_DECL_WORKSPACE,
+                    _ -> |build_decls|::BUILD_DECL_PACKAGE
+                };
+                let product_valid_status: u8 = match manifest.product_kind == PRODUCT_KIND_INTERPRETED_BUILD {
+                    true ->
+                        match span_is_valid(manifest.text_len, manifest.entry_path) {
                             false -> PLAN_ERR_INVALID_ENTRY_PATH,
                             true -> {
-                                let stored_entry: TextAppendResult = append_plan_text(out_plan, entry_bytes);
-                                match stored_entry.ok {
+                                let entry_bytes: @[u8] = @manifest_text[manifest.entry_path.offset..manifest.entry_path.offset + manifest.entry_path.length];
+                                match |build_decls|::build_entry_is_valid(entry_bytes) && |portable_paths|::validate_canonical_relative_path(entry_bytes) == |portable_paths|::PATH_OK {
+                                    false -> PLAN_ERR_INVALID_ENTRY_PATH,
                                     true -> {
-                                        out_plan.entry_path = stored_entry.span;
-                                        PLAN_OK
-                                    },
-                                    false -> PLAN_ERR_CAPACITY_EXCEEDED
+                                        let stored_entry: TextAppendResult = append_plan_text(out_plan, plan_buffers, entry_bytes);
+                                        match stored_entry.ok {
+                                            true -> {
+                                                out_plan.entry_path = stored_entry.span;
+                                                PLAN_OK
+                                            },
+                                            false -> PLAN_ERR_CAPACITY_EXCEEDED
+                                        }
+                                    }
                                 }
                             }
-                        }
-                    }
-                },
-            false ->
-                match span_is_valid(manifest.text_len, manifest.product_name) {
-                    false -> PLAN_ERR_INVALID_PRODUCT_NAME,
-                    true -> {
-                        let name_bytes: @[u8] = @manifest.text_pool[manifest.product_name.offset..manifest.product_name.offset + manifest.product_name.length];
-                        match |build_decls|::project_name_is_valid(name_bytes) {
+                        },
+                    false ->
+                        match span_is_valid(manifest.text_len, manifest.product_name) {
                             false -> PLAN_ERR_INVALID_PRODUCT_NAME,
                             true -> {
-                                let stored_name: TextAppendResult = append_plan_text(out_plan, name_bytes);
-                                match stored_name.ok {
+                                let name_bytes: @[u8] = @manifest_text[manifest.product_name.offset..manifest.product_name.offset + manifest.product_name.length];
+                                match |build_decls|::project_name_is_valid(name_bytes) {
+                                    false -> PLAN_ERR_INVALID_PRODUCT_NAME,
                                     true -> {
-                                        out_plan.product_name = stored_name.span;
-                                        PLAN_OK
-                                    },
-                                    false -> PLAN_ERR_CAPACITY_EXCEEDED
-                                }
-                            }
-                        }
-                    }
-                }
-        };
-        transition product_valid_status != PLAN_OK {
-            true -> fail_plan(out_plan, product_valid_status),
-            false -> {
-                let package_root_status: u8 = match manifest.has_package_root {
-                    false -> PLAN_OK,
-                    true ->
-                        match span_is_valid(manifest.text_len, manifest.package_root) {
-                            false -> PLAN_ERR_INVALID_PACKAGE_ROOT,
-                            true -> {
-                                let root_bytes: @[u8] = @manifest.text_pool[manifest.package_root.offset..manifest.package_root.offset + manifest.package_root.length];
-                                match |build_decls|::source_snapshot_relative_is_canonical(root_bytes, false) && |portable_paths|::validate_canonical_relative_path(root_bytes) == |portable_paths|::PATH_OK {
-                                    false -> PLAN_ERR_INVALID_PACKAGE_ROOT,
-                                    true -> {
-                                        let stored_root: TextAppendResult = append_plan_text(out_plan, root_bytes);
-                                        match stored_root.ok {
+                                        let stored_name: TextAppendResult = append_plan_text(out_plan, plan_buffers, name_bytes);
+                                        match stored_name.ok {
                                             true -> {
-                                                out_plan.has_package_root = true;
-                                                out_plan.package_root = stored_root.span;
+                                                out_plan.product_name = stored_name.span;
                                                 PLAN_OK
                                             },
                                             false -> PLAN_ERR_CAPACITY_EXCEEDED
@@ -2435,9 +3186,38 @@ public machine plan_build_manifest(
                             }
                         }
                 };
-                transition package_root_status != PLAN_OK {
-                    true -> fail_plan(out_plan, package_root_status),
-                    false -> continue_targets_and_settings(manifest, manifest_relative_path, request, out_plan)
+                transition product_valid_status != PLAN_OK {
+                    true -> fail_plan(out_plan, product_valid_status),
+                    false -> {
+                        let package_root_status: u8 = match manifest.has_package_root {
+                            false -> PLAN_OK,
+                            true ->
+                                match span_is_valid(manifest.text_len, manifest.package_root) {
+                                    false -> PLAN_ERR_INVALID_PACKAGE_ROOT,
+                                    true -> {
+                                        let root_bytes: @[u8] = @manifest_text[manifest.package_root.offset..manifest.package_root.offset + manifest.package_root.length];
+                                        match |build_decls|::source_snapshot_relative_is_canonical(root_bytes, false) && |portable_paths|::validate_canonical_relative_path(root_bytes) == |portable_paths|::PATH_OK {
+                                            false -> PLAN_ERR_INVALID_PACKAGE_ROOT,
+                                            true -> {
+                                                let stored_root: TextAppendResult = append_plan_text(out_plan, plan_buffers, root_bytes);
+                                                match stored_root.ok {
+                                                    true -> {
+                                                        out_plan.has_package_root = true;
+                                                        out_plan.package_root = stored_root.span;
+                                                        PLAN_OK
+                                                    },
+                                                    false -> PLAN_ERR_CAPACITY_EXCEEDED
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        };
+                        transition package_root_status != PLAN_OK {
+                            true -> fail_plan(out_plan, package_root_status),
+                            false -> continue_targets_and_settings(manifest, manifest_buffers, manifest_relative_path, request, out_plan, plan_buffers)
+                        }
+                    }
                 }
             }
         }
@@ -2445,17 +3225,23 @@ public machine plan_build_manifest(
 
     machine continue_targets_and_settings(
         manifest: @ParsedBuildManifest,
+        manifest_buffers: @DynamicManifestBuffers,
         manifest_relative_path: @[u8],
         request: BuildPlanRequest,
-        out_plan: @mutable ValidatedBuildPlan
+        out_plan: @mutable ValidatedBuildPlan,
+        plan_buffers: @mutable DynamicPlanBuffers
     )
-        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS {
+        requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
+        reaches |vm|::OsPageMemory {
         // 4. Target profile validation & CheckedProduct target partitioning.
         let chosen_profile: u8 = out_plan.selected_target_profile;
         let default_slot: |target_prof|::EntrySlotInfo = out_plan.default_main_slot;
         let bind_main: bool8 = default_slot.exists;
+        let manifest_text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@manifest_buffers.text_pool);
         transition {
-            !select_product_entries(manifest, out_plan, chosen_profile, bind_main) -> fail_plan(out_plan, PLAN_ERR_INVALID_ROOT_SLOT),
+            manifest.text_len > manifest_text.length -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
+            !select_product_entries(manifest, manifest_buffers, out_plan, plan_buffers, chosen_profile, bind_main) ->
+                fail_plan(out_plan, PLAN_ERR_INVALID_ROOT_SLOT),
             _ -> {
                 let requested_mask: u16 = |checked_prod|::target_profile_bit(chosen_profile);
                 let bound_mask: u16 = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(default_slot.owner);
@@ -2463,12 +3249,12 @@ public machine plan_build_manifest(
                 let is_app_or_lib: bool8 = out_plan.product_kind == PRODUCT_KIND_APPLICATION || out_plan.product_kind == PRODUCT_KIND_SHARED_LIBRARY;
                 out_plan.target_check_plan = |checked_prod|::plan_checked_targets(stage_deployments_mask, requested_mask, bound_mask, is_app_or_lib);
                 // 5. Commit a complete settings result before validating dependency edges.
-                transition decode_manifest_settings(manifest, request.disable_all_optimizations) {
+                transition decode_manifest_settings(manifest, manifest_text, request.disable_all_optimizations) {
                     DecodedSettings::Invalid { status } -> fail_plan(out_plan, status),
                     DecodedSettings::Ready { settings, report_request } -> {
                         out_plan.evaluated_settings = settings;
                         out_plan.optimization_report_request = report_request;
-                        continue_dependencies_and_owner(manifest, manifest_relative_path, request, out_plan)
+                        continue_dependencies_and_owner(manifest, manifest_buffers, manifest_relative_path, request, out_plan, plan_buffers)
                     }
                 }
             }
@@ -2477,20 +3263,33 @@ public machine plan_build_manifest(
 
     machine continue_dependencies_and_owner(
         manifest: @ParsedBuildManifest,
+        manifest_buffers: @DynamicManifestBuffers,
         manifest_relative_path: @[u8],
         request: BuildPlanRequest,
-        out_plan: @mutable ValidatedBuildPlan
+        out_plan: @mutable ValidatedBuildPlan,
+        plan_buffers: @mutable DynamicPlanBuffers
     )
-        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES && manifest.dependency_count <= MAX_MANIFEST_DEPS {
+        requires manifest.text_len <= 0x7FFF_FFFF_FFFF_FFFFu64
+        reaches |vm|::OsPageMemory {
         // 6. Derive root identity & anonymous owner digest, normalize dependencies, and check closure.
         let base_dir: @[u8] = manifest_directory_slice(manifest_relative_path);
         out_plan.root_package_digest = derive_package_identity("OMEGA-ROOT-PACKAGE-V1\0", manifest_relative_path);
         mutable buckets: AliasBuckets;
-        let dep_status: u8 = resolve_manifest_dependencies(manifest, base_dir, request.base_directory_depth, out_plan, 0, @mutable buckets, 0);
+        let dep_status: u8 = resolve_manifest_dependencies(
+            manifest,
+            manifest_buffers,
+            base_dir,
+            request.base_directory_depth,
+            out_plan,
+            plan_buffers,
+            0,
+            @mutable buckets,
+            0
+        );
         transition dep_status != PLAN_OK {
             true -> fail_plan(out_plan, dep_status),
             false -> {
-                let closure_status: u8 = validate_plan_closure(out_plan);
+                let closure_status: u8 = validate_plan_closure(out_plan, plan_buffers);
                 transition closure_status != PLAN_OK {
                     true -> fail_plan(out_plan, closure_status),
                     false -> {

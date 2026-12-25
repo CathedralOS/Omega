@@ -1,6 +1,7 @@
 // Adapter for BuildBindingOperations.prepare and bind. The interpreter
 // provides the original receiver separately from the evaluated arguments.
 // A value copied into a different root is not that receiver.
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/instructions/values.omg;
@@ -44,9 +45,11 @@ public machine refuse(
 
 public machine respond(
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     invocation: u64,
     vm: @|storage|::InterpreterState
-) -> |requests|::Response {
+) -> |requests|::Response
+    reaches |os_vm|::OsPageMemory {
     let call: |requests|::Pending = vm.waiting.call;
     transition {
         !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.receiver_root != host.original.root -> refuse(),
@@ -60,7 +63,7 @@ public machine respond(
                 operation_id: call.site.operation_id,
                 boundary_id: call.site.boundary_id
             };
-            let result: |tickets|::Result = |tickets|::dispatch(host, owner, site, arguments(call, vm));
+            let result: |tickets|::Result = |tickets|::dispatch(host, buffers, owner, site, arguments(call, vm));
             transition result {
                 |tickets|::Result::Ticket { value } -> |requests|::Response::Unsigned { serial: call.serial, value: value },
                 |tickets|::Result::Unit -> |requests|::Response::Unit { serial: call.serial },

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {psi_declaration_encoding}/tags.omg;
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use {omega_interpreter}/engine.omg;
@@ -9,6 +10,7 @@ use reporting/comparison_diagnostic_test.omg as messages;
 
 public trait StreamExpectationTests {
     machine run()
+        reaches |os_vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -43,10 +45,23 @@ machine compare(
     |expectations|::pair(true, expected, 0, run, psi, "", term, reported, 0, native, "", |plan|::TARGET_PROFILE_LINUX_X64, true)
 }
 
+machine with_expectations(
+) -> |streams|::Expectations
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    match |streams|::allocate(16, 64) {
+        |streams|::ExpectationsOutcome::Failed -> {
+            crash Trap;
+        },
+        |streams|::ExpectationsOutcome::Ok { expectations } -> move expectations
+    }
+}
+
 public machine agreement_is_independent_of_expectations()
     satisfies StreamExpectationTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable expected: |streams|::Expectations;
+    mutable expected: |streams|::Expectations = with_expectations();
     |streams|::clear(@mutable expected);
     check(|streams|::set(@mutable expected, 0, |streams|::STDOUT, "42"));
     check(compare(@expected, "42", "42", 2) in |diagnostic|::Failure::None);
@@ -62,36 +77,42 @@ public machine agreement_is_independent_of_expectations()
         compare(@expected, "", "42", 2),
         "failed on the Psi interpreter engine: stdout byte 0: expected 0x34, observed end of stream; passed on native; native/Psi comparison differs at stdout byte 0"
     );
+    |streams|::release(move expected);
 }
 
 public machine empty_is_distinct_from_omitted()
     satisfies StreamExpectationTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable expected: |streams|::Expectations;
+    mutable expected: |streams|::Expectations = with_expectations();
     |streams|::clear(@mutable expected);
     check(compare(@expected, "42", "42", 2) in |diagnostic|::Failure::None);
     |messages|::verify(compare(@expected, "42", "43", 2), "native/Psi comparison differs at stdout byte 1");
     check(|streams|::set(@mutable expected, 0, |streams|::STDOUT, ""));
     check(compare(@expected, "", "", 0) in |diagnostic|::Failure::None);
     check(compare(@expected, "42", "42", 2) in |diagnostic|::Failure::Expectations);
+    |streams|::release(move expected);
 }
 
 public machine binary_stderr_uses_only_written_bytes()
     satisfies StreamExpectationTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable expected: |streams|::Expectations;
+    mutable expected: |streams|::Expectations = with_expectations();
     |streams|::clear(@mutable expected);
     let binary: [u8; 3] = [255u8, 0u8, 1u8];
     check(|streams|::set(@mutable expected, 1, |streams|::STDERR, @binary[..2]));
     let run: |engine|::CapturedExecution = |engine|::CapturedExecution { event: |engine|::RunEvent::CompleteUnit, stderr_length: 2, .. };
     check(|expectations|::psi(@expected, 1, run, "", @binary[..]) in |diagnostic|::Failure::None);
     |messages|::verify(|expectations|::psi(@expected, 1, run, "", "xx"), "failed on the Psi interpreter engine: stderr byte 0: expected 0xff, observed 0x78");
+    |streams|::release(move expected);
 }
 
 public machine incomplete_capture_never_matches_a_prefix()
     satisfies StreamExpectationTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable expected: |streams|::Expectations;
+    mutable expected: |streams|::Expectations = with_expectations();
     |streams|::clear(@mutable expected);
     |messages|::verify(
         compare(@expected, "x", "x", 2),
@@ -105,12 +126,14 @@ public machine incomplete_capture_never_matches_a_prefix()
         ..
     };
     check(|expectations|::psi(@expected, 0, full, "", "") in |diagnostic|::Failure::PsiIncomplete);
+    |streams|::release(move expected);
 }
 
 public machine differing_bytes_precede_ambiguous_termination()
     satisfies StreamExpectationTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable expected: |streams|::Expectations;
+    mutable expected: |streams|::Expectations = with_expectations();
     |streams|::clear(@mutable expected);
     let run: |engine|::CapturedExecution = |engine|::CapturedExecution {
         event: |engine|::RunEvent::CompleteUnit,
@@ -131,12 +154,14 @@ public machine differing_bytes_precede_ambiguous_termination()
         |expectations|::pair(true, @expected, 0, run, "42", "", term, 2, 0, "42", "", |plan|::TARGET_PROFILE_LINUX_X64, true),
         "has an incomplete result on the native engine: exit 0 cannot distinguish a normal return from explicit process exit; passed on Psi interpreter; native/Psi comparison unavailable because the host cannot distinguish the exact termination"
     );
+    |streams|::release(move expected);
 }
 
 public machine both_engines_keep_independent_differences()
     satisfies StreamExpectationTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable expected: |streams|::Expectations;
+    mutable expected: |streams|::Expectations = with_expectations();
     |streams|::clear(@mutable expected);
     check(|streams|::set(@mutable expected, 0, |streams|::STDOUT, ""));
     check(|streams|::set(@mutable expected, 0, |streams|::STDERR, "a"));
@@ -165,7 +190,8 @@ public machine both_engines_keep_independent_differences()
     |messages|::verify(
         failure,
         "failed on the Psi interpreter engine: stdout byte 0: expected end of stream, observed 0x00; stderr byte 0: expected 0x61, observed end of stream; failed on the native engine: stdout byte 0: expected end of stream, observed 0x78; stderr byte 0: expected 0x61, observed 0x79"
-    )
+    );
+    |streams|::release(move expected);
 }
 
 machine termination_pair(
@@ -175,8 +201,10 @@ machine termination_pair(
     status: i32,
     psi_bytes: @[u8],
     native_bytes: @[u8]
-) -> |diagnostic|::Failure {
-    mutable expected: |streams|::Expectations;
+) -> |diagnostic|::Failure
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable expected: |streams|::Expectations = with_expectations();
     |streams|::clear(@mutable expected);
     let run: |engine|::CapturedExecution = |engine|::CapturedExecution {
         event: event,
@@ -189,11 +217,28 @@ machine termination_pair(
         status: |assess|::ProcessExitObservation { kind: kind, code_or_signal: status },
         can_exit: can_exit
     };
-    |expectations|::pair(true, @expected, 0, run, psi_bytes, "", term, native_bytes.length, 0, native_bytes, "", |plan|::TARGET_PROFILE_LINUX_X64, true)
+    let failure: |diagnostic|::Failure = |expectations|::pair(
+        true,
+        @expected,
+        0,
+        run,
+        psi_bytes,
+        "",
+        term,
+        native_bytes.length,
+        0,
+        native_bytes,
+        "",
+        |plan|::TARGET_PROFILE_LINUX_X64,
+        true
+    );
+    |streams|::release(move expected);
+    failure
 }
 
 public machine matching_traps_fail_even_when_the_engines_agree()
     satisfies StreamExpectationTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let trap: |engine|::RunEvent = |engine|::RunEvent::Crashed { cause: |tags|::CRASH_CAUSE_TRAP };
     |messages|::verify(
@@ -212,6 +257,7 @@ public machine matching_traps_fail_even_when_the_engines_agree()
 
 public machine exit_presentation_cannot_prove_a_return()
     satisfies StreamExpectationTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     |messages|::verify(
         termination_pair(|engine|::RunEvent::ExternalExit { code: -1i32 }, true, |assess|::EXIT_OBS_EXITED, 255i32, "", ""),
@@ -225,6 +271,7 @@ public machine exit_presentation_cannot_prove_a_return()
 
 public machine abort_and_invalid_events_are_not_traps()
     satisfies StreamExpectationTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let abort: |engine|::RunEvent = |engine|::RunEvent::Crashed { cause: |tags|::CRASH_CAUSE_ABORT };
     |messages|::verify(
@@ -243,8 +290,9 @@ public machine abort_and_invalid_events_are_not_traps()
 
 public machine keep_stream_failures_when_both_engines_trap()
     satisfies StreamExpectationTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable expected: |streams|::Expectations;
+    mutable expected: |streams|::Expectations = with_expectations();
     |streams|::clear(@mutable expected);
     check(|streams|::set(@mutable expected, 0, |streams|::STDOUT, "x"));
     let run: |engine|::CapturedExecution = |engine|::CapturedExecution {
@@ -259,5 +307,6 @@ public machine keep_stream_failures_when_both_engines_trap()
     |messages|::verify(
         |expectations|::pair(true, @expected, 0, run, "", "", term, 0, 0, "", "", |plan|::TARGET_PROFILE_LINUX_X64, true),
         "failed on the Psi interpreter engine: stdout byte 0: expected 0x78, observed end of stream; crashed with Trap; failed on the native engine: stdout byte 0: expected 0x78, observed end of stream; terminated abnormally: signal 4; native/Psi comparison agrees"
-    )
+    );
+    |streams|::release(move expected);
 }

@@ -183,6 +183,27 @@ public machine test_alias_uniqueness_validation(
     bufs.alias_inputs[2u64] = |rec|::AliasInput { has_explicit: false, explicit_alias_id: 0u32 };
     let dup: |rec|::AliasValidationResult = |rec|::validate_alias_uniqueness(@bufs.alias_inputs[..], 3u64, @bufs.selected_names[..], 3u64);
     require_true(dup.status == |rec|::ALIAS_ERR_DUPLICATE && dup.first_occurrence == 1u64 && dup.conflicting_occurrence == 2u64 && dup.dup_alias_id == 20u32);
+
+    // Caller-backed slot-slice variant agrees on both valid and duplicate inputs.
+    mutable slot_scratch: [u16; 32];
+    bufs.alias_inputs[2u64] = |rec|::AliasInput { has_explicit: true, explicit_alias_id: 30u32 };
+    let ok_s: |rec|::AliasValidationResult = |rec|::validate_alias_uniqueness_with_slots(
+        @bufs.alias_inputs[..],
+        3u64,
+        @bufs.selected_names[..],
+        3u64,
+        @mutable slot_scratch[..]
+    );
+    require_true(ok_s.status == |rec|::ALIAS_OK);
+    bufs.alias_inputs[2u64] = |rec|::AliasInput { has_explicit: false, explicit_alias_id: 0u32 };
+    let dup_s: |rec|::AliasValidationResult = |rec|::validate_alias_uniqueness_with_slots(
+        @bufs.alias_inputs[..],
+        3u64,
+        @bufs.selected_names[..],
+        3u64,
+        @mutable slot_scratch[..]
+    );
+    require_true(dup_s.status == |rec|::ALIAS_ERR_DUPLICATE && dup_s.first_occurrence == 1u64 && dup_s.conflicting_occurrence == 2u64 && dup_s.dup_alias_id == 20u32);
 }
 
 // Test 2: Shared diamond custody across Product and Build scopes reconciles cleanly (`reconcile.rs`).

@@ -115,22 +115,25 @@ public machine reset(
 public machine retain_requests(
     result: @mutable Closure,
     host: @|requests|::Host,
+    activation_buffers: @|tickets|::ActivationBuffers,
     application: bool8
 ) {
-    retain_requests_scoped(result, host, application, false)
+    retain_requests_scoped(result, host, activation_buffers, application, false)
 }
 
 public machine retain_child_requests(
     result: @mutable Closure,
     host: @|requests|::Host,
+    activation_buffers: @|tickets|::ActivationBuffers,
     bundled: bool8
 ) {
-    retain_requests_scoped(result, host, false, bundled)
+    retain_requests_scoped(result, host, activation_buffers, false, bundled)
 }
 
 machine retain_requests_scoped(
     result: @mutable Closure,
     host: @|requests|::Host,
+    activation_buffers: @|tickets|::ActivationBuffers,
     application: bool8,
     bundled_child: bool8
 ) {
@@ -151,7 +154,7 @@ machine retain_requests_scoped(
     );
     let pending: bool8 = application && committed != 0 && providers != 0 && providers <= host.roots.providers.length && returned;
     let child_provider_ok: bool8 = !application && committed == 0 && providers != 0 && providers <= host.roots.providers.length && returned;
-    let native_ok: bool8 = natives != 0 && natives <= host.roots.native_rows.length && returned;
+    let native_ok: bool8 = natives != 0 && natives <= |tickets|::native_slice(activation_buffers).length && returned;
     // retain_reach already resolved each option against this issuer.
     // Count every ticket even if two descriptions interned one service.
     let described: u64 = host.roots.descriptions;
@@ -183,7 +186,7 @@ machine retain_requests_scoped(
         providers != 0 && !pending && !child_provider_ok -> ADMISSION_PROVIDER_INVALID,
         natives != 0 && !native_ok -> ADMISSION_NATIVE_INVALID,
         groups != 0 && (!returned || groups > host.roots.groups.length) -> ADMISSION_GROUP_INVALID,
-        host.roots.issued != consumed || consumed > host.roots.pending.length || consumed < committed || consumed_after_commit != accounted ->
+        host.roots.issued != consumed || consumed > |tickets|::pending_slice(activation_buffers).length || consumed < committed || consumed_after_commit != accounted ->
             ADMISSION_TICKET_MISMATCH,
         !reflected && (described != 0 || known != 0 || host.roots.option_count != 0) -> ADMISSION_REFLECTED_INVALID,
         !unsafe_ok -> ADMISSION_UNSAFE_INVALID,
@@ -754,10 +757,12 @@ public machine finish_application<'input>(
     result: @mutable Closure,
     issuer: Issuer<'input>,
     host: @|requests|::Host,
+    activation_buffers: @|tickets|::ActivationBuffers,
     work: @|children|::Workspace,
-    plan: @mutable |planner|::ValidatedBuildPlan
+    plan: @mutable |planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Status {
-    finish(result, issuer, host, work, plan, true, false)
+    finish(result, issuer, host, activation_buffers, work, plan, plan_buffers, true, false)
 }
 
 // Registered tests can use ordinary package imports. Unlike an Application,
@@ -766,11 +771,13 @@ public machine finish_test_package(
     result: @mutable Closure,
     directory: @[u8],
     host: @|requests|::Host,
+    activation_buffers: @|tickets|::ActivationBuffers,
     work: @|children|::Workspace,
-    plan: @mutable |planner|::ValidatedBuildPlan
+    plan: @mutable |planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Status {
     let status: Status = match |paths|::canonical_host_root(directory) {
-        true -> finish(result, Issuer::Local { directory: directory }, host, work, plan, false, false),
+        true -> finish(result, Issuer::Local { directory: directory }, host, activation_buffers, work, plan, plan_buffers, false, false),
         false -> Status::Invalid
     };
     result.status = status;
@@ -783,11 +790,13 @@ public machine finish_checked_package(
     result: @mutable Closure,
     directory: @[u8],
     host: @|requests|::Host,
+    activation_buffers: @|tickets|::ActivationBuffers,
     work: @|children|::Workspace,
-    plan: @mutable |planner|::ValidatedBuildPlan
+    plan: @mutable |planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Status {
     let status: Status = match |paths|::canonical_host_root(directory) {
-        true -> finish(result, Issuer::Local { directory: directory }, host, work, plan, false, true),
+        true -> finish(result, Issuer::Local { directory: directory }, host, activation_buffers, work, plan, plan_buffers, false, true),
         false -> Status::Invalid
     };
     result.status = status;
@@ -798,8 +807,10 @@ machine finish<'input>(
     result: @mutable Closure,
     issuer: Issuer<'input>,
     host: @|requests|::Host,
+    activation_buffers: @|tickets|::ActivationBuffers,
     work: @|children|::Workspace,
     plan: @mutable |planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     application: bool8,
     allow_package_requests: bool8
 ) -> Status {
@@ -814,13 +825,14 @@ machine finish<'input>(
     let start: u64 = plan.product_name.offset;
     let size: u64 = plan.product_name.length;
     let used: u64 = plan.normalized_pool_len;
+    let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
     transition {
         plan.status != |planner|::PLAN_OK || plan.product_kind != kind || plan.dependency_count != work.pending -> Status::Invalid,
-        used > plan.normalized_pool.length || start > used || size > used - start -> Status::Invalid,
+        used > plan_text.length || start > used || size > used - start -> Status::Invalid,
         _ -> {
-            retain_requests(result, host, application);
+            retain_requests(result, host, activation_buffers, application);
             match |ceilings|::capture(@mutable result.ceilings, host) {
-                |ceilings|::Capture::Saved { batch } -> retain(result, @plan.normalized_pool[start..start + size], issuer, host, work, batch),
+                |ceilings|::Capture::Saved { batch } -> retain(result, @plan_text[start..start + size], issuer, host, work, batch),
                 |ceilings|::Capture::Invalid -> {
                     result.status = Status::Invalid;
                 },

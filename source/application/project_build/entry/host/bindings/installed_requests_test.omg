@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg as reg_mod;
 use {lowered_program_names}/lowered_types.omg as published_types;
@@ -30,6 +31,7 @@ public trait InstalledRequestTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
+        reaches |os_vm|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -64,9 +66,10 @@ public machine test_a_query_cannot_bypass_registration_or_binding(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    |installed|::clear(@mutable buffers.session);
+    |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
     |fixtures|::check(|installed|::closed_local_check(@buffers.session));
     buffers.session.call_count = 1;
     |fixtures|::check(!|installed|::closed_local_check(@buffers.session));
@@ -81,18 +84,19 @@ public machine test_a_query_cannot_bypass_registration_or_binding(
     buffers.session.host.roots.provider_count = 1;
     |fixtures|::check(!|installed|::closed_local_check(@buffers.session));
     buffers.session.host.roots.provider_count = 0;
-    |installed|::clear(@mutable buffers.session);
+    |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
 }
 
 public machine test_checked_sites_follow_the_publication_and_expire_between_builds(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     sites(@mutable buffers.companion);
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
-    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.host.site_count == 3 && buffers.session.calls[0].machine_id == 8 && buffers.session.calls[2].machine_id == 9);
     |fixtures|::check(buffers.session.host.sites[0].source in |dependencies|::Source::Path && buffers.session.calls[0].boundary_id == 4);
     |fixtures|::check(buffers.session.host.sites[1].source in |dependencies|::Source::Bundled && buffers.session.calls[1].operation_id == 2);
@@ -100,15 +104,15 @@ public machine test_checked_sites_follow_the_publication_and_expire_between_buil
     let first: u64 = buffers.session.host.registrations.owner.activation_id;
     buffers.session.host.registrations.count = 1;
     buffers.session.host.used = 4;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.host.registrations.count == 0 && buffers.session.host.used == 0);
     buffers.companion.fingerprint[31] = 18;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.fingerprint = fingerprint;
-    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(first != 0 && buffers.session.host.registrations.owner.activation_id != first);
     buffers.companion.count = 0;
-    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.host.registrations.owner.activation_id == 0);
 }
 
@@ -116,6 +120,7 @@ public machine test_root_pairs_share_the_launch_order_but_not_dependency_slots(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     sites(@mutable buffers.companion);
@@ -129,24 +134,24 @@ public machine test_root_pairs_share_the_launch_order_but_not_dependency_slots(
     buffers.companion.roots.rows[0].prepare = |roots|::Site { machine_id: 8, operation_id: 2, boundary_id: 7 };
     buffers.companion.roots.rows[0].bind = |roots|::Site { machine_id: 8, operation_id: 4, boundary_id: 8 };
     // A collision with the second dependency must expose neither prefix.
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == 0 && buffers.session.host.site_count == 0 && buffers.session.last_activation == 0);
     buffers.companion.calls[1].operation_id = 3;
-    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == 5 && buffers.session.host.site_count == 3);
     |fixtures|::check(buffers.session.calls[0].boundary_id == 4 && buffers.session.calls[1].boundary_id == 7);
     |fixtures|::check(buffers.session.calls[2].boundary_id == 5 && buffers.session.calls[3].boundary_id == 8 && buffers.session.calls[4].machine_id == 9);
     |fixtures|::check(buffers.session.host.sites[1].call.operation_id == 3 && buffers.session.host.sites[1].source in |dependencies|::Source::Bundled);
     let first: u64 = buffers.session.last_activation;
     buffers.companion.count = 0;
-    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == 2 && buffers.session.host.site_count == 0);
     |fixtures|::check(buffers.session.host.registrations.owner.activation_id > first);
     |fixtures|::check(buffers.session.calls[0].operation_id == 2 && buffers.session.calls[1].operation_id == 4);
     buffers.session.host.roots.returned = true;
     buffers.session.host.roots.committed = 1;
     buffers.companion.roots.rows[0].request.slot = 0;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(!buffers.session.host.roots.returned && buffers.session.host.roots.committed == 0 && buffers.session.call_count == 0);
 }
 
@@ -154,6 +159,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let atom: u8 = |vocabulary|::UNSAFE_RAW_MEMORY_READ;
@@ -176,7 +182,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     reference.subject.written.end = 28;
     buffers.companion.calls[5] = published(8, 18, |source|::Request::PrepareProductService { occurrence: 3, operand: reference });
     buffers.companion.calls[6] = published(9, 19, |source|::Request::DescribeService { occurrence: 3, service: 3 });
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.calls[6] = published(9, 19, |source|::Request::DescribeProductService { occurrence: 3, operand: reference });
     let subject: u32 = |published|::intern_name(@mutable buffers.companion.providers.names, "Host");
     let implementation: u32 = |published|::intern_name(@mutable buffers.companion.providers.names, "Linux");
@@ -186,7 +192,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     buffers.companion.providers.rows[0].request.provider.name = implementation;
     buffers.companion.providers.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 1, boundary_id: 16 };
     buffers.companion.providers.rows[0].select = |roots|::Site { machine_id: 1, operation_id: 6, boundary_id: 17 };
-    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == 9 && buffers.session.host.site_count == 1);
     |fixtures|::check(buffers.session.calls[0].boundary_id == 16 && buffers.session.calls[5].boundary_id == 17);
     |fixtures|::check(buffers.session.host.sites[0].call.operation_id == 3);
@@ -216,6 +222,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     |fixtures|::check(|selected|::start(
         @buffers.companion,
         @mutable buffers.session.host,
+        @mutable buffers.session_buffers.activation,
         first,
         @buffers.vm.waiting.summary,
         @buffers.tables,
@@ -264,7 +271,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         }
     };
     let result: |engine|::RecordInvocation = |engine|::RecordInvocation { root_id: 2, event: |engine|::RunEvent::CompleteUnit };
-    |fixtures|::check(|dependencies|::complete(@mutable buffers.session.host, result).event in |engine|::RunEvent::CompleteUnit);
+    |fixtures|::check(|dependencies|::complete(@mutable buffers.session.host, @mutable buffers.session_buffers.activation, result).event in |engine|::RunEvent::CompleteUnit);
     |fixtures|::check(buffers.session.host.roots.returned && buffers.session.host.roots.issued == 4 && buffers.session.host.roots.consumed == 4);
     |fixtures|::check(buffers.session.host.roots.enabled_unsafe_atoms.bits == |vocabulary|::unsafe_atom_bit(atom));
     |fixtures|::check(buffers.session.host.roots.provider_count == 1 && buffers.session.host.roots.providers[0].index == 0);
@@ -333,6 +340,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         |selected|::response(
             @buffers.companion,
             @mutable buffers.session.host,
+            @mutable buffers.session_buffers.activation,
             "",
             "",
             @buffers.identities[..0],
@@ -359,6 +367,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     sites(@mutable buffers.companion);
@@ -375,7 +384,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
     query.operand.subject.name = |published|::intern_name(@mutable buffers.companion.service_names, "|app|::Pair::second");
     buffers.companion.calls[1].request = |source|::Request::ProductQuery { query: query };
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
-    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == 3 && buffers.session.host.site_count == 2);
     |fixtures|::check(buffers.session.host.sites[1].source in |dependencies|::Source::Git);
     buffers.session.host.receiver_type = 8;
@@ -396,6 +405,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
     |fixtures|::check(|selected|::start(
         @buffers.companion,
         @mutable buffers.session.host,
+        @mutable buffers.session_buffers.activation,
         first,
         @buffers.vm.waiting.summary,
         @buffers.tables,
@@ -411,6 +421,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
     let paused: |engine|::RecordStart = |selected|::drive(
         @buffers.companion,
         @mutable buffers.session.host,
+        @mutable buffers.session_buffers.activation,
         "",
         "",
         @buffers.identities[..],
@@ -440,6 +451,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         "",
         @buffers.companion,
         @mutable buffers.session,
+        @mutable buffers.session_buffers,
         activation,
         13,
         paused,
@@ -457,9 +469,10 @@ public machine test_a_described_product_must_survive_later_pauses_and_the_final_
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    |installed|::clear(@mutable buffers.session);
+    |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
     let package: u8 = |project|::PRODUCT_VARIANT_PACKAGE;
     let app: u8 = |project|::PRODUCT_VARIANT_APPLICATION;
     let first: |receiver|::Invocation = |receiver|::Invocation::Query { activation: 9, serial: 3, variant: package, length: 4 };
@@ -488,7 +501,7 @@ public machine test_a_described_product_must_survive_later_pauses_and_the_final_
         step: |receiver|::Invocation,
         name: @[u8]
     ) -> |receiver|::Invocation {
-        |receiver|::retain(@mutable state.session, step, name, @mutable state.vm)
+        |receiver|::retain(@mutable state.session, @mutable state.session_buffers, step, name, @mutable state.vm)
     }
 }
 
@@ -496,39 +509,40 @@ public machine test_invalid_last_site_never_installs_a_prefix(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     sites(@mutable buffers.companion);
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
     buffers.companion.refused = true;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.refused = false;
     buffers.companion.calls[2].operation_id = 0;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.calls[2].operation_id = 1;
     buffers.companion.roots.count = 1;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.roots.count = 0;
     buffers.companion.providers.count = 1;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.count = 0;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.count = 3;
     buffers.companion.providers.count = 0;
     buffers.companion.groups.count = 1;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.count = 0;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.groups.count = 0;
     buffers.companion.count = 3;
     buffers.companion.calls[2].request = |source|::Request::PrepareService { occurrence: 1, service: 4 };
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.calls[2].request = |source|::Request::DescribeService { occurrence: 1, service: 4 };
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.calls[2].request = |source|::Request::ExtendReach;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.calls[2].request = |source|::Request::Unsupported;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.last_activation == 0);
 }
 
@@ -536,6 +550,7 @@ public machine test_extra_companion_cannot_install_a_service_on_a_closed_entry(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let published: |publish|::CanonicalPublishResult = |fixtures|::program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
@@ -554,6 +569,7 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     buffers.companion.entry_id = 2;
@@ -578,17 +594,17 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
         operation_id: count + 2,
         boundary_id: count + 2
     };
-    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == count + 2 && buffers.session.host.site_count == registrations);
     let last: |requests|::Site = buffers.session.calls[count - 1];
     |fixtures|::check(|query_sites|::ordinary(@buffers.companion, @buffers.session.calls[..count + 2], last) == count);
     let issued: u64 = buffers.session.last_activation;
     buffers.companion.count = count + 1;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == 0 && buffers.session.host.site_count == 0);
     buffers.companion.count = registrations + 1;
     buffers.companion.calls[registrations].request = |source|::Request::RegisterBundled;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     |fixtures|::check(buffers.session.call_count == 0 && buffers.session.host.site_count == 0 && buffers.session.last_activation == issued);
 
     machine fill(
@@ -625,6 +641,7 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     buffers.companion = |source|::Companions { .. };
@@ -639,9 +656,9 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
         boundary_id: 1,
         request: |source|::Request::ValidateBinding
     };
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.calls[0].request = |source|::Request::FilesystemRequire;
-    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
 
     // Positive twin: ArtifactOnly, InheritNetwork, RegisterBundled, and ValidateDependency install cleanly.
     buffers.companion.count = 4;
@@ -669,7 +686,7 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
         boundary_id: 4,
         request: |source|::Request::ValidateDependency
     };
-    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.session.host.roots.active = true;
     buffers.session.host.roots.owner.invocation = buffers.session.host.registrations.owner.activation_id;
     buffers.session.host.roots.owner.fingerprint = fingerprint;
@@ -776,6 +793,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     buffers.companion = |source|::Companions { .. };
@@ -801,7 +819,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         boundary_id: 3,
         request: |source|::Request::FilesystemFail
     };
-    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.session.host.roots.active = true;
     buffers.session.host.roots.owner.invocation = buffers.session.host.registrations.owner.activation_id;
     buffers.session.host.roots.owner.fingerprint = fingerprint;
@@ -1011,6 +1029,7 @@ public machine test_aud5_boundary_and_representation_pairing(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies InstalledRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     buffers.companion = |source|::Companions { .. };
@@ -1027,11 +1046,11 @@ public machine test_aud5_boundary_and_representation_pairing(
         boundary_id: 1,
         request: |source|::Request::PrepareRepresentation { occurrence: 1u32, operand: empty_op }
     };
-    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 17u8);
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 17u8);
 
     // Negative twin: unpaired PrepareBoundaryAcceptance fails closed (reason 17).
     buffers.companion.calls[0].request = |source|::Request::PrepareBoundaryAcceptance { occurrence: 1u32, operand: empty_op };
-    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 17u8);
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 17u8);
 
     // Positive twin: balanced pairs install cleanly.
     buffers.companion.count = 4;
@@ -1059,14 +1078,14 @@ public machine test_aud5_boundary_and_representation_pairing(
         boundary_id: 4,
         request: |source|::Request::SelectRepresentation { occurrence: 2u32, operand: empty_op }
     };
-    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 0u8);
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 0u8);
 
     // Negative twins: unpaired PrepareServiceAudit and PrepareServiceExclusion fail closed (reason 17).
     buffers.companion.count = 1;
     buffers.companion.calls[0].request = |source|::Request::PrepareServiceAudit { occurrence: 3u32, operand: empty_op };
-    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 17u8);
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 17u8);
     buffers.companion.calls[0].request = |source|::Request::PrepareServiceExclusion { occurrence: 4u32, operand: empty_op };
-    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 17u8);
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 17u8);
 
     // Positive twins: balanced audit and exclusion pairs are tracked cleanly.
     buffers.companion.count = 4;
@@ -1094,5 +1113,5 @@ public machine test_aud5_boundary_and_representation_pairing(
         boundary_id: 4,
         request: |source|::Request::SelectServiceExclusion { occurrence: 4u32, operand: empty_op }
     };
-    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 0u8);
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 0u8);
 }

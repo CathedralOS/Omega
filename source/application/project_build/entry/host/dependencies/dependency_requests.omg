@@ -1,6 +1,7 @@
 // Build's adapter for the source-selected synchronous calls in
 // build/evaluation/host/requests/requests.rs. The embedding supplies sites
 // from the checked entry, never by reading names from a saved artifact.
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use host/bindings/binding_arguments.omg as arguments;
 use host/bindings/binding_requests.omg as bindings;
 use host/native/native_sites.omg as native;
@@ -714,22 +715,25 @@ public machine answer(
 // installed source rows may authorize a request in either adapter.
 machine response(
     host: @mutable Host,
+    buffers: @mutable |tickets|::ActivationBuffers,
     artifact: @[u8],
     vm: @|storage|::InterpreterState
-) -> |requests|::Response {
+) -> |requests|::Response
+    reaches |os_vm|::OsPageMemory {
     let call: |requests|::Pending = vm.waiting.call;
     transition {
         call.result_tag == |tags|::CALL_RESULT_STRUCTURAL -> |requests|::Response::Opaque { reply: answer(host, artifact, vm) },
         !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |bindings|::refuse(),
         _ -> {
             host.last_serial = call.serial;
-            |bindings|::respond(@mutable host.roots, host.registrations.owner.activation_id, vm)
+            |bindings|::respond(@mutable host.roots, buffers, host.registrations.owner.activation_id, vm)
         }
     }
 }
 
 machine complete(
     host: @mutable Host,
+    buffers: @mutable |tickets|::ActivationBuffers,
     invocation: |engine|::RecordInvocation
 ) -> |engine|::RecordInvocation {
     let returned: bool8 = invocation.event in |engine|::RunEvent::CompleteUnit;
@@ -741,7 +745,7 @@ machine complete(
                 fingerprint: host.roots.owner.fingerprint
             };
             let original: bool8 = invocation.root_id == host.roots.original.root && host.receiver_type == host.roots.original.record_type;
-            |tickets|::finish(@mutable host.roots, owner, returned && original) in |tickets|::Completion::Returned
+            |tickets|::finish(@mutable host.roots, buffers, owner, returned && original) in |tickets|::Completion::Returned
         }
     };
     transition returned && accepted {

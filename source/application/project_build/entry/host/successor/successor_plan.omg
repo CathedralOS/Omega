@@ -8,6 +8,7 @@ use host/dependencies/dependency_requests.omg as requests;
 use host/dependencies/staged_children.omg as children;
 use host/dependencies/planned_children.omg as planned;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 
 public data Result [copy] {
@@ -48,17 +49,21 @@ public machine prepare(
     host: @|requests|::Host,
     work: @mutable |children|::Workspace,
     manifest: @mutable |planner|::ParsedBuildManifest,
-    plan: @mutable |planner|::ValidatedBuildPlan
-) -> Result {
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+    plan: @mutable |planner|::ValidatedBuildPlan,
+    plan_buffers: @mutable |planner|::DynamicPlanBuffers
+) -> Result
+    reaches |vm|::OsPageMemory {
     |planner|::manifest_init(manifest);
+    |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
     manifest.free_build_machine_count = roots.free_build_machine_count;
     manifest.free_main_machine_count = roots.free_main_machine_count;
     manifest.declares_build_plan = roots.declares_build_plan;
     manifest.authored_entry = roots.authored_entry;
     manifest.has_malformed_statement = roots.malformed;
     let joined: |children|::Result = match {
-        !completed(host, result) || !|returned|::apply(result, text, manifest) -> |children|::Result::InvalidReturn,
-        _ -> |planned|::apply(host, work, manifest)
+        !completed(host, result) || !|returned|::apply(result, text, manifest, manifest_buffers) -> |children|::Result::InvalidReturn,
+        _ -> |planned|::apply(host, work, manifest, manifest_buffers)
     };
     // Run the planner on refusals too. Its reset retires the previous
     // target's selection and prevents a rejected batch becoming a plan.
@@ -69,7 +74,7 @@ public machine prepare(
             |children|::reset(work);
         }
     };
-    |planner|::plan_build_manifest(manifest, path, target, request, plan);
+    |planner|::plan_build_manifest(manifest, manifest_buffers, path, target, request, plan, plan_buffers);
     transition joined {
         |children|::Result::InvalidReturn -> Result::InvalidReturn,
         |children|::Result::Checked { count } -> {

@@ -278,8 +278,11 @@ public machine test_heapsort_256_targets_and_sorted_closure_lookup(
     // 2. Sorted & unsorted closure membership checks on 256 entries.
     require_true(|prs|::validate_unsafe_dependency_edges(@req256[..], @acc256[..]));
     require_true(|prs|::validate_unsafe_dependency_edges(@acc256[..], @req256[..]));
+    mutable probe_slots: [u16; 512];
+    require_true(|prs|::validate_unsafe_dependency_edges_with_slots(@acc256[..], @req256[..], @mutable probe_slots[..]));
     req256[128u64] = 999999u64;
     require_true(!|prs|::validate_unsafe_dependency_edges(@req256[..], @acc256[..]));
+    require_true(!|prs|::validate_unsafe_dependency_edges_with_slots(@req256[..], @acc256[..], @mutable probe_slots[..]));
 
     // 3. Missing target from lock rejected.
     let miss256: |prs|::TargetSelectionResult = |prs|::select_inspection_targets(@req256[..], true, @acc256[..], false, 0u64, @mutable out256[..]);

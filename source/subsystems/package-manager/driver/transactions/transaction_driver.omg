@@ -794,57 +794,85 @@ machine build_lock_targets_loop(
         false -> true,
         true -> {
             let target_id: u64 = target_ids[target_cursor];
-            mutable src_buf: [u8; 256];
-            let src_len: u64 = encode_minimal_source_closure(target_id, @mutable src_buf[..]);
-            mutable cmp_buf: [u8; 512];
-            let cmp_len: u64 = encode_compilation_section(target_id, package_digest, @mutable cmp_buf[..]);
-            let acc_bytes: @[u8] = "acceptance_schema 81\nrows 0\nend_acceptance\n";
-            mutable dec_buf: [u8; 512];
-            let dec_len: u64 = render_policy_review_document(package_digest, has_baseline, baseline_digest, package_digest, true, @mutable dec_buf[..]);
-            transition src_len == 0u64 || cmp_len == 0u64 || dec_len == 0u64 {
+            let src_off: u64 = pool_writer.len;
+            transition src_off > pool.length {
                 true -> false,
                 false -> {
-                    let src_off: u64 = pool_writer.len;
-                    let src_ok: bool8 = |review_render|::writer_push(pool_writer, pool, @src_buf[0u64..src_len]) == |review_render|::RENDER_OK;
-                    let acc_off: u64 = pool_writer.len;
-                    let acc_ok: bool8 = src_ok && |review_render|::writer_push(pool_writer, pool, acc_bytes) == |review_render|::RENDER_OK;
-                    let cmp_off: u64 = pool_writer.len;
-                    let cmp_ok: bool8 = acc_ok && |review_render|::writer_push(pool_writer, pool, @cmp_buf[0u64..cmp_len]) == |review_render|::RENDER_OK;
-                    let dec_off: u64 = pool_writer.len;
-                    let dec_ok: bool8 = cmp_ok && |review_render|::writer_push(pool_writer, pool, @dec_buf[0u64..dec_len]) == |review_render|::RENDER_OK;
-                    transition !dec_ok {
+                    let src_len: u64 = encode_minimal_source_closure(target_id, @mutable pool[src_off..]);
+                    transition src_len == 0u64 || src_len > pool.length - src_off {
                         true -> false,
                         false -> {
-                            occs_out[target_cursor] = |lfw|::LockOccurrenceWireRecord {
-                                package_index: 0u64,
-                                purpose: |lfw|::PURPOSE_PRODUCT,
-                                execution_target_id: |lfw|::TARGET_NONE,
-                                checked_target_id: target_id,
-                                acceptance_offset: acc_off,
-                                acceptance_length: acc_bytes.length,
-                                compilation_offset: cmp_off,
-                                compilation_length: cmp_len
-                            };
-                            targets_out[target_cursor] = |lfw|::LockTargetWireRecord {
-                                target_id: target_id,
-                                source_offset: src_off,
-                                source_length: src_len,
-                                occurrence_offset: target_cursor,
-                                occurrence_count: 1u64,
-                                decisions_offset: dec_off,
-                                decisions_length: dec_len
-                            };
-                            build_lock_targets_loop(
-                                target_ids,
-                                target_cursor + 1u64,
-                                package_digest,
-                                has_baseline,
-                                baseline_digest,
-                                pool,
-                                pool_writer,
-                                targets_out,
-                                occs_out
-                            )
+                            pool_writer.len = src_off + src_len;
+                            let acc_bytes: @[u8] = "acceptance_schema 81\nrows 0\nend_acceptance\n";
+                            let acc_off: u64 = pool_writer.len;
+                            transition |review_render|::writer_push(pool_writer, pool, acc_bytes) != |review_render|::RENDER_OK {
+                                true -> false,
+                                false -> {
+                                    let cmp_off: u64 = pool_writer.len;
+                                    transition cmp_off > pool.length {
+                                        true -> false,
+                                        false -> {
+                                            let cmp_len: u64 = encode_compilation_section(target_id, package_digest, @mutable pool[cmp_off..]);
+                                            transition cmp_len == 0u64 {
+                                                true -> false,
+                                                false -> {
+                                                    pool_writer.len = cmp_off + cmp_len;
+                                                    let dec_off: u64 = pool_writer.len;
+                                                    transition dec_off > pool.length {
+                                                        true -> false,
+                                                        false -> {
+                                                            let dec_len: u64 = render_policy_review_document(
+                                                                package_digest,
+                                                                has_baseline,
+                                                                baseline_digest,
+                                                                package_digest,
+                                                                true,
+                                                                @mutable pool[dec_off..]
+                                                            );
+                                                            transition dec_len == 0u64 || dec_len > pool.length - dec_off {
+                                                                true -> false,
+                                                                false -> {
+                                                                    pool_writer.len = dec_off + dec_len;
+                                                                    occs_out[target_cursor] = |lfw|::LockOccurrenceWireRecord {
+                                                                        package_index: 0u64,
+                                                                        purpose: |lfw|::PURPOSE_PRODUCT,
+                                                                        execution_target_id: |lfw|::TARGET_NONE,
+                                                                        checked_target_id: target_id,
+                                                                        acceptance_offset: acc_off,
+                                                                        acceptance_length: acc_bytes.length,
+                                                                        compilation_offset: cmp_off,
+                                                                        compilation_length: cmp_len
+                                                                    };
+                                                                    targets_out[target_cursor] = |lfw|::LockTargetWireRecord {
+                                                                        target_id: target_id,
+                                                                        source_offset: src_off,
+                                                                        source_length: src_len,
+                                                                        occurrence_offset: target_cursor,
+                                                                        occurrence_count: 1u64,
+                                                                        decisions_offset: dec_off,
+                                                                        decisions_length: dec_len
+                                                                    };
+                                                                    build_lock_targets_loop(
+                                                                        target_ids,
+                                                                        target_cursor + 1u64,
+                                                                        package_digest,
+                                                                        has_baseline,
+                                                                        baseline_digest,
+                                                                        pool,
+                                                                        pool_writer,
+                                                                        targets_out,
+                                                                        occs_out
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

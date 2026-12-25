@@ -1,6 +1,7 @@
 // Commit the executed product and settings before the caller reuses its
 // activation buffers. Keep the source selection and any registered rows.
 // Only the planner can validate the resulting manifest for a target.
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
 use {build_evaluation_activation}/project_and_providers.omg as project;
@@ -10,8 +11,10 @@ use {compiler_build_settings}/normalized_settings.omg as settings;
 public machine apply(
     result: |receiver|::Invocation,
     text: @[u8],
-    manifest: @mutable |planner|::ParsedBuildManifest
-) -> bool8 {
+    manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     transition result {
         |receiver|::Invocation::Completed { receiver_type, root_id, destination, proof, tests_disabled } -> {
             transition {
@@ -25,7 +28,7 @@ public machine apply(
                     ;
                     transition {
                         terms == 0 && proof in |receiver|::ProofLimit::Terms -> false,
-                        !retain_product(destination, text, manifest) -> false,
+                        !retain_product(destination, text, manifest, manifest_buffers) -> false,
                         _ -> {
                             manifest.has_proof_terms = terms != 0;
                             manifest.proof_index_expansion_terms = terms;
@@ -60,8 +63,10 @@ public machine product_kind(
 machine retain_product(
     destination: |product|::Destination,
     text: @[u8],
-    manifest: @mutable |planner|::ParsedBuildManifest
-) -> bool8 {
+    manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     let kind: u8 = product_kind(destination);
     let size: u64 = match destination {
         |product|::Destination::Named { length,.. } -> length,
@@ -71,7 +76,7 @@ machine retain_product(
     transition {
         kind == |planner|::PRODUCT_KIND_NONE || size == 0 || size > text.length -> false,
         _ -> {
-            let stored: |planner|::TextAppendResult = |planner|::manifest_append_text(manifest, @text[..size]);
+            let stored: |planner|::TextAppendResult = |planner|::manifest_append_text(manifest, manifest_buffers, @text[..size]);
             transition stored.ok {
                 false -> false,
                 true -> {

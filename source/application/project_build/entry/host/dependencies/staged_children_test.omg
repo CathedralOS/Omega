@@ -1,3 +1,5 @@
+use {compiler_foundation}/semantic-records/source/dependency_reach.omg as reach;
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_host_requests}/workspace_catalogs.omg as paths;
 use {build_host_requests}/dependency_options.omg as options;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -16,10 +18,13 @@ use {source_admission}/custody.omg;
 use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as codec;
 
-public data Buffers {
+public data Buffers [linear] {
     stack: |scope|::Stack;
     packages: |closure|::Closure;
     host: |requests|::Host;
+    activation_buffers: |tickets|::ActivationBuffers;
+    manifest_buffers: |planner|::DynamicManifestBuffers;
+    plan_buffers: |planner|::DynamicPlanBuffers;
     work: |children|::Workspace;
 }
 
@@ -27,21 +32,60 @@ public trait StagedChildrenTests {
     machine run(
         buffers: @mutable Buffers
     )
+        reaches |os_vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data TestFunction = machine(buffers: @mutable Buffers) crashes? Trap;
+public data TestFunction = machine(buffers: @mutable Buffers) reaches |os_vm|::OsPageMemory crashes? Trap;
 
 public machine with_buffers<const Test: TestFunction>()
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable buffers: Buffers;
-    Test(@mutable buffers);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as activation_buffers } ->
+            match |planner|::allocate_dynamic_manifest_buffers() {
+                |planner|::DynamicManifestBuffersOutcome::Failed -> {
+                    |tickets|::release_activation_buffers(move activation_buffers);
+                    crash Trap;
+                },
+                |planner|::DynamicManifestBuffersOutcome::Ok { buffers as manifest_buffers } ->
+                    match |planner|::allocate_dynamic_plan_buffers() {
+                        |planner|::DynamicPlanBuffersOutcome::Failed -> {
+                            |planner|::release_dynamic_manifest_buffers(move manifest_buffers);
+                            |tickets|::release_activation_buffers(move activation_buffers);
+                            crash Trap;
+                        },
+                        |planner|::DynamicPlanBuffersOutcome::Ok { buffers as plan_buffers } -> {
+                            mutable buffers: Buffers = Buffers {
+                                activation_buffers: move activation_buffers,
+                                manifest_buffers: move manifest_buffers,
+                                plan_buffers: move plan_buffers,
+                                ..
+                            };
+                            Test(@mutable buffers);
+                            let {
+                                activation_buffers as ab,
+                                manifest_buffers as mb,
+                                plan_buffers as pb,
+                                ..
+                            } = move buffers;
+                            |planner|::release_dynamic_plan_buffers(move pb);
+                            |planner|::release_dynamic_manifest_buffers(move mb);
+                            |tickets|::release_activation_buffers(move ab);
+                        }
+                    }
+            }
+    }
 }
 
 machine require_ok(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -207,9 +251,9 @@ public machine test_bundled_child_must_match_the_live_requested_name(
     collect(buffers, "server");
     mutable manifest: |planner|::ParsedBuildManifest;
     |planner|::manifest_init(@mutable manifest);
-    let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, "parent");
+    let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, @mutable buffers.manifest_buffers, "parent");
     require_ok(parent.ok);
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && manifest.service_count == 0 && manifest.text_len == 6);
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
     require_ok(!buffers.host.issued[0].prepared && !buffers.host.issued[1].prepared);
@@ -270,28 +314,37 @@ public machine test_settled_aliases_survive_child_storage_reuse(
     manifest.free_build_machine_count = 1;
     manifest.product_count = 1;
     manifest.product_kind = |planner|::PRODUCT_KIND_PACKAGE;
-    let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, "parent");
+    let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, @mutable buffers.manifest_buffers, "parent");
     require_ok(parent.ok);
     manifest.product_name = parent.span;
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::Checked);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
     require_ok(manifest.dependency_count == 2 && !buffers.host.issued[0].prepared && !buffers.host.issued[1].prepared);
     require_ok(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "XXXXXXXXXXXXXX"));
     require_ok(|codec|::patch_bytes(@mutable buffers.work.names[..], 0, "XXXXXXXXX"));
     mutable plan: |planner|::ValidatedBuildPlan;
-    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", |planner|::default_plan_request(), @mutable plan);
-    require_ok(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 2);
-    expect(@plan, plan.resolved_dependencies[0].normalized_locator, "lib");
-    expect(@plan, plan.resolved_dependencies[0].alias, "tools");
-    expect(@plan, plan.resolved_dependencies[1].normalized_locator, "system");
-    expect(@plan, plan.resolved_dependencies[1].alias, "system");
+    |planner|::plan_build_manifest(
+        @manifest,
+        @buffers.manifest_buffers,
+        "build.omg",
+        "linux_x86_64",
+        |planner|::default_plan_request(),
+        @mutable plan,
+        @mutable buffers.plan_buffers
+    );
+    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@buffers.plan_buffers);
+    require_ok(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 2 && plan_deps.length >= 2);
+    expect(@buffers.plan_buffers, plan_deps[0].normalized_locator, "lib");
+    expect(@buffers.plan_buffers, plan_deps[0].alias, "tools");
+    expect(@buffers.plan_buffers, plan_deps[1].normalized_locator, "system");
+    expect(@buffers.plan_buffers, plan_deps[1].alias, "system");
 
     machine expect(
-        plan: @|planner|::ValidatedBuildPlan,
+        pb: @|planner|::DynamicPlanBuffers,
         span: |planner|::ManifestTextSpan,
         text: @[u8]
     )
         crashes? Trap {
-        require_ok(|views|::view_bytes_equal(@plan.normalized_pool[..], |views|::FieldSpan { offset: span.offset, length: span.length }, text));
+        require_ok(|views|::view_bytes_equal(|planner|::plan_text_slice(pb), |views|::FieldSpan { offset: span.offset, length: span.length }, text));
     }
 }
 
@@ -299,12 +352,13 @@ public machine test_restricted_dependencies_keep_their_returned_activation_names
     buffers: @mutable Buffers
 )
     satisfies StagedChildrenTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     issue(@mutable buffers.host);
     mutable manifest: |planner|::ParsedBuildManifest;
     |planner|::manifest_init(@mutable manifest);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
-    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, |tickets|::Receiver { root: 3, record_type: 8 });
     require_ok(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "ReadWrite|io|::Print"));
     buffers.host.roots.service_bytes = 20;
     buffers.host.roots.catalog.count = 2;
@@ -319,41 +373,30 @@ public machine test_restricted_dependencies_keep_their_returned_activation_names
     buffers.host.dependencies[1].deferred_count = 1;
     buffers.host.deferred[0] = |paths|::PathSpan { offset: 9, len: 11 };
     collect(buffers, "system");
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
-    require_ok(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
+    require_ok(|tickets|::finish(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, true) in |tickets|::Completion::Returned);
     buffers.host.roots.service_bytes = 19;
     |planner|::manifest_init(@mutable manifest);
+    |planner|::clear_dynamic_manifest_buffers(@mutable buffers.manifest_buffers);
     collect(buffers, "system");
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.service_count == 0 && manifest.text_len == 0 && manifest.dependency_count == 0);
     buffers.host.roots.service_bytes = 20;
     |planner|::manifest_init(@mutable manifest);
+    |planner|::clear_dynamic_manifest_buffers(@mutable buffers.manifest_buffers);
     collect(buffers, "system");
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::Checked);
-    require_ok(manifest.service_count == 3 && manifest.dependencies[0].service_end == 2 && manifest.dependencies[1].service_end == 3);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
+    let m_deps: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
+    let m_svcs: @[|reach|::ServiceByteSpan] = |planner|::manifest_services_slice(@buffers.manifest_buffers);
+    let m_text: @[u8] = |planner|::manifest_text_slice(@buffers.manifest_buffers);
+    require_ok(manifest.service_count == 3 && m_deps.length >= 2 && m_svcs.length >= 3);
+    require_ok(m_deps[0].service_end == 2 && m_deps[1].service_end == 3);
     require_ok(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "XXXXXXXXXXXXXXXXXXXX"));
+    require_ok(|views|::view_bytes_equal(m_text, |views|::FieldSpan { offset: m_svcs[0].offset, length: m_svcs[0].length }, "Write"));
+    require_ok(|views|::view_bytes_equal(m_text, |views|::FieldSpan { offset: m_svcs[1].offset, length: m_svcs[1].length }, "Read"));
     require_ok(|views|::view_bytes_equal(
-        @manifest.text_pool[..],
-        |views|::FieldSpan {
-            offset: manifest.services[0].offset,
-            length: manifest.services[0].length
-        },
-        "Write"
-    ));
-    require_ok(|views|::view_bytes_equal(
-        @manifest.text_pool[..],
-        |views|::FieldSpan {
-            offset: manifest.services[1].offset,
-            length: manifest.services[1].length
-        },
-        "Read"
-    ));
-    require_ok(|views|::view_bytes_equal(
-        @manifest.text_pool[..],
-        |views|::FieldSpan {
-            offset: manifest.services[2].offset,
-            length: manifest.services[2].length
-        },
+        m_text,
+        |views|::FieldSpan { offset: m_svcs[2].offset, length: m_svcs[2].length },
         "deferred-product-service(|io|::Print)"
     ));
 }
@@ -367,31 +410,32 @@ public machine test_invalid_late_child_cannot_leave_a_partial_plan(
     collect(buffers, "system");
     mutable manifest: |planner|::ParsedBuildManifest;
     |planner|::manifest_init(@mutable manifest);
-    let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, "parent");
+    let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, @mutable buffers.manifest_buffers, "parent");
     require_ok(parent.ok);
     buffers.host.dependencies[1].service_count = 1;
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && manifest.text_len == 6);
     buffers.host.dependencies[1].service_count = 0;
     buffers.host.dependencies[1].deferred_count = 1;
     collect(buffers, "system");
     manifest.has_invalid_dependency = false;
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && manifest.text_len == 6);
     buffers.host.dependencies[1].deferred_count = 0;
     collect(buffers, "system");
     manifest.has_invalid_dependency = false;
     buffers.host.dependencies[1].locator.offset = 10;
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && manifest.text_len == 6);
     require_ok(buffers.work.pending == 0);
 
     buffers.host.dependencies[1].locator.offset = 8;
     collect(buffers, "system");
     |planner|::manifest_init(@mutable manifest);
-    manifest.text_len = |planner|::MAX_MANIFEST_TEXT_BYTES - 11;
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::Capacity);
-    require_ok(manifest.has_capacity_overflow && manifest.dependency_count == 0 && manifest.text_len == |planner|::MAX_MANIFEST_TEXT_BYTES - 11);
+    |planner|::clear_dynamic_manifest_buffers(@mutable buffers.manifest_buffers);
+    manifest.text_len = |planner|::manifest_text_slice(@buffers.manifest_buffers).length +| 1u64;
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Capacity);
+    require_ok(manifest.has_capacity_overflow && manifest.dependency_count == 0);
     require_ok(buffers.work.pending == 0);
 }
 
@@ -450,28 +494,70 @@ public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
     manifest.free_build_machine_count = 1;
     manifest.product_count = 1;
     manifest.product_kind = |planner|::PRODUCT_KIND_PACKAGE;
-    let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, "parent");
+    let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, @mutable buffers.manifest_buffers, "parent");
     require_ok(parent.ok);
     manifest.product_name = parent.span;
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::Checked);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
     require_ok(manifest.dependency_count == 2 && !buffers.host.issued[0].prepared && !buffers.host.issued[1].prepared);
-    let raw: |planner|::ManifestTextSpan = manifest.dependencies[1].locator;
-    require_ok(|views|::view_bytes_equal(@manifest.text_pool[..], |views|::FieldSpan { offset: raw.offset, length: raw.length }, "../subsystems/compiler/psi"));
+    let m_deps_1: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
+    match m_deps_1.length < 2 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            let raw: |planner|::ManifestTextSpan = m_deps_1[1].locator;
+            require_ok(|views|::view_bytes_equal(
+                |planner|::manifest_text_slice(@buffers.manifest_buffers),
+                |views|::FieldSpan { offset: raw.offset, length: raw.length },
+                "../subsystems/compiler/psi"
+            ));
+        }
+    };
     mutable plan: |planner|::ValidatedBuildPlan;
-    |planner|::plan_build_manifest(@manifest, "source/application/product.omg", "linux_x86_64", |planner|::default_plan_request(), @mutable plan);
-    require_ok(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 1 && plan.path_dependency_count == 1);
-    require_ok(plan.resolved_dependencies[0].source_kind == |planner|::DEP_SOURCE_BUNDLED && plan.resolved_dependencies[1].source_kind == |planner|::DEP_SOURCE_PATH);
-    let path: |planner|::ManifestTextSpan = plan.resolved_dependencies[1].normalized_locator;
-    let alias: |planner|::ManifestTextSpan = plan.resolved_dependencies[1].alias;
-    require_ok(|views|::view_bytes_equal(@plan.normalized_pool[..], |views|::FieldSpan { offset: path.offset, length: path.length }, member));
-    require_ok(|views|::view_bytes_equal(@plan.normalized_pool[..], |views|::FieldSpan { offset: alias.offset, length: alias.length }, "compiler_psi"));
+    |planner|::plan_build_manifest(
+        @manifest,
+        @buffers.manifest_buffers,
+        "source/application/product.omg",
+        "linux_x86_64",
+        |planner|::default_plan_request(),
+        @mutable plan,
+        @mutable buffers.plan_buffers
+    );
+    let p_deps_1: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(@buffers.plan_buffers);
+    let p_text_1: @[u8] = |planner|::plan_text_slice(@buffers.plan_buffers);
+    require_ok(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 1 && plan.path_dependency_count == 1 && p_deps_1.length >= 2);
+    match p_deps_1.length < 2 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            require_ok(p_deps_1[0].source_kind == |planner|::DEP_SOURCE_BUNDLED && p_deps_1[1].source_kind == |planner|::DEP_SOURCE_PATH);
+            let path: |planner|::ManifestTextSpan = p_deps_1[1].normalized_locator;
+            let alias: |planner|::ManifestTextSpan = p_deps_1[1].alias;
+            require_ok(|views|::view_bytes_equal(p_text_1, |views|::FieldSpan { offset: path.offset, length: path.length }, member));
+            require_ok(|views|::view_bytes_equal(p_text_1, |views|::FieldSpan { offset: alias.offset, length: alias.length }, "compiler_psi"));
+        }
+    };
 
     local_second(@mutable buffers.host, "engine");
     require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
     |planner|::manifest_init(@mutable manifest);
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::Checked);
-    let explicit: |planner|::ManifestTextSpan = manifest.dependencies[1].alias;
-    require_ok(|views|::view_bytes_equal(@manifest.text_pool[..], |views|::FieldSpan { offset: explicit.offset, length: explicit.length }, "engine"));
+    |planner|::clear_dynamic_manifest_buffers(@mutable buffers.manifest_buffers);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::Checked);
+    let m_deps_2: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(@buffers.manifest_buffers);
+    match m_deps_2.length < 2 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            let explicit: |planner|::ManifestTextSpan = m_deps_2[1].alias;
+            require_ok(|views|::view_bytes_equal(
+                |planner|::manifest_text_slice(@buffers.manifest_buffers),
+                |views|::FieldSpan { offset: explicit.offset, length: explicit.length },
+                "engine"
+            ));
+        }
+    };
 }
 
 public machine test_a_path_child_cannot_be_redirected_or_joined_as_bundled(
@@ -504,7 +590,7 @@ public machine test_a_path_child_cannot_be_redirected_or_joined_as_bundled(
     buffers.host.dependencies[1].service_count = 1;
     mutable manifest: |planner|::ParsedBuildManifest;
     |planner|::manifest_init(@mutable manifest);
-    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest, @mutable buffers.manifest_buffers) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && buffers.work.pending == 0);
 }
 

@@ -1165,6 +1165,90 @@ machine package_keys_equal(
     )
 }
 
+public machine bitset_slice_is_set(
+    bits: @[u64],
+    bit_index: u64
+) -> bool8 {
+    let word_index: u64 = bit_index / 64u64;
+    transition word_index < bits.length {
+        false -> false,
+        true -> (bits[word_index] & (1u64 << (bit_index % 64u64))) != 0u64
+    }
+}
+
+public machine bitset_slice_set(
+    bits: @mutable [u64],
+    bit_index: u64
+) -> bool8 {
+    let word_index: u64 = bit_index / 64u64;
+    transition word_index < bits.length {
+        false -> false,
+        true -> {
+            let bit_mask: u64 = 1u64 << (bit_index % 64u64);
+            let previous_word: u64 = bits[word_index];
+            bits[word_index] = previous_word | bit_mask;
+            (previous_word & bit_mask) == 0u64
+        }
+    }
+}
+
+public machine bitsets_slice_overlap(
+    left_bits: @[u64],
+    right_bits: @[u64]
+) -> bool8 {
+    let words: u64 = match left_bits.length <= right_bits.length {
+        true -> left_bits.length,
+        false -> right_bits.length
+    };
+    scan(left_bits, right_bits, words, 0u64)
+
+    machine scan(
+        left: @[u64],
+        right: @[u64],
+        limit: u64,
+        word_index: u64
+    ) -> bool8
+        requires limit <= left.length && limit <= right.length && word_index <= limit
+        terminates by limit - word_index {
+        transition word_index < limit {
+            false -> false,
+            true ->
+                match (left[word_index] & right[word_index]) != 0u64 {
+                    true -> true,
+                    false -> scan(left, right, limit, word_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine bitset_slice_or_into(
+    target_bits: @mutable [u64],
+    source_bits: @[u64]
+) {
+    let words: u64 = match target_bits.length <= source_bits.length {
+        true -> target_bits.length,
+        false -> source_bits.length
+    };
+    step(target_bits, source_bits, words, 0u64);
+
+    machine step(
+        target: @mutable [u64],
+        source: @[u64],
+        limit: u64,
+        word_index: u64
+    )
+        requires limit <= target.length && limit <= source.length && word_index <= limit
+        terminates by limit - word_index {
+        transition word_index < limit {
+            false -> {},
+            true -> {
+                target [word_index] = target [word_index] | source[word_index];
+                step(target, source, limit, word_index + 1u64)
+            }
+        }
+    }
+}
+
 machine bitset_is_set(
     bits: @[u64; 64],
     bit_index: u64

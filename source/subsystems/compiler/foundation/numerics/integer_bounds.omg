@@ -115,6 +115,198 @@ machine max_i64(
     }
 }
 
+machine eval_integer_bound_binary(
+    kind: u8,
+    ll: i64,
+    lh: i64,
+    rl: i64,
+    rh: i64
+) -> BoundsEvalResult {
+    match kind {
+        3u8 -> {
+            let lo: CheckedI64 = checked_add_i64(ll, rl);
+            let hi: CheckedI64 = checked_add_i64(lh, rh);
+            match lo.ok && hi.ok {
+                true -> BoundsEvalResult { status: BOUNDS_OK, low: lo.value, high: hi.value },
+                false -> BoundsEvalResult { status: BOUNDS_ERR_OVERFLOW, low: 0i64, high: 0i64 }
+            }
+        },
+        4u8 -> {
+            let lo: CheckedI64 = checked_sub_i64(ll, rh);
+            let hi: CheckedI64 = checked_sub_i64(lh, rl);
+            match lo.ok && hi.ok {
+                true -> BoundsEvalResult { status: BOUNDS_OK, low: lo.value, high: hi.value },
+                false -> BoundsEvalResult { status: BOUNDS_ERR_OVERFLOW, low: 0i64, high: 0i64 }
+            }
+        },
+        5u8 -> {
+            let c0: CheckedI64 = checked_mul_i64(ll, rl);
+            let c1: CheckedI64 = checked_mul_i64(ll, rh);
+            let c2: CheckedI64 = checked_mul_i64(lh, rl);
+            let c3: CheckedI64 = checked_mul_i64(lh, rh);
+            match c0.ok && c1.ok && c2.ok && c3.ok {
+                true -> {
+                    let min_a: i64 = match c0.value <= c1.value {
+                        true -> c0.value,
+                        false -> c1.value
+                    };
+                    let max_a: i64 = match c0.value <= c1.value {
+                        true -> c1.value,
+                        false -> c0.value
+                    };
+                    let min_b: i64 = match c2.value <= c3.value {
+                        true -> c2.value,
+                        false -> c3.value
+                    };
+                    let max_b: i64 = match c2.value <= c3.value {
+                        true -> c3.value,
+                        false -> c2.value
+                    };
+                    BoundsEvalResult {
+                        status: BOUNDS_OK,
+                        low: min_i64(min_a, min_b),
+                        high: max_i64(max_a, max_b)
+                    }
+                },
+                false -> BoundsEvalResult { status: BOUNDS_ERR_OVERFLOW, low: 0i64, high: 0i64 }
+            }
+        },
+        6u8 -> BoundsEvalResult {
+                status: BOUNDS_OK,
+                low: min_i64(ll, rl),
+                high: max_i64(lh, rh)
+            },
+        7u8 ->
+            match ll > rh {
+                true -> BoundsEvalResult { status: BOUNDS_ERR_INVERTED_CONTRACT, low: 0i64, high: 0i64 },
+                false -> BoundsEvalResult { status: BOUNDS_OK, low: ll, high: rh }
+            },
+        8u8 -> {
+            let lo: i64 = max_i64(ll, rl);
+            let hi: i64 = min_i64(lh, rh);
+            match lo > hi {
+                true -> BoundsEvalResult { status: BOUNDS_ERR_INCONSISTENT, low: 0i64, high: 0i64 },
+                false -> BoundsEvalResult { status: BOUNDS_OK, low: lo, high: hi }
+            }
+        },
+        9u8 -> {
+            let always: i64 = match ll == lh && ll == rl && rl == rh {
+                true -> 1i64,
+                false -> 0i64
+            };
+            let possible: i64 = match ll <= rh && rl <= lh {
+                true -> 1i64,
+                false -> 0i64
+            };
+            BoundsEvalResult { status: BOUNDS_OK, low: always, high: possible }
+        },
+        10u8 -> {
+            let always: i64 = match lh < rl {
+                true -> 1i64,
+                false -> 0i64
+            };
+            let possible: i64 = match ll < rh {
+                true -> 1i64,
+                false -> 0i64
+            };
+            BoundsEvalResult { status: BOUNDS_OK, low: always, high: possible }
+        },
+        _ -> BoundsEvalResult { status: BOUNDS_ERR_INVALID_OP, low: 0i64, high: 0i64 }
+    }
+}
+
+public machine evaluate_integer_bounds_with_scratch(
+    steps: @[IntegerBoundStep],
+    obs_present: @[bool8],
+    obs_values: @[i64],
+    st_low: @mutable [i64],
+    st_high: @mutable [i64]
+) -> BoundsEvalResult
+    requires obs_present.length == obs_values.length && st_low.length == st_high.length {
+    match steps.length {
+        0u64 -> BoundsEvalResult { status: BOUNDS_ERR_ARITY, low: 0i64, high: 0i64 },
+        _ -> eval_loop_slice(steps, obs_present, obs_values, 0u64, st_low, st_high, 0u64)
+    }
+
+    machine eval_loop_slice(
+        steps: @[IntegerBoundStep],
+        obs_present: @[bool8],
+        obs_values: @[i64],
+        step_index: u64,
+        st_low: @mutable [i64],
+        st_high: @mutable [i64],
+        sp: u64
+    ) -> BoundsEvalResult
+        requires step_index <= steps.length && st_low.length == st_high.length && sp <= st_low.length && obs_present.length == obs_values.length
+        terminates by steps.length - step_index {
+        transition step_index < steps.length {
+            true -> {
+                let s: IntegerBoundStep = steps[step_index];
+                match s.kind {
+                    0u8 -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_STEP, low: 0i64, high: 0i64 },
+                    1u8 ->
+                        match s.low > s.high {
+                            true -> BoundsEvalResult { status: BOUNDS_ERR_INVERTED_CAPTURED, low: 0i64, high: 0i64 },
+                            false ->
+                                match sp < st_low.length {
+                                    true -> {
+                                        st_low[sp] = s.low;
+                                        st_high[sp] = s.high;
+                                        eval_loop_slice(steps, obs_present, obs_values, step_index + 1u64, st_low, st_high, sp + 1u64)
+                                    },
+                                    false -> BoundsEvalResult { status: BOUNDS_ERR_OVERFLOW, low: 0i64, high: 0i64 }
+                                }
+                        },
+                    2u8 -> {
+                        let oi: u64 = s.obs_index as u64;
+                        match oi < obs_present.length && obs_present[oi] {
+                            true ->
+                                match sp < st_low.length {
+                                    true -> {
+                                        let v: i64 = obs_values[oi];
+                                        st_low[sp] = v;
+                                        st_high[sp] = v;
+                                        eval_loop_slice(steps, obs_present, obs_values, step_index + 1u64, st_low, st_high, sp + 1u64)
+                                    },
+                                    false -> BoundsEvalResult { status: BOUNDS_ERR_OVERFLOW, low: 0i64, high: 0i64 }
+                                },
+                            false -> BoundsEvalResult {
+                                    status: BOUNDS_ERR_MISSING_OBSERVATION,
+                                    low: 0i64,
+                                    high: 0i64
+                                }
+                        }
+                    },
+                    _ ->
+                        match sp < 2u64 {
+                            true -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_OPERAND, low: 0i64, high: 0i64 },
+                            false -> {
+                                let ll: i64 = st_low[sp - 2u64];
+                                let lh: i64 = st_high[sp - 2u64];
+                                let rl: i64 = st_low[sp - 1u64];
+                                let rh: i64 = st_high[sp - 1u64];
+                                let res: BoundsEvalResult = eval_integer_bound_binary(s.kind, ll, lh, rl, rh);
+                                match res.status == BOUNDS_OK {
+                                    true -> {
+                                        st_low[sp - 2u64] = res.low;
+                                        st_high[sp - 2u64] = res.high;
+                                        eval_loop_slice(steps, obs_present, obs_values, step_index + 1u64, st_low, st_high, sp - 1u64)
+                                    },
+                                    false -> res
+                                }
+                            }
+                        }
+                }
+            },
+            false ->
+                match sp == 1u64 && st_low.length > 0u64 {
+                    true -> BoundsEvalResult { status: BOUNDS_OK, low: st_low[0u64], high: st_high[0u64] },
+                    false -> BoundsEvalResult { status: BOUNDS_ERR_ARITY, low: 0i64, high: 0i64 }
+                }
+        }
+    }
+}
+
 public machine evaluate_integer_bounds(
     steps: @[IntegerBoundStep],
     obs_present: @[bool8],

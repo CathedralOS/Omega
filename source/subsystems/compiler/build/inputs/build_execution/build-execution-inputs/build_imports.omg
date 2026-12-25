@@ -11,6 +11,8 @@ use {build_inputs_import_resolution}/file_imports.omg as files;
 use {compiler_facade_build_inputs}/imports.omg as ids;
 use {build_inputs}/package_construction.omg as bytes;
 use {build_inputs}/dependency_graph.omg as graph;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const PRELUDE_COUNT: u64 = |installed|::UNIT_COUNT + |core|::FILE_COUNT;
 public const CATALOG_FILE_COUNT: u64 = PRELUDE_COUNT + |optional_files|::FILE_COUNT;
@@ -105,6 +107,52 @@ public data EntryImports [copy] {
     local_count: u64;
     packages: [PendingPackage; PACKAGE_IMPORT_CAPACITY];
     package_count: u64;
+}
+
+public data DynamicEntryImports [linear] {
+    capture_only: bool8;
+    entry_length: u64;
+    edges: |dynamic_buffer|::DynamicBuffer<Occurrence>;
+    paths: |dynamic_buffer|::DynamicBuffer<u8>;
+    local_paths: |dynamic_buffer|::DynamicBuffer<|custody|::TextSpan>;
+    owners: |dynamic_buffer|::DynamicBuffer<u64>;
+    packages: |dynamic_buffer|::DynamicBuffer<PendingPackage>;
+}
+
+public machine release_dynamic_entry_imports(
+    imports: DynamicEntryImports
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        capture_only as _,
+        entry_length as _,
+        edges,
+        paths,
+        local_paths,
+        owners,
+        packages
+    } = move imports;
+    |dynamic_buffer|::release::<Occurrence>(move edges);
+    |dynamic_buffer|::release::<u8>(move paths);
+    |dynamic_buffer|::release::<|custody|::TextSpan>(move local_paths);
+    |dynamic_buffer|::release::<u64>(move owners);
+    |dynamic_buffer|::release::<PendingPackage>(move packages);
+}
+
+public data DynamicSelectionBuffers [linear] {
+    active: |dynamic_buffer|::DynamicBuffer<bool8>;
+    edges: |dynamic_buffer|::DynamicBuffer<Occurrence>;
+    expanded: |dynamic_buffer|::DynamicBuffer<bool8>;
+}
+
+public machine release_dynamic_selection_buffers(
+    buffers: DynamicSelectionBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let { active, edges, expanded } = move buffers;
+    |dynamic_buffer|::release::<bool8>(move active);
+    |dynamic_buffer|::release::<Occurrence>(move edges);
+    |dynamic_buffer|::release::<bool8>(move expanded);
 }
 
 machine imports_to_header(

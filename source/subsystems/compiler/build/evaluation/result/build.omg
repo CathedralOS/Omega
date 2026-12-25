@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use result_test.omg as test;
 use executed_bindings_test.omg as bindings;
 
@@ -6,8 +7,10 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_evaluation_result" };
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/record-storage" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../host/results" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../host/results" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../facade/build_inputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));
     _ = builder.tests.group::<|bindings|::ExecutedBindingTests::run>();

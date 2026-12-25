@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {lowered_program_names}/publication_facts.omg as facts;
 // Merge the source pair into the interpreter's single ordered list. Keep
 // the original row order for registration occurrences in the activation.
@@ -40,18 +41,21 @@ machine collect(
 
 machine install(
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     companion: @|source|::Companions,
     summary: @|inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot]
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     let types: u64 = summary.counts.structural_type_count;
     let declarations: u64 = summary.counts.boundary_machine_count;
     transition {
         companion.groups.count == 0 -> true,
         types > tables.structural_types.length || declarations > tables.boundary_machines.length -> false,
-        _ -> |adapter|::install(host, companion, summary, semantic, names, @tables.structural_types[..types], @tables.boundary_machines[..declarations])
+        _ ->
+            |adapter|::install(host, buffers, companion, summary, semantic, names, @tables.structural_types[..types], @tables.boundary_machines[..declarations])
     }
 }
 

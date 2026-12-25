@@ -2,6 +2,7 @@
 // WASI private-path validation, command flag planning, and observation assembly.
 // Mirrors `source-rust/subsystems/compiler/build/planning/registered_tests/{native,psi,wasm}.rs` 1:1.
 
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use plan_and_wasm.omg as pw;
 use wasm_memory.omg;
 use result_assessment.omg as ra;
@@ -758,7 +759,8 @@ public machine plan_wasmtime_invocation_flags(
     artifact_is_memory64: bool8,
     wasm_bytes: @[u8],
     private_filesystem: bool8
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     let is_wasi: bool8 = target_profile == |pw|::TARGET_PROFILE_WASM32_WASI || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2;
     let is_freestanding_wasm: bool8 = target_profile == |pw|::TARGET_PROFILE_WASM32_FREESTANDING || target_profile == |pw|::TARGET_PROFILE_WASM64_FREESTANDING;
     match is_wasi || is_freestanding_wasm {
@@ -767,7 +769,7 @@ public machine plan_wasmtime_invocation_flags(
             let base_flags: u32 = WASM_FLAG_BASE_RUN | WASM_FLAG_NO_CACHE | WASM_FLAG_ZERO_RESERVATION | WASM_FLAG_SIMD | WASM_FLAG_CAP_MALLOC_ARENAS;
             let is_64bit_target: bool8 = target_profile == |pw|::TARGET_PROFILE_WASM64_FREESTANDING || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI;
             let is_memory64: bool8 = is_64bit_target || artifact_is_memory64;
-            let is_shared_memory: bool8 = |wasm_memory|::uses_shared_memory(wasm_bytes);
+            let is_shared_memory: bool8 = |wasm_memory|::uses_shared_memory_dynamic(wasm_bytes);
             let is_component_p2: bool8 = target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2;
 
             let with_mem64: u32 = match is_memory64 {

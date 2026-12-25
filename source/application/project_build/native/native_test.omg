@@ -571,7 +571,7 @@ machine run_wasmtime(
             transition length > 0 && length <= wasmtime_storage.length {
                 false -> |results|::Native::Unavailable,
                 true -> {
-                    let is_shared: bool8 = |wasm_memory|::uses_shared_memory(image);
+                    let is_shared: bool8 = |wasm_memory|::uses_shared_memory_dynamic(image);
                     let wasmtime_path: @[u8] = @wasmtime_storage[..length];
                     let captured: |native_capture|::Result = blocks? invoke_wasmtime(
                         target,

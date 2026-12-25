@@ -35,6 +35,74 @@ public data TextBuf [copy] {
     len: u64;
 }
 
+public data TextSliceWriter [copy] {
+    position: u64;
+    maximum: u64;
+    budget_limit: u64;
+    budget_used: u64;
+    append_calls: u64;
+    err: u64;
+}
+
+public data TextSliceReader [copy] {
+    len: u64;
+    position: u64;
+    budget_limit: u64;
+    budget_used: u64;
+    pass2_decodes: u64;
+    err: u64;
+}
+
+public machine text_slice_writer_push(
+    writer: @mutable TextSliceWriter,
+    buffer: @mutable [u8],
+    bytes: @[u8]
+) -> bool8 {
+    let limit: u64 = match writer.maximum <= buffer.length {
+        true -> writer.maximum,
+        false -> buffer.length
+    };
+    transition writer.err != 0u64 || writer.position > limit || bytes.length > limit - writer.position {
+        true -> {
+            writer.err = ERR_FIELD_LIMIT;
+            false
+        },
+        false -> {
+            transition writer.budget_used > writer.budget_limit || bytes.length > writer.budget_limit - writer.budget_used {
+                true -> {
+                    writer.err = ERR_FIELD_LIMIT;
+                    false
+                },
+                false -> {
+                    let start: u64 = writer.position;
+                    copy_bytes(buffer, start, bytes, 0u64);
+                    writer.position = start + bytes.length;
+                    writer.budget_used = writer.budget_used + bytes.length;
+                    writer.append_calls = writer.append_calls +| 1u64;
+                    true
+                }
+            }
+        }
+    }
+
+    machine copy_bytes(
+        destination: @mutable [u8],
+        start: u64,
+        source: @[u8],
+        index: u64
+    )
+        requires start <= destination.length && source.length <= destination.length - start && index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
+            false -> {},
+            true -> {
+                destination[start + index] = source[index];
+                copy_bytes(destination, start, source, index + 1u64)
+            }
+        }
+    }
+}
+
 public data WriterState [copy] {
     buf: [u8; 160];
     expected: [u8; 160];
@@ -72,166 +140,12 @@ public data BytesResult [copy] {
 public machine zero160(
 ) -> [u8; 160] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ]
 }
 
@@ -239,38 +153,8 @@ public machine empty_bytes32(
 ) -> Bytes32 {
     Bytes32 {
         bytes: [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8
         ],
         len: 0u64
     }
@@ -660,38 +544,8 @@ machine write_escaped_byte(
     transition (b == 34u8) {
         true -> {
             let esc: [u8; 32] = [
-                92u8,
-                34u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8,
-                0u8
+                92u8, 34u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+                0u8, 0u8, 0u8, 0u8
             ];
             writer_append_slice(w, @esc, 0u64, 2u64);
         },
@@ -699,38 +553,8 @@ machine write_escaped_byte(
             transition (b == 92u8) {
                 true -> {
                     let esc: [u8; 32] = [
-                        92u8,
-                        92u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8,
-                        0u8
+                        92u8, 92u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+                        0u8, 0u8, 0u8, 0u8, 0u8
                     ];
                     writer_append_slice(w, @esc, 0u64, 2u64);
                 },
@@ -807,38 +631,8 @@ public machine writer_quoted_field(
     value: Bytes32
 ) {
     let open_quote: [u8; 32] = [
-        32u8,
-        34u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        32u8, 34u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     transition (value.len > 32u64) {
         true -> {
@@ -930,38 +724,8 @@ public machine writer_number(
     writer_append_b32(w, label);
     writer_append_byte(w, 32u8);
     mutable digits: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     let start: u64 = write_decimal_loop(@mutable digits, 20u64, value);
     transition (start <= 20u64) {

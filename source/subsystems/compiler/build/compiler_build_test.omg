@@ -35,9 +35,21 @@ public machine test_selected_build_prepares_its_prelude()
     manifest.authored_entry.span_end = 13;
     manifest.product_count = 1u64;
     manifest.product_kind = |manifest_planner|::PRODUCT_KIND_PACKAGE;
-    let appended: |manifest_planner|::TextAppendResult = |manifest_planner|::manifest_append_text(@mutable manifest, "sample");
-    require_true(appended.ok);
-    manifest.product_name = appended.span;
+    match |manifest_planner|::allocate_dynamic_manifest_buffers() {
+        |manifest_planner|::DynamicManifestBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |manifest_planner|::DynamicManifestBuffersOutcome::Ok { buffers as manifest_buffers } -> {
+            let appended: |manifest_planner|::TextAppendResult = |manifest_planner|::manifest_append_text(
+                @mutable manifest,
+                @mutable manifest_buffers,
+                "sample"
+            );
+            require_true(appended.ok);
+            manifest.product_name = appended.span;
+            |manifest_planner|::release_dynamic_manifest_buffers(move manifest_buffers);
+        }
+    };
 
     mutable selection: |sources|::SourceSelection;
     mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT];

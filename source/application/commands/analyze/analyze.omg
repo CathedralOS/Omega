@@ -6285,61 +6285,73 @@ machine analyze_build_with_library_bytes(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
-        plan,
-        logical_path,
-        inventory,
-        @mutable ws.build_inputs,
-        @mutable slabs.root,
-        frontend_workspace,
-        @mutable ws.publication_workspace,
-        artifact_bytes,
-        @mutable ws.runtime,
-        command,
-        display_path,
-        root,
-        @mutable ws.children,
-        library_bytes,
-        @mutable ws.child,
-        @mutable slabs.child,
-        @mutable slabs.query
-    );
-    let ready: bool8 = blocks? |project|::prepare_application(
-        command,
-        display_path,
-        logical_path,
-        plan_request,
-        outcome,
-        @ws.build_inputs,
-        @mutable slabs.root,
-        @frontend_workspace.parsed,
-        @mutable ws.runtime,
-        @ws.publication_workspace,
-        inventory,
-        prefix,
-        target_profile,
-        @mutable ws.children,
-        library_bytes,
-        root,
-        @mutable ws.child,
-        @mutable slabs.child,
-        @mutable slabs.query,
-        @mutable ws.bound
-    );
-    transition ready {
-        false -> 1i32,
-        true ->
-            blocks? publish_and_analyze_checked(
-                trace,
-                @ws.bound.checked,
-                |publication_api|::bound_request(@ws.bound.checked, target_profile),
-                @ws.child.query.inputs,
-                @slabs.query.product_pool[..],
-                req,
+    transition |project|::allocate_build_buffers() {
+        |project|::BuildBuffersOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+            1i32
+        },
+        |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
+            mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
+            let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
+                plan,
+                logical_path,
+                inventory,
+                @mutable ws.build_inputs,
+                @mutable slabs.root,
+                frontend_workspace,
                 @mutable ws.publication_workspace,
-                @mutable ws.analysis,
-                artifact_bytes
-            )
+                artifact_bytes,
+                @mutable ws.runtime,
+                command,
+                display_path,
+                root,
+                @mutable ws.children,
+                library_bytes,
+                @mutable ws.child,
+                @mutable slabs.child,
+                @mutable slabs.query,
+                @mutable build_buffers
+            );
+            let ready: bool8 = blocks? |project|::prepare_application(
+                command,
+                display_path,
+                logical_path,
+                plan_request,
+                outcome,
+                @ws.build_inputs,
+                @mutable slabs.root,
+                @frontend_workspace.parsed,
+                @mutable ws.runtime,
+                @ws.publication_workspace,
+                inventory,
+                prefix,
+                target_profile,
+                @mutable ws.children,
+                library_bytes,
+                root,
+                @mutable ws.child,
+                @mutable slabs.child,
+                @mutable slabs.query,
+                @mutable ws.bound,
+                @mutable build_buffers
+            );
+            |project|::release_build_buffers(move build_buffers);
+            transition ready {
+                false -> 1i32,
+                true ->
+                    blocks? publish_and_analyze_checked(
+                        trace,
+                        @ws.bound.checked,
+                        |publication_api|::bound_request(@ws.bound.checked, target_profile),
+                        @ws.child.query.inputs,
+                        @slabs.query.product_pool[..],
+                        req,
+                        @mutable ws.publication_workspace,
+                        @mutable ws.analysis,
+                        artifact_bytes
+                    )
+            }
+        }
     }
 }
 

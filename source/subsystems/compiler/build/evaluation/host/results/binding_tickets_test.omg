@@ -4,9 +4,11 @@ use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as w
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use binding_tickets.omg as tickets;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public trait BindingTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -25,11 +27,13 @@ machine check(
 
 machine probe(
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     owner: |tickets|::Owner,
     original: |tickets|::Receiver,
     first: |tickets|::Binding,
     second: |tickets|::Binding
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     check(host.count == 2);
     let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
@@ -41,247 +45,288 @@ machine probe(
     wrong.machine_id = 99;
     mutable foreign: |tickets|::Owner = owner;
     foreign.invocation = 77;
-    check(!|tickets|::install(host, |tickets|::Binding { request: first.request, root_index: 2, prepare: first.prepare, bind: first.bind }));
-    check(|tickets|::dispatch(host, owner, wrong, receiver) in |tickets|::Result::Refused);
+    check(!|tickets|::install(host, buffers, |tickets|::Binding { request: first.request, root_index: 2, prepare: first.prepare, bind: first.bind }));
+    check(|tickets|::dispatch(host, buffers, owner, wrong, receiver) in |tickets|::Result::Refused);
     wrong = first.prepare;
     wrong.boundary_id = first.bind.boundary_id;
-    check(|tickets|::dispatch(host, owner, wrong, receiver) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(host, foreign, first.prepare, receiver) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, buffers, owner, wrong, receiver) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, buffers, foreign, first.prepare, receiver) in |tickets|::Result::Refused);
     foreign = owner;
     foreign.fingerprint[31] = owner.fingerprint[31] ^ 1u8;
-    check(|tickets|::dispatch(host, foreign, first.prepare, receiver) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(host, owner, first.prepare, |tickets|::Arguments::Original { receiver: detached }) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(host, owner, first.prepare, zero) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(host, owner, first.bind, zero) in |tickets|::Result::Refused);
-    match |tickets|::dispatch(host, owner, first.prepare, receiver) {
+    check(|tickets|::dispatch(host, buffers, foreign, first.prepare, receiver) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, buffers, owner, first.prepare, |tickets|::Arguments::Original { receiver: detached }) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, buffers, owner, first.prepare, zero) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, buffers, owner, first.bind, zero) in |tickets|::Result::Refused);
+    match |tickets|::dispatch(host, buffers, owner, first.prepare, receiver) {
         |tickets|::Result::Ticket { value } -> check(value == 0),
         _ -> {
             crash Trap;
         }
     };
-    check(|tickets|::dispatch(host, owner, second.bind, zero) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(host, owner, first.bind, receiver) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(host, owner, first.bind, zero) in |tickets|::Result::Unit);
-    check(|tickets|::dispatch(host, owner, first.bind, zero) in |tickets|::Result::Refused);
-    match |tickets|::dispatch(host, owner, second.prepare, receiver) {
+    check(|tickets|::dispatch(host, buffers, owner, second.bind, zero) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, buffers, owner, first.bind, receiver) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, buffers, owner, first.bind, zero) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(host, buffers, owner, first.bind, zero) in |tickets|::Result::Refused);
+    match |tickets|::dispatch(host, buffers, owner, second.prepare, receiver) {
         |tickets|::Result::Ticket { value } -> check(value == 1),
         _ -> {
             crash Trap;
         }
     };
-    check(|tickets|::dispatch(host, owner, second.bind, one) in |tickets|::Result::Unit);
-    check(|tickets|::dispatch(host, owner, second.bind, one) in |tickets|::Result::Refused);
-    match |tickets|::finish(host, owner, true) {
+    check(|tickets|::dispatch(host, buffers, owner, second.bind, one) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(host, buffers, owner, second.bind, one) in |tickets|::Result::Refused);
+    match |tickets|::finish(host, buffers, owner, true) {
         |tickets|::Completion::Returned { count } -> check(count == 2 && host.executed[0] == 0 && host.executed[1] == 1),
         _ -> {
             crash Trap;
         }
     };
-    check(|tickets|::finish(host, owner, true) in |tickets|::Completion::Refused);
+    check(|tickets|::finish(host, buffers, owner, true) in |tickets|::Completion::Refused);
 }
 
 public machine test_helper_calls_authenticate_their_site_receiver_and_ticket()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 5, .. };
-    |tickets|::begin(@mutable host, owner, original);
-    let first: |tickets|::Binding = |tickets|::Binding {
-        root_index: 0,
-        request: |tickets|::Request { source_id: 5, start: 2, end: 6, slot: 7, implementation: 8 },
-        prepare: |tickets|::Site { machine_id: 2, operation_id: 11, boundary_id: 1 },
-        bind: |tickets|::Site { machine_id: 2, operation_id: 12, boundary_id: 2 }
-    };
-    let second: |tickets|::Binding = |tickets|::Binding {
-        root_index: 1,
-        request: |tickets|::Request { source_id: 5, start: 9, end: 13, slot: 7, implementation: 8 },
-        prepare: |tickets|::Site { machine_id: 3, operation_id: 11, boundary_id: 1 },
-        bind: |tickets|::Site { machine_id: 3, operation_id: 12, boundary_id: 2 }
-    };
-    check(|tickets|::install(@mutable host, first));
-    check(|tickets|::install(@mutable host, second));
-    probe(@mutable host, owner, original, first, second);
-    |tickets|::begin(@mutable host, owner, original);
-    check(|tickets|::install(@mutable host, first));
-    check(|tickets|::dispatch(@mutable host, owner, first.prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Refused);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 5, .. };
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            let first: |tickets|::Binding = |tickets|::Binding {
+                root_index: 0,
+                request: |tickets|::Request { source_id: 5, start: 2, end: 6, slot: 7, implementation: 8 },
+                prepare: |tickets|::Site { machine_id: 2, operation_id: 11, boundary_id: 1 },
+                bind: |tickets|::Site { machine_id: 2, operation_id: 12, boundary_id: 2 }
+            };
+            let second: |tickets|::Binding = |tickets|::Binding {
+                root_index: 1,
+                request: |tickets|::Request { source_id: 5, start: 9, end: 13, slot: 7, implementation: 8 },
+                prepare: |tickets|::Site { machine_id: 3, operation_id: 11, boundary_id: 1 },
+                bind: |tickets|::Site { machine_id: 3, operation_id: 12, boundary_id: 2 }
+            };
+            check(|tickets|::install(@mutable host, @mutable buffers, first));
+            check(|tickets|::install(@mutable host, @mutable buffers, second));
+            probe(@mutable host, @mutable buffers, owner, original, first, second);
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(|tickets|::install(@mutable host, @mutable buffers, first));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, first.prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Refused);
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 public machine test_repeated_execution_issues_fresh_tickets_and_preserves_commit_order()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 6, .. };
-    let first: |tickets|::Binding = |tickets|::Binding {
-        root_index: 0,
-        request: |tickets|::Request { source_id: 2, start: 7, end: 11, slot: 1, implementation: 2 },
-        prepare: |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 1 },
-        bind: |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 2 }
-    };
-    mutable duplicate: |tickets|::Binding = first;
-    duplicate.root_index = 1;
-    duplicate.prepare.operation_id = 3;
-    duplicate.bind.operation_id = 4;
-    |tickets|::begin(@mutable host, owner, original);
-    check(|tickets|::install(@mutable host, first));
-    check(|tickets|::install(@mutable host, duplicate));
-    check(|tickets|::dispatch(@mutable host, owner, first.prepare, receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, first.prepare, receiver) in |tickets|::Result::Ticket);
-    let zero: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
-    let one: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 1 };
-    check(|tickets|::dispatch(@mutable host, owner, duplicate.bind, one) in |tickets|::Result::Unit);
-    check(|tickets|::dispatch(@mutable host, owner, first.bind, zero) in |tickets|::Result::Unit);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
-    check(host.committed == 2 && host.executed[0] == 1 && host.executed[1] == 0);
-    |tickets|::begin(@mutable host, owner, original);
-    check(|tickets|::install(@mutable host, first));
-    check(|tickets|::dispatch(@mutable host, owner, first.bind, zero) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, first.prepare, receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, first.bind, zero) in |tickets|::Result::Unit);
-    check(|tickets|::finish(@mutable host, owner, false) in |tickets|::Completion::Refused);
-    check(host.committed == 0);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 6, .. };
+            let first: |tickets|::Binding = |tickets|::Binding {
+                root_index: 0,
+                request: |tickets|::Request { source_id: 2, start: 7, end: 11, slot: 1, implementation: 2 },
+                prepare: |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 1 },
+                bind: |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 2 }
+            };
+            mutable duplicate: |tickets|::Binding = first;
+            duplicate.root_index = 1;
+            duplicate.prepare.operation_id = 3;
+            duplicate.bind.operation_id = 4;
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(|tickets|::install(@mutable host, @mutable buffers, first));
+            check(|tickets|::install(@mutable host, @mutable buffers, duplicate));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, first.prepare, receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, first.prepare, receiver) in |tickets|::Result::Ticket);
+            let zero: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
+            let one: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 1 };
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, duplicate.bind, one) in |tickets|::Result::Unit);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, first.bind, zero) in |tickets|::Result::Unit);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
+            check(host.committed == 2 && host.executed[0] == 1 && host.executed[1] == 0);
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(|tickets|::install(@mutable host, @mutable buffers, first));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, first.bind, zero) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, first.prepare, receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, first.bind, zero) in |tickets|::Result::Unit);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, false) in |tickets|::Completion::Refused);
+            check(host.committed == 0);
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 public machine test_service_descriptions_share_tickets_but_never_execute_roots()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 5, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 1, boundary_id: 1 };
-    let describe: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 2, boundary_id: 2 };
-    let other_prepare: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 3, boundary_id: 1 };
-    let other_describe: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 4, boundary_id: 2 };
-    |tickets|::begin(@mutable host, owner, original);
-    let declarations: [|wire|::ServiceDeclarationRow; 2] = [
-        |wire|::ServiceDeclarationRow { service_id: 3, identity: 7, parents_count: 1, .. },
-        |wire|::ServiceDeclarationRow { service_id: 9, identity: 2, parents_start: 1, .. }
-    ];
-    let parents: [u64; 1] = [9];
-    check(!|tickets|::install_service(@mutable host, prepare, describe, 1, 3));
-    check(|reflection|::load(@mutable host.catalog, @declarations[..], @parents[..], 8));
-    check(host.catalog.count == 2 && host.catalog.parent_count == 1);
-    check(host.catalog.services[0].identity_index == 2 && host.catalog.services[1].identity_index == 7);
-    check(host.catalog.services[1].parent_count == 1 && host.catalog.parents[0] == 0);
-    check(!|tickets|::install_service(@mutable host, prepare, describe, 1, 7));
-    check(!|tickets|::install_service(@mutable host, prepare, describe, 1, 0));
-    check(!|tickets|::install_service(@mutable host, prepare, describe, 0, 3));
-    check(|tickets|::install_service(@mutable host, prepare, describe, 1, 3));
-    check(!|tickets|::install_service(@mutable host, prepare, other_describe, 2, 3));
-    check(|tickets|::install_service(@mutable host, other_prepare, other_describe, 2, 3));
-    check(|tickets|::dispatch(@mutable host, owner, prepare, receiver) in |tickets|::Result::Ticket);
-    let zero: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 0, structural_type: 19 };
-    check(|tickets|::dispatch(@mutable host, owner, other_describe, zero) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, describe, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, describe, |tickets|::Arguments::Describe { ticket: 0, structural_type: 0 }) in |tickets|::Result::Refused);
-    check(host.consumed == 0 && host.service_count == 0 && host.descriptions == 0);
-    match |tickets|::dispatch(@mutable host, owner, describe, zero) {
-        |tickets|::Result::Service { opaque_identity } -> check(opaque_identity == host.services[0].opaque_identity && opaque_identity != 0),
-        _ -> check(false)
-    };
-    check(host.services[0].identity_index == 7 && host.services[0].structural_type == 19);
-    mutable sets: [|options|::IssuedOptionRow; 1];
-    mutable count: u64 = 0;
-    let deferred: [|options|::DeferredServiceRow; 0] = [];
-    let extension: |options|::OptionIssueResult = |options|::extend_service_option(
-        @host.catalog.services[..],
-        host.catalog.count,
-        @host.services[..],
-        host.service_count,
-        @deferred[..],
-        0,
-        @mutable sets[..],
-        @mutable count,
-        0,
-        12,
-        host.services[0].opaque_identity,
-        19,
-        12
-    );
-    check(extension.status == |options|::OPT_OK && count == 1 && sets[0].service_slot == 1);
-    check(|tickets|::dispatch(@mutable host, owner, describe, zero) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, other_prepare, receiver) in |tickets|::Result::Ticket);
-    let one: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 1, structural_type: 19 };
-    check(|tickets|::dispatch(@mutable host, owner, other_describe, one) in |tickets|::Result::Service);
-    check(host.service_count == 1 && host.descriptions == 2 && host.consumed == 2 && host.committed == 0);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
-    |tickets|::begin(@mutable host, owner, original);
-    check(host.service_count == 0 && host.descriptions == 0 && host.issued == 0);
-    check(!|tickets|::install_service(@mutable host, prepare, describe, 1, 3));
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 5, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            let prepare: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 1, boundary_id: 1 };
+            let describe: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 2, boundary_id: 2 };
+            let other_prepare: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 3, boundary_id: 1 };
+            let other_describe: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 4, boundary_id: 2 };
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            let declarations: [|wire|::ServiceDeclarationRow; 2] = [
+                |wire|::ServiceDeclarationRow { service_id: 3, identity: 7, parents_count: 1, .. },
+                |wire|::ServiceDeclarationRow { service_id: 9, identity: 2, parents_start: 1, .. }
+            ];
+            let parents: [u64; 1] = [9];
+            check(!|tickets|::install_service(@mutable host, @mutable buffers, prepare, describe, 1, 3));
+            check(|reflection|::load(@mutable host.catalog, @declarations[..], @parents[..], 8));
+            check(host.catalog.count == 2 && host.catalog.parent_count == 1);
+            check(host.catalog.services[0].identity_index == 2 && host.catalog.services[1].identity_index == 7);
+            check(host.catalog.services[1].parent_count == 1 && host.catalog.parents[0] == 0);
+            check(!|tickets|::install_service(@mutable host, @mutable buffers, prepare, describe, 1, 7));
+            check(!|tickets|::install_service(@mutable host, @mutable buffers, prepare, describe, 1, 0));
+            check(!|tickets|::install_service(@mutable host, @mutable buffers, prepare, describe, 0, 3));
+            check(|tickets|::install_service(@mutable host, @mutable buffers, prepare, describe, 1, 3));
+            check(!|tickets|::install_service(@mutable host, @mutable buffers, prepare, other_describe, 2, 3));
+            check(|tickets|::install_service(@mutable host, @mutable buffers, other_prepare, other_describe, 2, 3));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, prepare, receiver) in |tickets|::Result::Ticket);
+            let zero: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 0, structural_type: 19 };
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, other_describe, zero) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, describe, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, describe, |tickets|::Arguments::Describe { ticket: 0, structural_type: 0 }) in |tickets|::Result::Refused);
+            check(host.consumed == 0 && host.service_count == 0 && host.descriptions == 0);
+            match |tickets|::dispatch(@mutable host, @mutable buffers, owner, describe, zero) {
+                |tickets|::Result::Service { opaque_identity } -> check(opaque_identity == host.services[0].opaque_identity && opaque_identity != 0),
+                _ -> check(false)
+            };
+            check(host.services[0].identity_index == 7 && host.services[0].structural_type == 19);
+            mutable sets: [|options|::IssuedOptionRow; 1];
+            mutable count: u64 = 0;
+            let deferred: [|options|::DeferredServiceRow; 0] = [];
+            let extension: |options|::OptionIssueResult = |options|::extend_service_option(
+                @host.catalog.services[..],
+                host.catalog.count,
+                @host.services[..],
+                host.service_count,
+                @deferred[..],
+                0,
+                @mutable sets[..],
+                @mutable count,
+                0,
+                12,
+                host.services[0].opaque_identity,
+                19,
+                12
+            );
+            check(extension.status == |options|::OPT_OK && count == 1 && sets[0].service_slot == 1);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, describe, zero) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, other_prepare, receiver) in |tickets|::Result::Ticket);
+            let one: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 1, structural_type: 19 };
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, other_describe, one) in |tickets|::Result::Service);
+            check(host.service_count == 1 && host.descriptions == 2 && host.consumed == 2 && host.committed == 0);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(host.service_count == 0 && host.descriptions == 0 && host.issued == 0);
+            check(!|tickets|::install_service(@mutable host, @mutable buffers, prepare, describe, 1, 3));
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 public machine test_product_service_tickets_issue_only_the_performed_path()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 6, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 1, boundary_id: 1 };
-    let describe: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 2, boundary_id: 2 };
-    let other: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 3, boundary_id: 1 };
-    let repeated: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 4, boundary_id: 2 };
-    |tickets|::begin(@mutable host, owner, original);
-    check(!|tickets|::install_product_service(@mutable host, prepare, describe, 0, "|io|::Read"));
-    check(!|tickets|::install_product_service(@mutable host, prepare, describe, 1, ""));
-    host.service_bytes = host.service_paths.length;
-    check(!|tickets|::install_product_service(@mutable host, prepare, describe, 1, "|io|::Read"));
-    host.service_bytes = 0;
-    check(|tickets|::install_product_service(@mutable host, prepare, describe, 1, "|io|::Read"));
-    check(!|tickets|::install_product_service(@mutable host, prepare, repeated, 2, "|io|::Other"));
-    check(host.service_bytes == 10 && host.deferred_count == 0 && host.count == 1);
-    check(|tickets|::install_product_service(@mutable host, other, repeated, 2, "|io|::Read"));
-    check(|tickets|::dispatch(@mutable host, owner, prepare, receiver) in |tickets|::Result::Ticket);
-    let zero: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 0, structural_type: 19 };
-    check(|tickets|::dispatch(@mutable host, owner, repeated, zero) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, describe, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
-    check(host.deferred_count == 0 && host.consumed == 0);
-    let marker: u64 = match |tickets|::dispatch(@mutable host, owner, describe, zero) {
-        |tickets|::Result::Service { opaque_identity } -> opaque_identity,
-        _ -> 0
-    };
-    check(marker == |options|::DEFERRED_SERVICE_BASE && host.deferred_count == 1 && host.service_count == 0 && host.catalog.count == 0);
-    check(|tickets|::dispatch(@mutable host, owner, describe, zero) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, other, receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, repeated, |tickets|::Arguments::Describe { ticket: 1, structural_type: 20 }) in |tickets|::Result::Refused);
-    check(host.deferred_count == 1 && host.consumed == 1);
-    let one: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 1, structural_type: 19 };
-    match |tickets|::dispatch(@mutable host, owner, repeated, one) {
-        |tickets|::Result::Service { opaque_identity } -> check(opaque_identity == marker),
-        _ -> check(false)
-    };
-    check(host.deferred_count == 1 && host.consumed == 2 && host.committed == 0);
-    let extension: |options|::OptionIssueResult = |options|::extend_service_option(
-        @host.catalog.services[..],
-        host.catalog.count,
-        @host.services[..],
-        host.service_count,
-        @host.deferred[..],
-        host.deferred_count,
-        @mutable host.options[..],
-        @mutable host.option_count,
-        0,
-        12,
-        marker,
-        19,
-        12
-    );
-    check(extension.status == |options|::OPT_OK && host.option_count == 1);
-    check(host.options[0].kind == |options|::OPTION_DEFERRED_SERVICE && host.options[0].span_a.offset == 0 && host.options[0].span_a.len == 10);
-    check(same_path(@host.service_paths[..10], "|io|::Read", 0));
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
-    check(host.deferred_count == 1 && host.service_bytes == 20);
-    |tickets|::begin(@mutable host, owner, original);
-    check(host.deferred_count == 0 && host.service_bytes == 0 && host.option_count == 0);
-    check(|tickets|::install_product_service(@mutable host, prepare, describe, 1, "|io|::Write"));
-    check(|tickets|::dispatch(@mutable host, owner, prepare, receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, describe, zero) in |tickets|::Result::Service);
-    check(|tickets|::finish(@mutable host, owner, false) in |tickets|::Completion::Refused);
-    check(host.deferred_count == 0 && host.service_bytes == 0);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 6, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            let prepare: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 1, boundary_id: 1 };
+            let describe: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 2, boundary_id: 2 };
+            let other: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 3, boundary_id: 1 };
+            let repeated: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 4, boundary_id: 2 };
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(!|tickets|::install_product_service(@mutable host, @mutable buffers, prepare, describe, 0, "|io|::Read"));
+            check(!|tickets|::install_product_service(@mutable host, @mutable buffers, prepare, describe, 1, ""));
+            host.service_bytes = host.service_paths.length;
+            check(!|tickets|::install_product_service(@mutable host, @mutable buffers, prepare, describe, 1, "|io|::Read"));
+            host.service_bytes = 0;
+            check(|tickets|::install_product_service(@mutable host, @mutable buffers, prepare, describe, 1, "|io|::Read"));
+            check(!|tickets|::install_product_service(@mutable host, @mutable buffers, prepare, repeated, 2, "|io|::Other"));
+            check(host.service_bytes == 10 && host.deferred_count == 0 && host.count == 1);
+            check(|tickets|::install_product_service(@mutable host, @mutable buffers, other, repeated, 2, "|io|::Read"));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, prepare, receiver) in |tickets|::Result::Ticket);
+            let zero: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 0, structural_type: 19 };
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, repeated, zero) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, describe, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
+            check(host.deferred_count == 0 && host.consumed == 0);
+            let marker: u64 = match |tickets|::dispatch(@mutable host, @mutable buffers, owner, describe, zero) {
+                |tickets|::Result::Service { opaque_identity } -> opaque_identity,
+                _ -> 0
+            };
+            check(marker == |options|::DEFERRED_SERVICE_BASE && host.deferred_count == 1 && host.service_count == 0 && host.catalog.count == 0);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, describe, zero) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, other, receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, repeated, |tickets|::Arguments::Describe { ticket: 1, structural_type: 20 }) in |tickets|::Result::Refused);
+            check(host.deferred_count == 1 && host.consumed == 1);
+            let one: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 1, structural_type: 19 };
+            match |tickets|::dispatch(@mutable host, @mutable buffers, owner, repeated, one) {
+                |tickets|::Result::Service { opaque_identity } -> check(opaque_identity == marker),
+                _ -> check(false)
+            };
+            check(host.deferred_count == 1 && host.consumed == 2 && host.committed == 0);
+            let extension: |options|::OptionIssueResult = |options|::extend_service_option(
+                @host.catalog.services[..],
+                host.catalog.count,
+                @host.services[..],
+                host.service_count,
+                @host.deferred[..],
+                host.deferred_count,
+                @mutable host.options[..],
+                @mutable host.option_count,
+                0,
+                12,
+                marker,
+                19,
+                12
+            );
+            check(extension.status == |options|::OPT_OK && host.option_count == 1);
+            check(host.options[0].kind == |options|::OPTION_DEFERRED_SERVICE && host.options[0].span_a.offset == 0 && host.options[0].span_a.len == 10);
+            check(same_path(@host.service_paths[..10], "|io|::Read", 0));
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
+            check(host.deferred_count == 1 && host.service_bytes == 20);
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(host.deferred_count == 0 && host.service_bytes == 0 && host.option_count == 0);
+            check(|tickets|::install_product_service(@mutable host, @mutable buffers, prepare, describe, 1, "|io|::Write"));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, prepare, receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, describe, zero) in |tickets|::Result::Service);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, false) in |tickets|::Completion::Refused);
+            check(host.deferred_count == 0 && host.service_bytes == 0);
+
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 
     machine same_path(
         actual: @[u8],
@@ -301,6 +346,7 @@ public machine test_product_service_tickets_issue_only_the_performed_path()
 
 public machine test_reflected_service_catalog_admits_only_complete_graphs()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable catalog: |reflection|::Catalog = |reflection|::Catalog { .. };
     mutable rows: [|wire|::ServiceDeclarationRow; 2] = [
@@ -339,63 +385,83 @@ machine site(
 
 public machine test_unsafe_atoms_require_an_executed_pair_and_the_returned_owner()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    let read: u8 = |vocabulary|::UNSAFE_RAW_MEMORY_READ;
-    let foreign: u8 = |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION;
-    |tickets|::begin(@mutable host, owner, original);
-    check(!|tickets|::install_unsafe(@mutable host, site(1, 1), site(2, 2), 0, read));
-    check(!|tickets|::install_unsafe(@mutable host, site(1, 1), site(2, 2), 1, 4));
-    check(|tickets|::install_unsafe(@mutable host, site(1, 1), site(2, 2), 1, read));
-    check(|tickets|::install_unsafe(@mutable host, site(3, 1), site(4, 2), 2, read));
-    check(|tickets|::install_unsafe(@mutable host, site(5, 1), site(6, 2), 3, foreign));
-    check(|tickets|::install_provider(@mutable host, site(7, 1), site(8, 3), 0, |tickets|::ProviderForm::Plain));
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
-    let first: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 2), first) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(6, 2), first) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(8, 3), first) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Mode { ticket: 0, mode: 0 }) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), first) in |tickets|::Result::Unit);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), first) in |tickets|::Result::Refused);
-    check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, owner)));
-    check(|tickets|::dispatch(@mutable host, owner, site(5, 1), receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(6, 2), |tickets|::Arguments::Unsigned { ticket: 1 }) in |tickets|::Result::Unit);
-    check(host.unsafe_enables == 2);
-    check(|tickets|::dispatch(@mutable host, owner, site(3, 1), receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 2), |tickets|::Arguments::Unsigned { ticket: 2 }) in |tickets|::Result::Unit);
-    check(host.unsafe_enables == 3 && host.consumed == 3);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
-    let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@host, owner);
-    check(atoms.bits == (|vocabulary|::unsafe_atom_bit(read) | |vocabulary|::unsafe_atom_bit(foreign)));
-    check(host.committed == 0 && host.service_count == 0 && host.provider_count == 0);
-    mutable other: |tickets|::Owner = owner;
-    other.fingerprint[31] = 1;
-    check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, other)));
-    |tickets|::begin(@mutable host, other, original);
-    check(host.unsafe_enables == 0);
-    check(|tickets|::finish(@mutable host, other, true) in |tickets|::Completion::Returned);
-    check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, other)));
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            let read: u8 = |vocabulary|::UNSAFE_RAW_MEMORY_READ;
+            let foreign: u8 = |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION;
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(!|tickets|::install_unsafe(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 0, read));
+            check(!|tickets|::install_unsafe(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 1, 4));
+            check(|tickets|::install_unsafe(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 1, read));
+            check(|tickets|::install_unsafe(@mutable host, @mutable buffers, site(3, 1), site(4, 2), 2, read));
+            check(|tickets|::install_unsafe(@mutable host, @mutable buffers, site(5, 1), site(6, 2), 3, foreign));
+            check(|tickets|::install_provider(@mutable host, @mutable buffers, site(7, 1), site(8, 3), 0, |tickets|::ProviderForm::Plain));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+            let first: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4, 2), first) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(6, 2), first) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(8, 3), first) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), |tickets|::Arguments::Mode { ticket: 0, mode: 0 }) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), first) in |tickets|::Result::Unit);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), first) in |tickets|::Result::Refused);
+            check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, owner)));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(5, 1), receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(6, 2), |tickets|::Arguments::Unsigned { ticket: 1 }) in |tickets|::Result::Unit);
+            check(host.unsafe_enables == 2);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(3, 1), receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4, 2), |tickets|::Arguments::Unsigned { ticket: 2 }) in |tickets|::Result::Unit);
+            check(host.unsafe_enables == 3 && host.consumed == 3);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
+            let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@host, owner);
+            check(atoms.bits == (|vocabulary|::unsafe_atom_bit(read) | |vocabulary|::unsafe_atom_bit(foreign)));
+            check(host.committed == 0 && host.service_count == 0 && host.provider_count == 0);
+            mutable other: |tickets|::Owner = owner;
+            other.fingerprint[31] = 1;
+            check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, other)));
+            |tickets|::begin(@mutable host, @mutable buffers, other, original);
+            check(host.unsafe_enables == 0);
+            check(|tickets|::finish(@mutable host, @mutable buffers, other, true) in |tickets|::Completion::Returned);
+            check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, other)));
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 public machine test_unconsumed_ticket_discards_committed_unsafe_atoms()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 10, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    |tickets|::begin(@mutable host, owner, original);
-    check(|tickets|::install_unsafe(@mutable host, site(1, 1), site(2, 2), 1, |vocabulary|::UNSAFE_RAW_MEMORY_WRITE));
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Unsigned { ticket: 1 }) in |tickets|::Result::Unit);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Refused);
-    check(host.unsafe_enables == 0 && |vocabulary|::unsafe_atom_set_is_empty(host.enabled_unsafe_atoms));
-    check(!|tickets|::returned_to(@host, owner));
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 10, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(|tickets|::install_unsafe(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 1, |vocabulary|::UNSAFE_RAW_MEMORY_WRITE));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), |tickets|::Arguments::Unsigned { ticket: 1 }) in |tickets|::Result::Unit);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Refused);
+            check(host.unsafe_enables == 0 && |vocabulary|::unsafe_atom_set_is_empty(host.enabled_unsafe_atoms));
+            check(!|tickets|::returned_to(@host, owner));
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 machine native_arguments(
@@ -416,38 +482,60 @@ machine native_arguments(
 // and unsafe selections. Drive the host through the last valid pair and ticket.
 public machine test_native_batch_reaches_the_last_ticket()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 19, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    let count: u64 = |tickets|::MAX_BINDING_PAIRS;
-    check(count >= 1044);
-    |tickets|::begin(@mutable host, owner, original);
-    install_batch(@mutable host, 0, count);
-    check(!|tickets|::install_native(@mutable host, site(5001, 1), site(5002, 2), count, |vocabulary|::EXT_BIND_FOREIGN));
-    check(host.count == count && host.native_sites == count);
-    run_batch(@mutable host, owner, receiver, count);
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Refused);
-    check(host.issued == count && host.consumed == count && host.native_count == count);
-    check(host.native_rows[0].index == count - 1 && host.native_rows[count - 1].index == 0);
-    check(host.native_rows[count - 1].locator_id == count);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
-    check(|tickets|::returned_to(@host, owner));
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 19, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            let count: u64 = |tickets|::MAX_BINDING_PAIRS;
+            check(count >= 1044);
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            install_batch(@mutable host, @mutable buffers, 0, count);
+            check(!|tickets|::install_native(@mutable host, @mutable buffers, site(1, 1), site(5002, 2), count, |vocabulary|::EXT_BIND_FOREIGN));
+            check(host.count == count && host.native_sites == count);
+            run_batch(@mutable host, @mutable buffers, owner, receiver, count);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Refused);
+            check(host.issued == count && host.consumed == count && host.native_count == count);
+            let native_view: @[|tickets|::Native] = |tickets|::native_slice(@buffers);
+            check(native_view.length == count);
+            match native_view.length == count {
+                true -> {
+                    check(native_view[0].index == count - 1 && native_view[count - 1].index == 0);
+                    check(native_view[count - 1].locator_id == count);
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
+            check(|tickets|::returned_to(@host, owner));
+
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 
     machine install_batch(
         host: @mutable |tickets|::Activation,
+        buffers: @mutable |tickets|::ActivationBuffers,
         index: u64,
         limit: u64
     )
         requires index <= limit
+        reaches |vm|::OsPageMemory
         crashes? Trap
         terminates by limit - index {
         transition index < limit {
             true -> {
                 let op: u64 = index *| 2;
-                check(|tickets|::install_native(host, site(op +| 1, 1), site(op +| 2, 2), index, |vocabulary|::EXT_BIND_FOREIGN));
-                install_batch(host, index + 1, limit)
+                check(|tickets|::install_native(host, buffers, site(op +| 1, 1), site(op +| 2, 2), index, |vocabulary|::EXT_BIND_FOREIGN));
+                install_batch(host, buffers, index + 1, limit)
             },
             false -> {}
         }
@@ -455,21 +543,23 @@ public machine test_native_batch_reaches_the_last_ticket()
 
     machine run_batch(
         host: @mutable |tickets|::Activation,
+        buffers: @mutable |tickets|::ActivationBuffers,
         owner: |tickets|::Owner,
         receiver: |tickets|::Arguments,
         remaining: u64
     )
         requires remaining <= |tickets|::MAX_BINDING_PAIRS
+        reaches |vm|::OsPageMemory
         crashes? Trap
         terminates by remaining {
         transition remaining != 0 {
             true -> {
                 let op: u64 = (remaining - 1) *| 2;
                 let ticket: u64 = |tickets|::MAX_BINDING_PAIRS - remaining;
-                check(|tickets|::dispatch(host, owner, site(op +| 1, 1), receiver) in |tickets|::Result::Ticket);
+                check(|tickets|::dispatch(host, buffers, owner, site(op +| 1, 1), receiver) in |tickets|::Result::Ticket);
                 let args: |tickets|::Arguments = native_arguments(ticket, 0, |vocabulary|::EXT_BIND_FOREIGN, ticket +| 1);
-                check(|tickets|::dispatch(host, owner, site(op +| 2, 2), args) in |tickets|::Result::Unit);
-                run_batch(host, owner, receiver, remaining - 1)
+                check(|tickets|::dispatch(host, buffers, owner, site(op +| 2, 2), args) in |tickets|::Result::Unit);
+                run_batch(host, buffers, owner, receiver, remaining - 1)
             },
             false -> {}
         }
@@ -481,58 +571,94 @@ public machine test_native_batch_reaches_the_last_ticket()
 // exceeding MAX_BINDING_PAIRS fails closed without mutating host state.
 public machine test_mixed_system_scale_batch_exceeds_legacy_cap_and_refuses_overflow()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 29, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    let unsafe_total: u64 = 4;
-    let native_total: u64 = 808;
-    let provider_total: u64 = 232;
-    let system_total: u64 = unsafe_total + native_total + provider_total;
-    check(system_total == 1044 && system_total <= |tickets|::MAX_BINDING_PAIRS);
-    |tickets|::begin(@mutable host, owner, original);
-    install_unsafe_batch(@mutable host, 0, unsafe_total);
-    install_native_batch(@mutable host, 0, native_total, unsafe_total *| 2);
-    install_provider_batch(@mutable host, 0, provider_total, (unsafe_total + native_total) *| 2);
-    check(host.count == system_total && host.native_sites == native_total && host.provider_sites == provider_total);
-    run_unsafe_batch(@mutable host, owner, receiver, 0, unsafe_total);
-    run_native_batch(@mutable host, owner, receiver, 0, native_total, unsafe_total *| 2, unsafe_total);
-    run_provider_batch(@mutable host, owner, receiver, 0, provider_total, (unsafe_total + native_total) *| 2, unsafe_total + native_total);
-    check(host.issued == system_total && host.consumed == system_total);
-    check(host.unsafe_enables == unsafe_total && host.native_count == native_total && host.provider_count == provider_total);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 29, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            let unsafe_total: u64 = 4;
+            let native_total: u64 = 808;
+            let provider_total: u64 = 232;
+            let system_total: u64 = unsafe_total + native_total + provider_total;
+            check(system_total == 1044 && system_total <= |tickets|::MAX_BINDING_PAIRS);
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            install_unsafe_batch(@mutable host, @mutable buffers, 0, unsafe_total);
+            install_native_batch(@mutable host, @mutable buffers, 0, native_total, unsafe_total *| 2);
+            install_provider_batch(@mutable host, @mutable buffers, 0, provider_total, (unsafe_total + native_total) *| 2);
+            check(host.count == system_total && host.native_sites == native_total && host.provider_sites == provider_total);
+            run_unsafe_batch(@mutable host, @mutable buffers, owner, receiver, 0, unsafe_total);
+            run_native_batch(@mutable host, @mutable buffers, owner, receiver, 0, native_total, unsafe_total *| 2, unsafe_total);
+            run_provider_batch(
+                @mutable host,
+                @mutable buffers,
+                owner,
+                receiver,
+                0,
+                provider_total,
+                (unsafe_total + native_total) *| 2,
+                unsafe_total + native_total
+            );
+            check(host.issued == system_total && host.consumed == system_total);
+            check(host.unsafe_enables == unsafe_total && host.native_count == native_total && host.provider_count == provider_total);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
 
-    // Negative twin: fill the shared pair table across unsafe + native + provider
-    // up to MAX_BINDING_PAIRS and confirm the next provider/native/unsafe install
-    // fails closed with host.count unchanged.
-    let overflow_owner: |tickets|::Owner = |tickets|::Owner { invocation: 30, .. };
-    |tickets|::begin(@mutable host, overflow_owner, original);
-    let fill_native: u64 = |tickets|::MAX_BINDING_PAIRS - unsafe_total - provider_total;
-    install_unsafe_batch(@mutable host, 0, unsafe_total);
-    install_native_batch(@mutable host, 0, fill_native, unsafe_total *| 2);
-    install_provider_batch(@mutable host, 0, provider_total, (unsafe_total + fill_native) *| 2);
-    check(host.count == |tickets|::MAX_BINDING_PAIRS);
-    let extra_op: u64 = |tickets|::MAX_BINDING_PAIRS *| 2 +| 10;
-    check(!|tickets|::install_provider(@mutable host, site(extra_op, 1), site(extra_op +| 1, 2), provider_total, |tickets|::ProviderForm::Target));
-    check(!|tickets|::install_native(@mutable host, site(extra_op +| 2, 1), site(extra_op +| 3, 2), fill_native, |vocabulary|::EXT_BIND_FOREIGN));
-    check(!|tickets|::install_unsafe(@mutable host, site(extra_op +| 4, 1), site(extra_op +| 5, 2), 99, 0));
-    check(host.count == |tickets|::MAX_BINDING_PAIRS && host.provider_sites == provider_total && host.native_sites == fill_native);
+            // Negative twin: fill the shared pair table across unsafe + native + provider
+            // up to MAX_BINDING_PAIRS and confirm the next provider/native/unsafe install
+            // fails closed with host.count unchanged.
+            let overflow_owner: |tickets|::Owner = |tickets|::Owner { invocation: 30, .. };
+            |tickets|::begin(@mutable host, @mutable buffers, overflow_owner, original);
+            let fill_native: u64 = |tickets|::MAX_BINDING_PAIRS - unsafe_total - provider_total;
+            install_unsafe_batch(@mutable host, @mutable buffers, 0, unsafe_total);
+            install_native_batch(@mutable host, @mutable buffers, 0, fill_native, unsafe_total *| 2);
+            install_provider_batch(@mutable host, @mutable buffers, 0, provider_total, (unsafe_total + fill_native) *| 2);
+            check(host.count == |tickets|::MAX_BINDING_PAIRS);
+            let extra_op: u64 = |tickets|::MAX_BINDING_PAIRS *| 2 +| 10;
+            check(|tickets|::install_provider(
+                @mutable host,
+                @mutable buffers,
+                site(extra_op, 1),
+                site(extra_op +| 1, 2),
+                provider_total,
+                |tickets|::ProviderForm::Target
+            ));
+            check(|tickets|::install_native(
+                @mutable host,
+                @mutable buffers,
+                site(extra_op +| 2, 1),
+                site(extra_op +| 3, 2),
+                fill_native,
+                |vocabulary|::EXT_BIND_FOREIGN
+            ));
+            check(|tickets|::install_unsafe(@mutable host, @mutable buffers, site(extra_op +| 4, 1), site(extra_op +| 5, 2), 99, 0));
+            check(host.count == |tickets|::MAX_BINDING_PAIRS +| 3 && host.provider_sites == provider_total +| 1 && host.native_sites == fill_native +| 1);
+
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 
     machine install_unsafe_batch(
         host: @mutable |tickets|::Activation,
+        buffers: @mutable |tickets|::ActivationBuffers,
         index: u64,
         limit: u64
     )
         requires index <= limit && limit <= 1000
+        reaches |vm|::OsPageMemory
         crashes? Trap
         terminates by limit - index {
         transition index < limit {
             true -> {
                 let op: u64 = index *| 2;
                 let atom: u8 = (index % |vocabulary|::UNSAFE_ATOM_COUNT) as u8;
-                check(|tickets|::install_unsafe(host, site(op +| 1, 1), site(op +| 2, 2), (index +| 1) as u32, atom));
-                install_unsafe_batch(host, index + 1, limit)
+                check(|tickets|::install_unsafe(host, buffers, site(op +| 1, 1), site(op +| 2, 2), (index +| 1) as u32, atom));
+                install_unsafe_batch(host, buffers, index + 1, limit)
             },
             false -> {}
         }
@@ -540,18 +666,20 @@ public machine test_mixed_system_scale_batch_exceeds_legacy_cap_and_refuses_over
 
     machine install_native_batch(
         host: @mutable |tickets|::Activation,
+        buffers: @mutable |tickets|::ActivationBuffers,
         index: u64,
         limit: u64,
         base_op: u64
     )
         requires index <= limit
+        reaches |vm|::OsPageMemory
         crashes? Trap
         terminates by limit - index {
         transition index < limit {
             true -> {
                 let op: u64 = base_op +| (index *| 2);
-                check(|tickets|::install_native(host, site(op +| 1, 1), site(op +| 2, 2), index, |vocabulary|::EXT_BIND_FOREIGN));
-                install_native_batch(host, index + 1, limit, base_op)
+                check(|tickets|::install_native(host, buffers, site(op +| 1, 1), site(op +| 2, 2), index, |vocabulary|::EXT_BIND_FOREIGN));
+                install_native_batch(host, buffers, index + 1, limit, base_op)
             },
             false -> {}
         }
@@ -559,18 +687,20 @@ public machine test_mixed_system_scale_batch_exceeds_legacy_cap_and_refuses_over
 
     machine install_provider_batch(
         host: @mutable |tickets|::Activation,
+        buffers: @mutable |tickets|::ActivationBuffers,
         index: u64,
         limit: u64,
         base_op: u64
     )
         requires index <= limit
+        reaches |vm|::OsPageMemory
         crashes? Trap
         terminates by limit - index {
         transition index < limit {
             true -> {
                 let op: u64 = base_op +| (index *| 2);
-                check(|tickets|::install_provider(host, site(op +| 1, 1), site(op +| 2, 2), index, |tickets|::ProviderForm::Target));
-                install_provider_batch(host, index + 1, limit, base_op)
+                check(|tickets|::install_provider(host, buffers, site(op +| 1, 1), site(op +| 2, 2), index, |tickets|::ProviderForm::Target));
+                install_provider_batch(host, buffers, index + 1, limit, base_op)
             },
             false -> {}
         }
@@ -578,20 +708,22 @@ public machine test_mixed_system_scale_batch_exceeds_legacy_cap_and_refuses_over
 
     machine run_unsafe_batch(
         host: @mutable |tickets|::Activation,
+        buffers: @mutable |tickets|::ActivationBuffers,
         owner: |tickets|::Owner,
         receiver: |tickets|::Arguments,
         index: u64,
         limit: u64
     )
         requires index <= limit
+        reaches |vm|::OsPageMemory
         crashes? Trap
         terminates by limit - index {
         transition index < limit {
             true -> {
                 let op: u64 = index *| 2;
-                check(|tickets|::dispatch(host, owner, site(op +| 1, 1), receiver) in |tickets|::Result::Ticket);
-                check(|tickets|::dispatch(host, owner, site(op +| 2, 2), |tickets|::Arguments::Unsigned { ticket: index }) in |tickets|::Result::Unit);
-                run_unsafe_batch(host, owner, receiver, index + 1, limit)
+                check(|tickets|::dispatch(host, buffers, owner, site(op +| 1, 1), receiver) in |tickets|::Result::Ticket);
+                check(|tickets|::dispatch(host, buffers, owner, site(op +| 2, 2), |tickets|::Arguments::Unsigned { ticket: index }) in |tickets|::Result::Unit);
+                run_unsafe_batch(host, buffers, owner, receiver, index + 1, limit)
             },
             false -> {}
         }
@@ -599,6 +731,7 @@ public machine test_mixed_system_scale_batch_exceeds_legacy_cap_and_refuses_over
 
     machine run_native_batch(
         host: @mutable |tickets|::Activation,
+        buffers: @mutable |tickets|::ActivationBuffers,
         owner: |tickets|::Owner,
         receiver: |tickets|::Arguments,
         index: u64,
@@ -607,16 +740,17 @@ public machine test_mixed_system_scale_batch_exceeds_legacy_cap_and_refuses_over
         ticket_base: u64
     )
         requires index <= limit
+        reaches |vm|::OsPageMemory
         crashes? Trap
         terminates by limit - index {
         transition index < limit {
             true -> {
                 let op: u64 = base_op +| (index *| 2);
                 let ticket: u64 = ticket_base +| index;
-                check(|tickets|::dispatch(host, owner, site(op +| 1, 1), receiver) in |tickets|::Result::Ticket);
+                check(|tickets|::dispatch(host, buffers, owner, site(op +| 1, 1), receiver) in |tickets|::Result::Ticket);
                 let args: |tickets|::Arguments = native_arguments(ticket, 0, |vocabulary|::EXT_BIND_FOREIGN, index +| 1);
-                check(|tickets|::dispatch(host, owner, site(op +| 2, 2), args) in |tickets|::Result::Unit);
-                run_native_batch(host, owner, receiver, index + 1, limit, base_op, ticket_base)
+                check(|tickets|::dispatch(host, buffers, owner, site(op +| 2, 2), args) in |tickets|::Result::Unit);
+                run_native_batch(host, buffers, owner, receiver, index + 1, limit, base_op, ticket_base)
             },
             false -> {}
         }
@@ -624,6 +758,7 @@ public machine test_mixed_system_scale_batch_exceeds_legacy_cap_and_refuses_over
 
     machine run_provider_batch(
         host: @mutable |tickets|::Activation,
+        buffers: @mutable |tickets|::ActivationBuffers,
         owner: |tickets|::Owner,
         receiver: |tickets|::Arguments,
         index: u64,
@@ -632,16 +767,17 @@ public machine test_mixed_system_scale_batch_exceeds_legacy_cap_and_refuses_over
         ticket_base: u64
     )
         requires index <= limit
+        reaches |vm|::OsPageMemory
         crashes? Trap
         terminates by limit - index {
         transition index < limit {
             true -> {
                 let op: u64 = base_op +| (index *| 2);
                 let ticket: u64 = ticket_base +| index;
-                check(|tickets|::dispatch(host, owner, site(op +| 1, 1), receiver) in |tickets|::Result::Ticket);
+                check(|tickets|::dispatch(host, buffers, owner, site(op +| 1, 1), receiver) in |tickets|::Result::Ticket);
                 let args: |tickets|::Arguments = |tickets|::Arguments::Target { ticket: ticket, code: 0 };
-                check(|tickets|::dispatch(host, owner, site(op +| 2, 2), args) in |tickets|::Result::Unit);
-                run_provider_batch(host, owner, receiver, index + 1, limit, base_op, ticket_base)
+                check(|tickets|::dispatch(host, buffers, owner, site(op +| 2, 2), args) in |tickets|::Result::Unit);
+                run_provider_batch(host, buffers, owner, receiver, index + 1, limit, base_op, ticket_base)
             },
             false -> {}
         }
@@ -650,174 +786,248 @@ public machine test_mixed_system_scale_batch_exceeds_legacy_cap_and_refuses_over
 
 public machine test_discarded_pairs_release_both_colliding_operations_for_retry()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 21, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    let kind: u8 = |vocabulary|::EXT_BIND_FOREIGN;
-    |tickets|::begin(@mutable host, owner, original);
-    check(|tickets|::install_native(@mutable host, site(1, 1), site(4097, 2), 0, kind));
-    let first: u64 = host.count;
-    check(|tickets|::install_unsafe(@mutable host, site(8193, 3), site(12289, 4), 1, 0));
-    check(!|tickets|::install_unsafe(@mutable host, site(16385, 3), site(12289, 4), 2, 0));
-    |tickets|::discard_unissued_pairs(@mutable host, first);
-    check(host.count == 1 && host.native_sites == 1);
-    check(!|tickets|::install_unsafe(@mutable host, site(1, 3), site(12289, 4), 1, 0));
-    check(|tickets|::install_unsafe(@mutable host, site(8193, 3), site(12289, 4), 1, 0));
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
-    |tickets|::discard_unissued_pairs(@mutable host, 0);
-    check(host.count == 2);
-    check(|tickets|::dispatch(@mutable host, owner, site(4097, 2), native_arguments(0, 0, kind, 1)) in |tickets|::Result::Unit);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 21, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            let kind: u8 = |vocabulary|::EXT_BIND_FOREIGN;
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(|tickets|::install_native(@mutable host, @mutable buffers, site(1, 1), site(4097, 2), 0, kind));
+            let first: u64 = host.count;
+            check(|tickets|::install_unsafe(@mutable host, @mutable buffers, site(8193, 3), site(12289, 4), 1, 0));
+            check(!|tickets|::install_unsafe(@mutable host, @mutable buffers, site(16385, 3), site(12289, 4), 2, 0));
+            |tickets|::discard_unissued_pairs(@mutable host, @mutable buffers, first);
+            check(host.count == 1 && host.native_sites == 1);
+            check(!|tickets|::install_unsafe(@mutable host, @mutable buffers, site(1, 3), site(12289, 4), 1, 0));
+            check(|tickets|::install_unsafe(@mutable host, @mutable buffers, site(8193, 3), site(12289, 4), 1, 0));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+            |tickets|::discard_unissued_pairs(@mutable host, @mutable buffers, 0);
+            check(host.count == 2);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4097, 2), native_arguments(0, 0, kind, 1)) in |tickets|::Result::Unit);
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 public machine test_colliding_operations_keep_their_exact_site_and_boundary()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 20, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    let kind: u8 = |vocabulary|::EXT_BIND_FOREIGN;
-    |tickets|::begin(@mutable host, owner, original);
-    check(|tickets|::install_native(@mutable host, site(1, 1), site(4097, 2), 0, kind));
-    check(!|tickets|::install_native(@mutable host, site(2, 1), site(4097, 3), 1, kind));
-    check(|tickets|::install_native(@mutable host, site(2, 1), site(8193, 3), 1, kind));
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
-    let args: |tickets|::Arguments = native_arguments(0, 0, kind, 1);
-    check(|tickets|::dispatch(@mutable host, owner, site(4097, 3), args) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(8193, 3), args) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(4097, 2), args) in |tickets|::Result::Unit);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
-    |tickets|::begin(@mutable host, owner, original);
-    check(|tickets|::install_native(@mutable host, site(1, 1), site(4097, 2), 0, kind));
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 1), receiver) in |tickets|::Result::Refused);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 20, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            let kind: u8 = |vocabulary|::EXT_BIND_FOREIGN;
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(|tickets|::install_native(@mutable host, @mutable buffers, site(1, 1), site(4097, 2), 0, kind));
+            check(!|tickets|::install_native(@mutable host, @mutable buffers, site(2, 1), site(4097, 3), 1, kind));
+            check(|tickets|::install_native(@mutable host, @mutable buffers, site(2, 1), site(8193, 3), 1, kind));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+            let args: |tickets|::Arguments = native_arguments(0, 0, kind, 1);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4097, 3), args) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(8193, 3), args) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4097, 2), args) in |tickets|::Result::Unit);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(|tickets|::install_native(@mutable host, @mutable buffers, site(1, 1), site(4097, 2), 0, kind));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 1), receiver) in |tickets|::Result::Refused);
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 public machine test_native_tickets_preserve_the_source_pair_and_decoded_locator_order()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 18, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    let binding: u8 = |vocabulary|::EXT_BIND_FOREIGN;
-    let exporting: u8 = |vocabulary|::EXT_BIND_FOREIGN_EXPORT;
-    |tickets|::begin(@mutable host, owner, original);
-    check(!|tickets|::install_native(@mutable host, site(1, 1), site(2, 2), 0, |vocabulary|::EXT_BIND_DLL_IMPORT));
-    check(!|tickets|::install_native(@mutable host, site(2, 1), site(1, 2), 0, binding));
-    check(|tickets|::install_native(@mutable host, site(1, 1), site(2, 2), 0, binding));
-    check(|tickets|::install_native(@mutable host, site(3, 1), site(4, 3), 1, exporting));
-    check(|tickets|::install_provider(@mutable host, site(5, 1), site(6, 4), 0, |tickets|::ProviderForm::Target));
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(3, 1), receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(5, 1), receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(2, 0, binding, 1)) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 3), native_arguments(0, 0, exporting, 1)) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 3), native_arguments(1, 0, binding, 1)) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(0, 256, binding, 1)) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(0, 0, binding, 0)) in |tickets|::Result::Refused);
-    check(host.native_count == 0 && host.consumed == 0);
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 3), native_arguments(1, 4, exporting, 1)) in |tickets|::Result::Unit);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(0, 0, binding, 1)) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(0, 0, binding, 2)) in |tickets|::Result::Unit);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(0, 0, binding, 3)) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(6, 4), |tickets|::Arguments::Target { ticket: 2, code: 0 }) in |tickets|::Result::Unit);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
-    check(|tickets|::returned_to(@host, owner) && host.native_count == 2 && host.provider_count == 1 && host.committed == 0);
-    let first: |tickets|::Native = host.native_rows[0];
-    let second: |tickets|::Native = host.native_rows[1];
-    check(first.index == 1 && first.kind == exporting && first.locator_id == 1 && first.target == |catalog|::TARGET_WINDOWS_X86_64);
-    check(second.index == 0 && second.kind == binding && second.locator_id == 2 && second.target == |catalog|::TARGET_LINUX_ARM64);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 18, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            let binding: u8 = |vocabulary|::EXT_BIND_FOREIGN;
+            let exporting: u8 = |vocabulary|::EXT_BIND_FOREIGN_EXPORT;
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(!|tickets|::install_native(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 0, |vocabulary|::EXT_BIND_DLL_IMPORT));
+            check(!|tickets|::install_native(@mutable host, @mutable buffers, site(2, 1), site(1, 2), 0, binding));
+            check(|tickets|::install_native(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 0, binding));
+            check(|tickets|::install_native(@mutable host, @mutable buffers, site(3, 1), site(4, 3), 1, exporting));
+            check(|tickets|::install_provider(@mutable host, @mutable buffers, site(5, 1), site(6, 4), 0, |tickets|::ProviderForm::Target));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(3, 1), receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(5, 1), receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), native_arguments(2, 0, binding, 1)) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4, 3), native_arguments(0, 0, exporting, 1)) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4, 3), native_arguments(1, 0, binding, 1)) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), native_arguments(0, 256, binding, 1)) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), native_arguments(0, 0, binding, 0)) in |tickets|::Result::Refused);
+            check(host.native_count == 0 && host.consumed == 0);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4, 3), native_arguments(1, 4, exporting, 1)) in |tickets|::Result::Unit);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), native_arguments(0, 0, binding, 1)) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), native_arguments(0, 0, binding, 2)) in |tickets|::Result::Unit);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), native_arguments(0, 0, binding, 3)) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(6, 4), |tickets|::Arguments::Target { ticket: 2, code: 0 }) in |tickets|::Result::Unit);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
+            check(|tickets|::returned_to(@host, owner) && host.native_count == 2 && host.provider_count == 1 && host.committed == 0);
+            let native_view: @[|tickets|::Native] = |tickets|::native_slice(@buffers);
+            match native_view.length >= 2u64 {
+                true -> {
+                    let first: |tickets|::Native = native_view[0];
+                    let second: |tickets|::Native = native_view[1];
+                    check(first.index == 1 && first.kind == exporting && first.locator_id == 1 && first.target == |catalog|::TARGET_WINDOWS_X86_64);
+                    check(second.index == 0 && second.kind == binding && second.locator_id == 2 && second.target == |catalog|::TARGET_LINUX_ARM64);
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 public machine test_an_unfinished_build_discards_its_native_selections()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 19, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 7, record_type: 9 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    let kind: u8 = |vocabulary|::EXT_BIND_FUNCTION_FIELD;
-    |tickets|::begin(@mutable host, owner, original);
-    check(|tickets|::install_native(@mutable host, site(1, 1), site(2, 2), 0, kind));
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(0, 1, kind, 1)) in |tickets|::Result::Unit);
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
-    check(host.native_count == 1);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Refused);
-    check(host.native_count == 0 && !|tickets|::returned_to(@host, owner));
-    |tickets|::begin(@mutable host, owner, original);
-    check(host.native_sites == 0 && host.native_count == 0);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 19, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 7, record_type: 9 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            let kind: u8 = |vocabulary|::EXT_BIND_FUNCTION_FIELD;
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(|tickets|::install_native(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 0, kind));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), native_arguments(0, 1, kind, 1)) in |tickets|::Result::Unit);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+            check(host.native_count == 1);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Refused);
+            check(host.native_count == 0 && !|tickets|::returned_to(@host, owner));
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(host.native_sites == 0 && host.native_count == 0);
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 public machine test_provider_options_belong_to_one_pair_and_commit_in_execution_order()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 6, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    |tickets|::begin(@mutable host, owner, original);
-    check(!|tickets|::install_provider(@mutable host, site(1, 1), site(2, 2), 1, |tickets|::ProviderForm::Target));
-    check(|tickets|::install_provider(@mutable host, site(1, 1), site(2, 2), 0, |tickets|::ProviderForm::Target));
-    check(!|tickets|::install_provider(@mutable host, site(1, 1), site(4, 2), 1, |tickets|::ProviderForm::Target));
-    check(|tickets|::install_provider(@mutable host, site(3, 1), site(4, 2), 1, |tickets|::ProviderForm::Target));
-    check(|tickets|::install_provider(@mutable host, site(5, 1), site(6, 3), 2, |tickets|::ProviderForm::TargetedMode));
-    check(|tickets|::install_provider(@mutable host, site(7, 1), site(8, 4), 3, |tickets|::ProviderForm::Mode));
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(3, 1), receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(5, 1), receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(7, 1), receiver) in |tickets|::Result::Ticket);
-    let first: |tickets|::Arguments = |tickets|::Arguments::Target { ticket: 0, code: 0 };
-    let mode: |tickets|::Arguments = |tickets|::Arguments::Mode { ticket: 3, mode: |catalog|::COMP_MODE_INDEPENDENT };
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 2), first) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Target { ticket: 0, code: 256 }) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(6, 3), |tickets|::Arguments::TargetedMode { ticket: 2, code: |catalog|::TARGET_COUNT as u64, mode: 1 }) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(8, 4), |tickets|::Arguments::Mode { ticket: 3, mode: 2 }) in |tickets|::Result::Refused);
-    check(host.provider_count == 0 && host.consumed == 0);
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 2), |tickets|::Arguments::Target { ticket: 1, code: 1 }) in |tickets|::Result::Unit);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), first) in |tickets|::Result::Unit);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), first) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(6, 3), |tickets|::Arguments::TargetedMode { ticket: 2, code: 4, mode: 1 }) in |tickets|::Result::Unit);
-    check(|tickets|::dispatch(@mutable host, owner, site(8, 4), mode) in |tickets|::Result::Unit);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
-    check(|tickets|::returned_to(@host, owner) && host.provider_count == 4 && host.committed == 0);
-    check(host.providers[0].index == 1 && host.providers[0].target == |catalog|::TARGET_LINUX_X86_64 && host.providers[0].mode == |catalog|::COMP_MODE_FUSED);
-    check(host.providers[1].index == 0 && host.providers[1].target == |catalog|::TARGET_LINUX_ARM64);
-    check(host.providers[2].target == |catalog|::TARGET_WINDOWS_X86_64 && host.providers[2].mode == |catalog|::COMP_MODE_INDEPENDENT);
-    check(host.providers[3].target == |catalog|::TARGET_NONE && host.providers[3].mode == |catalog|::COMP_MODE_INDEPENDENT);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 6, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(!|tickets|::install_provider(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 1, |tickets|::ProviderForm::Target));
+            check(|tickets|::install_provider(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 0, |tickets|::ProviderForm::Target));
+            check(!|tickets|::install_provider(@mutable host, @mutable buffers, site(1, 1), site(4, 2), 1, |tickets|::ProviderForm::Target));
+            check(|tickets|::install_provider(@mutable host, @mutable buffers, site(3, 1), site(4, 2), 1, |tickets|::ProviderForm::Target));
+            check(|tickets|::install_provider(@mutable host, @mutable buffers, site(5, 1), site(6, 3), 2, |tickets|::ProviderForm::TargetedMode));
+            check(|tickets|::install_provider(@mutable host, @mutable buffers, site(7, 1), site(8, 4), 3, |tickets|::ProviderForm::Mode));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(3, 1), receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(5, 1), receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(7, 1), receiver) in |tickets|::Result::Ticket);
+            let first: |tickets|::Arguments = |tickets|::Arguments::Target { ticket: 0, code: 0 };
+            let mode: |tickets|::Arguments = |tickets|::Arguments::Mode { ticket: 3, mode: |catalog|::COMP_MODE_INDEPENDENT };
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4, 2), first) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), |tickets|::Arguments::Target { ticket: 0, code: 256 }) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(
+                @mutable host,
+                @mutable buffers,
+                owner,
+                site(6, 3),
+                |tickets|::Arguments::TargetedMode { ticket: 2, code: |catalog|::TARGET_COUNT as u64, mode: 1 }
+            ) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(8, 4), |tickets|::Arguments::Mode { ticket: 3, mode: 2 }) in |tickets|::Result::Refused);
+            check(host.provider_count == 0 && host.consumed == 0);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4, 2), |tickets|::Arguments::Target { ticket: 1, code: 1 }) in |tickets|::Result::Unit);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), first) in |tickets|::Result::Unit);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), first) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(6, 3), |tickets|::Arguments::TargetedMode { ticket: 2, code: 4, mode: 1 }) in |tickets|::Result::Unit);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(8, 4), mode) in |tickets|::Result::Unit);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
+            check(|tickets|::returned_to(@host, owner) && host.provider_count == 4 && host.committed == 0);
+            check(host.providers[0].index == 1 && host.providers[0].target == |catalog|::TARGET_LINUX_X86_64 && host.providers[0].mode == |catalog|::COMP_MODE_FUSED);
+            check(host.providers[1].index == 0 && host.providers[1].target == |catalog|::TARGET_LINUX_ARM64);
+            check(host.providers[2].target == |catalog|::TARGET_WINDOWS_X86_64 && host.providers[2].mode == |catalog|::COMP_MODE_INDEPENDENT);
+            check(host.providers[3].target == |catalog|::TARGET_NONE && host.providers[3].mode == |catalog|::COMP_MODE_INDEPENDENT);
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 public machine test_provider_and_root_tickets_cannot_cross_or_escape_on_failed_return()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 6, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    |tickets|::begin(@mutable host, owner, original);
-    let binding: |tickets|::Binding = |tickets|::Binding {
-        root_index: 0,
-        request: |tickets|::Request { source_id: 5, start: 2, end: 6, slot: 7, implementation: 8 },
-        prepare: site(1, 1),
-        bind: site(2, 2)
-    };
-    check(|tickets|::install(@mutable host, binding));
-    check(|tickets|::install_provider(@mutable host, site(3, 1), site(4, 3), 0, |tickets|::ProviderForm::Plain));
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(3, 1), receiver) in |tickets|::Result::Ticket);
-    let root: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
-    let product: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 1 };
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 3), root) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), product) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 3), product) in |tickets|::Result::Unit);
-    check(host.provider_count == 1 && host.providers[0].target == |catalog|::TARGET_NONE && host.providers[0].mode == |catalog|::COMP_MODE_FUSED);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Refused);
-    check(!|tickets|::returned_to(@host, owner) && host.committed == 0 && host.provider_count == 0);
-    |tickets|::begin(@mutable host, owner, original);
-    check(host.provider_count == 0 && host.provider_sites == 0);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 6, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            let binding: |tickets|::Binding = |tickets|::Binding {
+                root_index: 0,
+                request: |tickets|::Request { source_id: 5, start: 2, end: 6, slot: 7, implementation: 8 },
+                prepare: site(1, 1),
+                bind: site(2, 2)
+            };
+            check(|tickets|::install(@mutable host, @mutable buffers, binding));
+            check(|tickets|::install_provider(@mutable host, @mutable buffers, site(3, 1), site(4, 3), 0, |tickets|::ProviderForm::Plain));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(3, 1), receiver) in |tickets|::Result::Ticket);
+            let root: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
+            let product: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 1 };
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4, 3), root) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), product) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4, 3), product) in |tickets|::Result::Unit);
+            check(host.provider_count == 1 && host.providers[0].target == |catalog|::TARGET_NONE && host.providers[0].mode == |catalog|::COMP_MODE_FUSED);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Refused);
+            check(!|tickets|::returned_to(@host, owner) && host.committed == 0 && host.provider_count == 0);
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(host.provider_count == 0 && host.provider_sites == 0);
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 machine group_layout(
@@ -835,121 +1045,182 @@ machine tests_facet(
 
 public machine test_group_tickets_require_the_original_tests_facet_and_paired_commit()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 43, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    let facet: |tickets|::Arguments = tests_facet(41, 91, 15);
-    |tickets|::begin(@mutable host, owner, original);
-    mutable wrong: |tickets|::GroupLayout = group_layout();
-    wrong.settings_reference = 0;
-    check(!|tickets|::install_group(@mutable host, site(1, 1), site(2, 2), 0, wrong));
-    check(!|tickets|::install_group(@mutable host, site(1, 1), site(2, 2), 1, group_layout()));
-    check(|tickets|::install_group(@mutable host, site(1, 1), site(2, 2), 0, group_layout()));
-    wrong.settings_reference = 19;
-    check(!|tickets|::install_group(@mutable host, site(3, 1), site(4, 2), 1, wrong));
-    check(!|tickets|::install_group(@mutable host, site(1, 1), site(4, 2), 1, group_layout()));
-    check(|tickets|::install_group(@mutable host, site(3, 1), site(4, 2), 1, group_layout()));
-    check(|tickets|::install_provider(@mutable host, site(5, 3), site(6, 4), 0, |tickets|::ProviderForm::Plain));
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(5, 3), facet) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), tests_facet(42, 91, 15)) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), tests_facet(41, 92, 15)) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), tests_facet(41, 91, 16)) in |tickets|::Result::Refused);
-    mutable other: |tickets|::Owner = owner;
-    other.fingerprint[31] = 1;
-    check(|tickets|::dispatch(@mutable host, other, site(1, 1), facet) in |tickets|::Result::Refused);
-    check(host.issued == 0);
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(3, 1), facet) in |tickets|::Result::Ticket);
-    let first: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 0, settings_reference: 18, settings_root: 44 };
-    let second: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 1, settings_reference: 18, settings_root: 42 };
-    let substituted: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 0, settings_reference: 19, settings_root: 44 };
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 2), first) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), substituted) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(6, 4), |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
-    check(host.group_count == 0 && host.consumed == 0);
-    match |tickets|::dispatch(@mutable host, owner, site(4, 2), second) {
-        |tickets|::Result::Group { registration } -> check(registration == 0),
-        _ -> {
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 43, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            let facet: |tickets|::Arguments = tests_facet(41, 91, 15);
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            mutable wrong: |tickets|::GroupLayout = group_layout();
+            wrong.settings_reference = 0;
+            check(!|tickets|::install_group(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 0, wrong));
+            check(!|tickets|::install_group(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 1, group_layout()));
+            check(|tickets|::install_group(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 0, group_layout()));
+            wrong.settings_reference = 19;
+            check(!|tickets|::install_group(@mutable host, @mutable buffers, site(3, 1), site(4, 2), 1, wrong));
+            check(!|tickets|::install_group(@mutable host, @mutable buffers, site(1, 1), site(4, 2), 1, group_layout()));
+            check(|tickets|::install_group(@mutable host, @mutable buffers, site(3, 1), site(4, 2), 1, group_layout()));
+            check(|tickets|::install_provider(@mutable host, @mutable buffers, site(5, 3), site(6, 4), 0, |tickets|::ProviderForm::Plain));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), receiver) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(5, 3), facet) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), tests_facet(42, 91, 15)) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), tests_facet(41, 92, 15)) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), tests_facet(41, 91, 16)) in |tickets|::Result::Refused);
+            mutable other: |tickets|::Owner = owner;
+            other.fingerprint[31] = 1;
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, other, site(1, 1), facet) in |tickets|::Result::Refused);
+            check(host.issued == 0);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(3, 1), facet) in |tickets|::Result::Ticket);
+            let first: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 0, settings_reference: 18, settings_root: 44 };
+            let second: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 1, settings_reference: 18, settings_root: 42 };
+            let substituted: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 0, settings_reference: 19, settings_root: 44 };
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4, 2), first) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), substituted) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(6, 4), |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
+            check(host.group_count == 0 && host.consumed == 0);
+            match |tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4, 2), second) {
+                |tickets|::Result::Group { registration } -> check(registration == 0),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(!host.groups[0].disabled && !host.groups[0].private_filesystem);
+            host.groups[0].disabled = true;
+            match |tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), first) {
+                |tickets|::Result::Group { registration } -> check(registration == 1),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), first) in |tickets|::Result::Refused);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
+            check(|tickets|::returned_to(@host, owner) && host.committed == 0 && host.group_count == 2);
+            check(host.groups[0].index == 1 && host.groups[0].disabled && host.groups[1].index == 0 && !host.groups[1].disabled);
+            |tickets|::release_activation_buffers(move buffers);
         }
-    };
-    check(!host.groups[0].disabled && !host.groups[0].private_filesystem);
-    host.groups[0].disabled = true;
-    match |tickets|::dispatch(@mutable host, owner, site(2, 2), first) {
-        |tickets|::Result::Group { registration } -> check(registration == 1),
-        _ -> {
-            crash Trap;
-        }
-    };
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), first) in |tickets|::Result::Refused);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
-    check(|tickets|::returned_to(@host, owner) && host.committed == 0 && host.group_count == 2);
-    check(host.groups[0].index == 1 && host.groups[0].disabled && host.groups[1].index == 0 && !host.groups[1].disabled);
+    }
 }
 
 public machine test_incomplete_activation_discards_group_registrations()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 43, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let facet: |tickets|::Arguments = tests_facet(41, 91, 15);
-    |tickets|::begin(@mutable host, owner, original);
-    check(|tickets|::install_group(@mutable host, site(1, 1), site(2, 2), 0, group_layout()));
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
-    let commit: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 1, settings_reference: 18, settings_root: 42 };
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), commit) in |tickets|::Result::Group);
-    check(host.group_count == 1 && !|tickets|::returned_to(@host, owner));
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Refused);
-    check(host.group_count == 0 && !|tickets|::returned_to(@host, owner));
-    |tickets|::begin(@mutable host, owner, original);
-    check(host.group_count == 0 && host.group_sites == 0);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), commit) in |tickets|::Result::Refused);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 43, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let facet: |tickets|::Arguments = tests_facet(41, 91, 15);
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(|tickets|::install_group(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 0, group_layout()));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
+            let commit: |tickets|::Arguments = |tickets|::Arguments::RegisterGroup { ticket: 1, settings_reference: 18, settings_root: 42 };
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), commit) in |tickets|::Result::Group);
+            check(host.group_count == 1 && !|tickets|::returned_to(@host, owner));
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Refused);
+            check(host.group_count == 0 && !|tickets|::returned_to(@host, owner));
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(host.group_count == 0 && host.group_sites == 0);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), commit) in |tickets|::Result::Refused);
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }
 
 public machine test_targeted_provider_requires_the_original_group_execution()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 43, .. };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
-    let facet: |tickets|::Arguments = tests_facet(41, 91, 15);
-    |tickets|::begin(@mutable host, owner, original);
-    check(|tickets|::install_group(@mutable host, site(1, 1), site(2, 2), 0, group_layout()));
-    check(|tickets|::install_provider(@mutable host, site(3, 3), site(4, 4), 0, |tickets|::ProviderForm::TargetedGroup));
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::RegisterGroup { ticket: 0, settings_reference: 18, settings_root: 42 }) in |tickets|::Result::Group);
-    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::RegisterGroup { ticket: 1, settings_reference: 18, settings_root: 42 }) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), |tickets|::Arguments::RegisterGroup { ticket: 1, settings_reference: 18, settings_root: 45 }) in |tickets|::Result::Group);
-    check(|tickets|::dispatch(@mutable host, owner, site(3, 3), |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 4), |tickets|::Arguments::TargetedGroup { ticket: 2, code: 4, settings_root: 44 }) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 4), |tickets|::Arguments::TargetedMode { ticket: 2, code: 4, mode: 0 }) in |tickets|::Result::Refused);
-    check(|tickets|::dispatch(
-        @mutable host,
-        owner,
-        site(4, 4),
-        |tickets|::Arguments::TargetedGroup {
-            ticket: 2,
-            code: |catalog|::TARGET_COUNT as u64,
-            settings_root: 45
-        }
-    ) in |tickets|::Result::Refused);
-    check(host.provider_count == 0 && host.consumed == 2);
-    check(|tickets|::dispatch(@mutable host, owner, site(4, 4), |tickets|::Arguments::TargetedGroup { ticket: 2, code: 4, settings_root: 45 }) in |tickets|::Result::Unit);
-    check(host.provider_count == 1 && host.providers[0].mode == |catalog|::COMP_MODE_FUSED);
-    match host.providers[0].scope {
-        |tickets|::ProviderScope::Group { registration } -> check(registration == 1),
-        _ -> {
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 43, .. };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+            let facet: |tickets|::Arguments = tests_facet(41, 91, 15);
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
+            check(|tickets|::install_group(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 0, group_layout()));
+            check(|tickets|::install_provider(@mutable host, @mutable buffers, site(3, 3), site(4, 4), 0, |tickets|::ProviderForm::TargetedGroup));
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(
+                @mutable host,
+                @mutable buffers,
+                owner,
+                site(2, 2),
+                |tickets|::Arguments::RegisterGroup { ticket: 0, settings_reference: 18, settings_root: 42 }
+            ) in |tickets|::Result::Group);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(1, 1), facet) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(
+                @mutable host,
+                @mutable buffers,
+                owner,
+                site(2, 2),
+                |tickets|::Arguments::RegisterGroup { ticket: 1, settings_reference: 18, settings_root: 42 }
+            ) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(
+                @mutable host,
+                @mutable buffers,
+                owner,
+                site(2, 2),
+                |tickets|::Arguments::RegisterGroup { ticket: 1, settings_reference: 18, settings_root: 45 }
+            ) in |tickets|::Result::Group);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(3, 3), |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(
+                @mutable host,
+                @mutable buffers,
+                owner,
+                site(4, 4),
+                |tickets|::Arguments::TargetedGroup { ticket: 2, code: 4, settings_root: 44 }
+            ) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4, 4), |tickets|::Arguments::TargetedMode { ticket: 2, code: 4, mode: 0 }) in |tickets|::Result::Refused);
+            check(|tickets|::dispatch(
+                @mutable host,
+                @mutable buffers,
+                owner,
+                site(4, 4),
+                |tickets|::Arguments::TargetedGroup {
+                    ticket: 2,
+                    code: |catalog|::TARGET_COUNT as u64,
+                    settings_root: 45
+                }
+            ) in |tickets|::Result::Refused);
+            check(host.provider_count == 0 && host.consumed == 2);
+            check(|tickets|::dispatch(
+                @mutable host,
+                @mutable buffers,
+                owner,
+                site(4, 4),
+                |tickets|::Arguments::TargetedGroup { ticket: 2, code: 4, settings_root: 45 }
+            ) in |tickets|::Result::Unit);
+            check(host.provider_count == 1 && host.providers[0].mode == |catalog|::COMP_MODE_FUSED);
+            match host.providers[0].scope {
+                |tickets|::ProviderScope::Group { registration } -> check(registration == 1),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
+            |tickets|::release_activation_buffers(move buffers);
         }
-    };
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    }
 }
 
 machine poison_u64_slice(
@@ -1069,6 +1340,7 @@ machine verify_resolved_parents_loop(
 
 public machine test_service_catalog_unbounded_slices_and_id_index()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Reverse identity order, beyond the host module buffer sizes.
     mutable rows: [|wire|::ServiceDeclarationRow; 160];
@@ -1279,41 +1551,51 @@ public machine test_service_catalog_unbounded_slices_and_id_index()
 
 public machine test_aud5_boundary_acceptance_and_representation_selection_tickets()
     satisfies BindingTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable host: |tickets|::Activation;
-    mutable fp: [u8; 32];
-    fp[0] = 5u8;
-    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9u64, fingerprint: fp };
-    let original: |tickets|::Receiver = |tickets|::Receiver { root: 2u64, record_type: 7u64 };
-    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
-    |tickets|::begin(@mutable host, owner, original);
+    transition |tickets|::allocate_activation_buffers() {
+        |tickets|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |tickets|::ActivationBuffers = move allocated_buffers;
+            mutable fp: [u8; 32];
+            fp[0] = 5u8;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9u64, fingerprint: fp };
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: 2u64, record_type: 7u64 };
+            let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+            |tickets|::begin(@mutable host, @mutable buffers, owner, original);
 
-    let ba_prep: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 1u64, boundary_id: 10u64 };
-    let ba_sel: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 2u64, boundary_id: 11u64 };
-    let rp_prep: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 3u64, boundary_id: 12u64 };
-    let rp_sel: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 4u64, boundary_id: 13u64 };
+            let ba_prep: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 1u64, boundary_id: 10u64 };
+            let ba_sel: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 2u64, boundary_id: 11u64 };
+            let rp_prep: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 3u64, boundary_id: 12u64 };
+            let rp_sel: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 4u64, boundary_id: 13u64 };
 
-    // Negative twins: zero occurrence and empty path refused.
-    check(!|tickets|::install_boundary_acceptance(@mutable host, ba_prep, ba_sel, 0u32, "pkg::Boundary"));
-    check(!|tickets|::install_representation_selection(@mutable host, rp_prep, rp_sel, 2u32, ""));
+            // Negative twins: zero occurrence and empty path refused.
+            check(!|tickets|::install_boundary_acceptance(@mutable host, @mutable buffers, ba_prep, ba_sel, 0u32, "pkg::Boundary"));
+            check(!|tickets|::install_representation_selection(@mutable host, @mutable buffers, rp_prep, rp_sel, 2u32, ""));
 
-    // Positive twins: install both pairs cleanly.
-    check(|tickets|::install_boundary_acceptance(@mutable host, ba_prep, ba_sel, 1u32, "pkg::Boundary"));
-    check(|tickets|::install_representation_selection(@mutable host, rp_prep, rp_sel, 2u32, "pkg::Opaque"));
+            // Positive twins: install both pairs cleanly.
+            check(|tickets|::install_boundary_acceptance(@mutable host, @mutable buffers, ba_prep, ba_sel, 1u32, "pkg::Boundary"));
+            check(|tickets|::install_representation_selection(@mutable host, @mutable buffers, rp_prep, rp_sel, 2u32, "pkg::Opaque"));
 
-    let t0: |tickets|::Result = |tickets|::dispatch(@mutable host, owner, ba_prep, receiver);
-    check(t0 in |tickets|::Result::Ticket);
-    // Negative twin: cross-pair commit refused.
-    check(|tickets|::dispatch(@mutable host, owner, rp_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Refused);
-    // Positive twin: matching commit consumes ticket.
-    check(|tickets|::dispatch(@mutable host, owner, ba_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Unit);
-    // Negative twin: double-consume refused.
-    check(|tickets|::dispatch(@mutable host, owner, ba_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Refused);
+            let t0: |tickets|::Result = |tickets|::dispatch(@mutable host, @mutable buffers, owner, ba_prep, receiver);
+            check(t0 in |tickets|::Result::Ticket);
+            // Negative twin: cross-pair commit refused.
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, rp_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Refused);
+            // Positive twin: matching commit consumes ticket.
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, ba_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Unit);
+            // Negative twin: double-consume refused.
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, ba_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Refused);
 
-    let t1: |tickets|::Result = |tickets|::dispatch(@mutable host, owner, rp_prep, receiver);
-    check(t1 in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable host, owner, rp_sel, |tickets|::Arguments::Unsigned { ticket: 1u64 }) in |tickets|::Result::Unit);
-    check(host.boundary_acceptances == 1u64 && host.representation_selections == 1u64);
-    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
-    check(|tickets|::returned_to(@host, owner));
+            let t1: |tickets|::Result = |tickets|::dispatch(@mutable host, @mutable buffers, owner, rp_prep, receiver);
+            check(t1 in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, rp_sel, |tickets|::Arguments::Unsigned { ticket: 1u64 }) in |tickets|::Result::Unit);
+            check(host.boundary_acceptances == 1u64 && host.representation_selections == 1u64);
+            check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
+            check(|tickets|::returned_to(@host, owner));
+            |tickets|::release_activation_buffers(move buffers);
+        }
+    }
 }

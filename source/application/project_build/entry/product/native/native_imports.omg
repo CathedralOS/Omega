@@ -27,20 +27,22 @@ machine same_span(
 // returned ticket's site index, never by the execution index or target.
 machine current(
     session: @|installed|::Session,
+    act_bufs: @|tickets|::ActivationBuffers,
     index: u64,
     row: |returned|::Binding,
     path: @[u8]
 ) -> bool8 {
     let count: u64 = session.native.count;
     let activation: u64 = session.last_activation;
+    let native_rows: @[|tickets|::Native] = |tickets|::native_slice(act_bufs);
     transition {
         activation == 0 || activation != session.host.registrations.owner.activation_id || activation != session.native.owner.invocation -> false,
-        index >= count || count != session.host.roots.native_count || count > session.host.roots.native_rows.length -> false,
+        index >= count || count != session.host.roots.native_count || count > native_rows.length -> false,
         !|tickets|::returned_to(@session.host.roots, session.native.owner) || !|tickets|::returned_to(@session.host.roots, session.host.native_bindings.owner) ->
             false,
         path.length == 0 || session.host.roots.native_sites != session.host.native_bindings.count -> false,
         _ -> {
-            let issued: |tickets|::Native = session.host.roots.native_rows[index];
+            let issued: |tickets|::Native = native_rows[index];
             let site: u64 = issued.index;
             let matches: bool8 = match row.locator {
                 |requests|::Locator::Import { .. } -> issued.kind == |vocabulary|::EXT_BIND_FOREIGN,
@@ -67,6 +69,7 @@ machine current(
 
 public machine select(
     session: @|installed|::Session,
+    act_bufs: @|tickets|::ActivationBuffers,
     index: u64,
     file: @|custody|::SourceFile,
     pool: @[u8],
@@ -92,7 +95,7 @@ public machine select(
             let call: |syntax|::SyntaxSourceSpan = row.declaration.operand.source_span;
             let path: @[u8] = |deferred|::spelling(source, row.declaration.operand.subject, @session.native.names);
             transition {
-                !current(session, index, row, path) -> |deferred|::Selection::Refused,
+                !current(session, act_bufs, index, row, path) -> |deferred|::Selection::Refused,
                 file.source_id.index != author.source_id || author.source_id != call.source_id || author.span.end > call.span.start ->
                     |deferred|::Selection::Refused,
                 !|deferred|::owns_call(resolved, scope, source, author) -> |deferred|::Selection::Refused,

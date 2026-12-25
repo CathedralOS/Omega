@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_tests.omg as tests;
 use host/bindings/installed_requests.omg as installed;
@@ -23,6 +24,7 @@ use {wire}/record_views.omg as views;
 
 public data Buffers [linear] {
     session: |installed|::Session;
+    session_buffers: |installed|::SessionBuffers;
     companion: |source|::Companions;
     input: |publish|::CanonicalPublishInput;
     scratch: |publish|::CanonicalPublishScratch;
@@ -46,22 +48,32 @@ public machine with_buffers<const Test: TestFunction>()
             crash Trap;
         },
         |storage|::CreateStateOutcome::Ok { vm } -> {
-            mutable buffers: Buffers = Buffers { vm: move vm, .. };
-            Test(@mutable buffers);
-            let {
-                session as _,
-                companion as _,
-                input as _,
-                scratch as _,
-                artifact as _,
-                identities as _,
-                declarations as _,
-                metadata as _,
-                tables as _,
-                vm as done_vm,
-                product_text as _
-            } = move buffers;
-            |storage|::release_interpreter_state(move done_vm);
+            transition |installed|::allocate_session_buffers() {
+                |installed|::SessionBuffersOutcome::Failed -> {
+                    |storage|::release_interpreter_state(move vm);
+                    crash Trap;
+                },
+                |installed|::SessionBuffersOutcome::Ok { buffers as session_buffers } -> {
+                    mutable buffers: Buffers = Buffers { vm: move vm, session_buffers: move session_buffers, .. };
+                    Test(@mutable buffers);
+                    let {
+                        session as _,
+                        session_buffers as done_sb,
+                        companion as _,
+                        input as _,
+                        scratch as _,
+                        artifact as _,
+                        identities as _,
+                        declarations as _,
+                        metadata as _,
+                        tables as _,
+                        vm as done_vm,
+                        product_text as _
+                    } = move buffers;
+                    |installed|::release_session_buffers(move done_sb);
+                    |storage|::release_interpreter_state(move done_vm);
+                }
+            }
         }
     }
 }
@@ -358,6 +370,7 @@ public trait ReceiverInputTests {
     machine run(
         buffers: @mutable Buffers
     )
+        reaches |os_vm|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -527,6 +540,7 @@ machine invoke(
                 selected,
                 @buffers.companion,
                 @mutable buffers.session,
+                @mutable buffers.session_buffers,
                 spans,
                 bytes,
                 10000,
@@ -544,6 +558,7 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
     buffers: @mutable Buffers
 )
     satisfies ReceiverInputTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let published: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
@@ -590,6 +605,7 @@ public machine test_disabled_flag_follows_the_executed_store(
     buffers: @mutable Buffers
 )
     satisfies ReceiverInputTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
@@ -698,6 +714,7 @@ public machine test_declared_flag_requires_a_boolean_on_the_returned_root(
     buffers: @mutable Buffers
 )
     satisfies ReceiverInputTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 8);
@@ -726,6 +743,7 @@ public machine test_proof_limit_reads_the_returned_value_only_on_success(
     buffers: @mutable Buffers
 )
     satisfies ReceiverInputTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 8);
@@ -757,6 +775,7 @@ public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
     buffers: @mutable Buffers
 )
     satisfies ReceiverInputTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable published: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);

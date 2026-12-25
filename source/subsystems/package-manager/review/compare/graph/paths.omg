@@ -125,6 +125,127 @@ machine lower_bound_requester(
 
 // Mirrors `paths.rs::Paths::new`: builds the canonical BFS parent table over
 // `edges` (assumed sorted by `requester_idx`, canonical edge order per requester).
+public machine build_bfs_paths_with_slices(
+    pkg_count: u64,
+    root_idx: u64,
+    edges: @[DependencyEdgeRecord],
+    budget: @mutable |lim|::Budget,
+    parents: @mutable [ParentLink],
+    queue: @mutable [u64]
+) -> u8 {
+    match pkg_count == 0u64 || pkg_count > parents.length || pkg_count > queue.length || root_idx >= pkg_count || pkg_count > 18446744073709551615u64 / (PARENT_LINK_SLOT_BYTES + QUEUE_SLOT_BYTES) {
+        true -> PATH_ERR_INVALID_SOURCE_PATH,
+        _ -> {
+            let slot_bytes: u64 = pkg_count * (PARENT_LINK_SLOT_BYTES + QUEUE_SLOT_BYTES);
+            let charge: u8 = |lim|::budget_charge_context(budget, slot_bytes);
+            match charge != |lim|::CMP_OK {
+                true -> charge,
+                _ -> {
+                    init_parents_slice(parents, pkg_count, 0u64);
+                    match edges.length == 0u64 {
+                        true -> |lim|::CMP_OK,
+                        _ -> {
+                            queue[0u64] = root_idx;
+                            bfs_loop_slice(pkg_count, root_idx, edges, parents, queue, 0u64, 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_parents_slice(
+        parents: @mutable [ParentLink],
+        n: u64,
+        i: u64
+    )
+        requires n <= parents.length && i <= n
+        terminates by n - i {
+        transition i < n {
+            true -> {
+                parents[i] = parent_link_none();
+                init_parents_slice(parents, n, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine bfs_loop_slice(
+        pkg_count: u64,
+        root_idx: u64,
+        edges: @[DependencyEdgeRecord],
+        parents: @mutable [ParentLink],
+        queue: @mutable [u64],
+        pos: u64,
+        qlen: u64
+    ) -> u8
+        requires pkg_count <= parents.length && pkg_count <= queue.length && pos <= qlen && qlen <= pkg_count
+        terminates by pkg_count - pos {
+        transition pos < qlen {
+            true -> {
+                let req_idx: u64 = queue[pos];
+                match req_idx < pkg_count && req_idx <= 4294967294u64 {
+                    false -> PATH_ERR_INVALID_SOURCE_PATH,
+                    _ -> {
+                        let req_u32: u32 = req_idx as u32;
+                        let first: u64 = lower_bound_requester(edges, req_u32);
+                        let step: BfsExpandResult = expand_edges_slice(pkg_count, root_idx, req_u32, edges, parents, queue, first, qlen);
+                        match step.status != |lim|::CMP_OK {
+                            true -> step.status,
+                            _ -> bfs_loop_slice(pkg_count, root_idx, edges, parents, queue, pos + 1u64, step.new_qlen)
+                        }
+                    }
+                }
+            },
+            _ -> |lim|::CMP_OK
+        }
+    }
+
+    machine expand_edges_slice(
+        pkg_count: u64,
+        root_idx: u64,
+        req_u32: u32,
+        edges: @[DependencyEdgeRecord],
+        parents: @mutable [ParentLink],
+        queue: @mutable [u64],
+        ei: u64,
+        qlen: u64
+    ) -> BfsExpandResult
+        requires pkg_count <= parents.length && pkg_count <= queue.length && ei <= edges.length && qlen <= pkg_count
+        ensures result.new_qlen >= qlen
+        ensures result.new_qlen <= pkg_count
+        terminates by edges.length - ei {
+        transition ei < edges.length {
+            true -> {
+                let e: DependencyEdgeRecord = edges[ei];
+                match e.requester_idx != req_u32 {
+                    true -> BfsExpandResult { status: |lim|::CMP_OK, new_qlen: qlen },
+                    _ -> {
+                        let sel: u64 = e.selected_idx as u64;
+                        match sel >= pkg_count || ei > 4294967294u64 {
+                            true -> BfsExpandResult { status: PATH_ERR_INVALID_SOURCE_PATH, new_qlen: qlen },
+                            _ ->
+                                match sel != root_idx && parent_is_none(parents[sel]) {
+                                    true ->
+                                        match qlen < pkg_count {
+                                            true -> {
+                                                parents[sel] = ParentLink { requester: req_u32, edge: ei as u32 };
+                                                queue[qlen] = sel;
+                                                expand_edges_slice(pkg_count, root_idx, req_u32, edges, parents, queue, ei + 1u64, qlen + 1u64)
+                                            },
+                                            _ -> BfsExpandResult { status: PATH_ERR_INVALID_SOURCE_PATH, new_qlen: qlen }
+                                        },
+                                    _ -> expand_edges_slice(pkg_count, root_idx, req_u32, edges, parents, queue, ei + 1u64, qlen)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> BfsExpandResult { status: |lim|::CMP_OK, new_qlen: qlen }
+        }
+    }
+}
+
 public machine build_bfs_paths(
     pkg_count: u64,
     root_idx: u64,

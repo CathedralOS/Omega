@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use host/native/native_requests.omg as adapter;
 use activation/receiver_inputs_test.omg as fixtures;
 use activation/returned_native.omg as returned;
@@ -14,6 +15,7 @@ public trait ReturnedNativeTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
+        reaches |os_vm|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -21,6 +23,7 @@ public trait ReturnedNativeTests {
 machine check(
     condition: bool8
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     transition condition {
         true -> {},
@@ -34,31 +37,39 @@ machine begin(
     buffers: @mutable |fixtures|::Buffers,
     width: u64
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     |requests|::publish(@mutable buffers.companion, 5, 1, width);
     buffers.companion.entry_id = 1;
     buffers.companion.fingerprint[7] = 27;
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
-    check(|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session));
+    check(|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     let owner: |tickets|::Owner = |tickets|::Owner {
         invocation: buffers.session.last_activation,
         fingerprint: fingerprint
     };
-    |tickets|::begin(@mutable buffers.session.host.roots, owner, |tickets|::Receiver { root: 2, record_type: 7 });
-    check(|sites|::install(@mutable buffers.session.host.native_bindings, @mutable buffers.session.host.roots, @buffers.companion));
+    |tickets|::begin(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, owner, |tickets|::Receiver { root: 2, record_type: 7 });
+    check(|sites|::install(
+        @mutable buffers.session.host.native_bindings,
+        @mutable buffers.session.host.roots,
+        @mutable buffers.session_buffers.activation,
+        @buffers.companion
+    ));
 }
 
 machine execute(
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     target: u8,
     locator: u64
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let owner: |tickets|::Owner = host.owner;
     let original: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: host.original };
     let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 7, boundary_id: 3 };
     let commit: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 9, boundary_id: 4 };
-    transition |tickets|::dispatch(host, owner, prepare, original) {
+    transition |tickets|::dispatch(host, buffers, owner, prepare, original) {
         |tickets|::Result::Ticket { value } -> {
             let args: |tickets|::Arguments = |tickets|::Arguments::Native {
                 ticket: value,
@@ -66,7 +77,7 @@ machine execute(
                 kind: |vocabulary|::EXT_BIND_FOREIGN,
                 locator_id: locator
             };
-            check(|tickets|::dispatch(host, owner, commit, args) in |tickets|::Result::Unit);
+            check(|tickets|::dispatch(host, buffers, owner, commit, args) in |tickets|::Result::Unit);
         },
         _ -> {
             crash Trap;
@@ -75,11 +86,13 @@ machine execute(
 }
 
 machine finish(
-    host: @mutable |tickets|::Activation
+    host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let owner: |tickets|::Owner = host.owner;
-    check(|tickets|::finish(host, owner, true) in |tickets|::Completion::Returned);
+    check(|tickets|::finish(host, buffers, owner, true) in |tickets|::Completion::Returned);
 }
 
 machine retain(
@@ -90,6 +103,7 @@ machine retain(
     |returned|::retain(
         @buffers.companion,
         @buffers.session.host.roots,
+        @buffers.session_buffers.activation,
         @buffers.session.host.native_bindings,
         buffers.session.last_activation,
         root,
@@ -101,10 +115,11 @@ machine retain(
 machine imports(
     buffers: @mutable |fixtures|::Buffers
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     begin(buffers, 1);
-    execute(@mutable buffers.session.host.roots, |catalog|::TARGET_WINDOWS_X86_64, 1);
-    execute(@mutable buffers.session.host.roots, |catalog|::TARGET_WINDOWS_ARM64, 2);
+    execute(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, |catalog|::TARGET_WINDOWS_X86_64, 1);
+    execute(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, |catalog|::TARGET_WINDOWS_ARM64, 2);
     let first: |decoder|::DecodedImportLocator = |decoder|::DecodedImportLocator {
         status: |decoder|::LOC_OK,
         binding_kind: |decoder|::BINDING_DLL_IMPORT,
@@ -121,13 +136,14 @@ machine imports(
     buffers.session.host.native_bindings.pool.used = 2;
     buffers.session.host.native_bindings.pool.bytes[0] = 65;
     buffers.session.host.native_bindings.pool.bytes[1] = 66;
-    finish(@mutable buffers.session.host.roots);
+    finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
 }
 
 public machine test_repeated_native_selection_keeps_each_target_locator_and_the_original_declaration(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies ReturnedNativeTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     imports(buffers);
@@ -149,7 +165,7 @@ public machine test_repeated_native_selection_keeps_each_target_locator_and_the_
     check(second.declaration.operand.source_span.span.start == 18 && second.declaration.operand.subject.written.start == 32);
     let name: u32 = |symbols|::lookup_name_id(@buffers.session.native.names, "|io|::Read");
     check(name != 0 && first.declaration.operand.subject.name == name && second.declaration.operand.subject.name == name);
-    |installed|::clear(@mutable buffers.session);
+    |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
     check(buffers.session.native.formation_count == 0 && buffers.session.native.count == 0 && buffers.session.native.owner.invocation == 0);
     check(buffers.session.native.names.count == 0 && buffers.session.native.names.byte_len == 0 && buffers.session.native.pool.used == 0);
 }
@@ -158,17 +174,18 @@ public machine test_dormant_selection_and_live_syscall_require_a_clean_return_to
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies ReturnedNativeTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     begin(buffers, 0);
-    finish(@mutable buffers.session.host.roots);
+    finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     check(retain(buffers, 2, 7) && buffers.session.native.count == 0);
     check(buffers.session.native.formation_count == 1 && buffers.session.native.owner.invocation == buffers.session.last_activation);
     check(!retain(buffers, 2, 8) && buffers.session.native.formation_count == 0);
     buffers.session.host.native_bindings.selections[0].site.operation_id = 11;
     check(!retain(buffers, 2, 7) && buffers.session.native.formation_count == 0 && buffers.session.native.names.count == 0);
     begin(buffers, 0);
-    execute(@mutable buffers.session.host.roots, |catalog|::TARGET_LINUX_X86_64, 1);
+    execute(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation, |catalog|::TARGET_LINUX_X86_64, 1);
     buffers.session.host.native_bindings.locators[0] = |adapter|::Locator::Import {
         value: |decoder|::DecodedImportLocator {
             binding_kind: |decoder|::BINDING_SYSCALL,
@@ -177,7 +194,7 @@ public machine test_dormant_selection_and_live_syscall_require_a_clean_return_to
         }
     };
     check(!retain(buffers, 2, 7));
-    finish(@mutable buffers.session.host.roots);
+    finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     check(retain(buffers, 2, 7));
     check(buffers.session.native.count == 1 && |requests|::imported(buffers.session.native.rows[0].locator).syscall_number == 257);
     check(!retain(buffers, 1, 7) && !retain(buffers, 2, 8));
@@ -193,15 +210,16 @@ public machine test_invalid_second_import_discards_the_entire_result(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies ReturnedNativeTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     imports(buffers);
-    buffers.session.host.roots.native_rows[1].locator_id = 1;
+    set_native_locator(@mutable buffers.session_buffers.activation, 1u64, 1u64);
     check(!retain(buffers, 2, 7));
-    buffers.session.host.roots.native_rows[1].locator_id = 2;
-    buffers.session.host.roots.native_rows[1].index = 1;
+    set_native_locator(@mutable buffers.session_buffers.activation, 1u64, 2u64);
+    set_native_index(@mutable buffers.session_buffers.activation, 1u64, 1u64);
     check(!retain(buffers, 2, 7));
-    buffers.session.host.roots.native_rows[1].index = 0;
+    set_native_index(@mutable buffers.session_buffers.activation, 1u64, 0u64);
     mutable second: |decoder|::DecodedImportLocator = |requests|::imported(buffers.session.host.native_bindings.locators[1]);
     second.part0.offset = 0;
     buffers.session.host.native_bindings.locators[1] = |adapter|::Locator::Import { value: second };
@@ -220,23 +238,66 @@ public machine test_invalid_second_import_discards_the_entire_result(
     check(retain(buffers, 2, 7));
     buffers.session.host.native_bindings.names.count = 0;
     check(!retain(buffers, 2, 7) && buffers.session.native.owner.invocation == 0);
+
+    machine set_native_locator(
+        act_bufs: @mutable |tickets|::ActivationBuffers,
+        slot: u64,
+        locator_id: u64
+    )
+        crashes? Trap {
+        let rows: @mutable [|tickets|::Native] = |tickets|::native_mut(act_bufs);
+        transition slot < rows.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                rows[slot].locator_id = locator_id;
+            }
+        }
+    }
+
+    machine set_native_index(
+        act_bufs: @mutable |tickets|::ActivationBuffers,
+        slot: u64,
+        index: u64
+    )
+        crashes? Trap {
+        let rows: @mutable [|tickets|::Native] = |tickets|::native_mut(act_bufs);
+        transition slot < rows.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                rows[slot].index = index;
+            }
+        }
+    }
 }
 
 public machine test_unpaused_native_declaration_keeps_no_execution_ticket(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies ReturnedNativeTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     |requests|::publish(@mutable buffers.companion, 5, 1, 1);
     buffers.companion.entry_id = 1;
     buffers.companion.fingerprint[7] = 27;
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
-    check(|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session));
+    check(|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     let owner: u64 = buffers.session.last_activation;
-    check(|sites|::dormant(@mutable buffers.session.host.native_bindings, @mutable buffers.session.host.roots, @buffers.companion, owner, 2, 7));
+    check(|sites|::dormant(
+        @mutable buffers.session.host.native_bindings,
+        @mutable buffers.session.host.roots,
+        @mutable buffers.session_buffers.activation,
+        @buffers.companion,
+        owner,
+        2,
+        7
+    ));
     check(!retain(buffers, 2, 7));
-    finish(@mutable buffers.session.host.roots);
+    finish(@mutable buffers.session.host.roots, @mutable buffers.session_buffers.activation);
     check(retain(buffers, 2, 7));
     |sites|::clear(@mutable buffers.session.host.native_bindings);
     check(buffers.session.native.count == 0 && buffers.session.native.formation_count == 1);
@@ -250,6 +311,7 @@ public machine test_ba1_10_foreign_export_table_validation(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies ReturnedNativeTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     |returned|::clear(@mutable buffers.session.native);

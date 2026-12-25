@@ -2,10 +2,130 @@
 // their parent directories. Keep path order independent of source IDs.
 // All spans borrow the original pool, including the directory prefixes.
 use {build_input_trees}/staged_output_tree.omg as tree;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Selection {
     rows: [|tree|::TreeEntryRef; 4096];
     count: u64;
+}
+
+public data DynamicSelection [linear] {
+    rows: |dynamic_buffer|::DynamicBuffer<|tree|::TreeEntryRef>;
+}
+
+public data DynamicSelectionOutcome {
+    case Ok(selection: DynamicSelection);
+    case Failed;
+}
+
+public machine allocate_dynamic(
+    initial_rows: u64
+) -> DynamicSelectionOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<|tree|::TreeEntryRef>(initial_rows) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DynamicSelectionOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> DynamicSelectionOutcome::Ok { selection: DynamicSelection { rows: move buffer } }
+    }
+}
+
+public machine release_dynamic(
+    selection: DynamicSelection
+)
+    reaches |vm|::OsPageMemory {
+    let { rows } = move selection;
+    |dynamic_buffer|::release::<|tree|::TreeEntryRef>(move rows);
+}
+
+public machine retain_file_dynamic(
+    pool: @[u8],
+    file: |tree|::TreeEntryRef,
+    capture: @mutable DynamicSelection
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let start: u64 = file.path_start;
+    let body: u64 = file.payload_start;
+    transition {
+        file.kind != |tree|::ENTRY_FILE || file.path_len == 0 || start > pool.length || file.path_len > pool.length - start -> false,
+        body > pool.length || file.payload_len > pool.length - body -> false,
+        _ -> parents_dynamic(pool, file, @pool[start..start + file.path_len], capture, 0u64)
+    }
+
+    machine parents_dynamic(
+        pool: @[u8],
+        file: |tree|::TreeEntryRef,
+        name: @[u8],
+        capture: @mutable DynamicSelection,
+        index: u64
+    ) -> bool8
+        requires index <= name.length
+        reaches |vm|::OsPageMemory
+        terminates by name.length - index {
+        transition {
+            index == name.length -> insert_dynamic(pool, name, file, capture),
+            name[index] != 47u8 -> parents_dynamic(pool, file, name, capture, index + 1u64),
+            index == 0u64 || index + 1u64 == name.length || name[index - 1u64] == 47u8 -> false,
+            _ -> {
+                let parent: |tree|::TreeEntryRef = |tree|::TreeEntryRef {
+                    kind: |tree|::ENTRY_DIRECTORY,
+                    path_start: file.path_start,
+                    path_len: index,
+                    ..
+                };
+                transition !insert_dynamic(pool, @name[..index], parent, capture) {
+                    true -> false,
+                    false -> parents_dynamic(pool, file, name, capture, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine insert_dynamic(
+        pool: @[u8],
+        path: @[u8],
+        entry: |tree|::TreeEntryRef,
+        capture: @mutable DynamicSelection
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
+        let count: u64 = |dynamic_buffer|::len::<|tree|::TreeEntryRef>(@capture.rows);
+        let slot: |tree|::LookupResult = |tree|::lookup_entry(|dynamic_buffer|::as_slice::<|tree|::TreeEntryRef>(@capture.rows), pool, path);
+        let at: u64 = slot.index;
+        transition {
+            at > count -> false,
+            slot.found -> {
+                let existing: @[|tree|::TreeEntryRef] = |dynamic_buffer|::as_slice::<|tree|::TreeEntryRef>(@capture.rows);
+                at < existing.length && entry.kind == |tree|::ENTRY_DIRECTORY && existing[at].kind == |tree|::ENTRY_DIRECTORY
+            },
+            count == 18446744073709551615u64 -> false,
+            _ ->
+                match |dynamic_buffer|::resize_zeroed_in_place::<|tree|::TreeEntryRef>(@mutable capture.rows, count + 1u64) {
+                    false -> false,
+                    true -> {
+                        let rows: @mutable [|tree|::TreeEntryRef] = |dynamic_buffer|::as_mut_slice::<|tree|::TreeEntryRef>(@mutable capture.rows);
+                        shift_rows(rows, at, count);
+                        rows[at] = entry;
+                        true
+                    }
+                }
+        }
+
+        machine shift_rows(
+            rows: @mutable [|tree|::TreeEntryRef],
+            at: u64,
+            end: u64
+        )
+            requires at <= end, end < rows.length
+            reaches none
+            terminates by end - at {
+            transition end > at {
+                true -> {
+                    rows[end] = rows[end - 1u64];
+                    shift_rows(rows, at, end - 1u64)
+                },
+                false -> {}
+            }
+        }
+    }
 }
 
 // The caller supplies admitted relative paths. Discard the selection on

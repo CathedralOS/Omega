@@ -73,6 +73,34 @@ public machine reset(
 
 // The prepared module can be reused as soon as lowering returns. Copy
 // only the occupied prefixes, preserving all relative and absolute offsets.
+public machine copy_active_slices(
+    src_entries: @[Plan],
+    src_fields: @[Field],
+    src_declaration_order: @[u64],
+    src_retired: @[u64],
+    src_placements: @[Placement],
+    dst_entries: @mutable [Plan],
+    dst_fields: @mutable [Field],
+    dst_declaration_order: @mutable [u64],
+    dst_retired: @mutable [u64],
+    dst_placements: @mutable [Placement]
+) -> bool8 {
+    transition {
+        src_entries.length == 0 -> src_fields.length == 0 && src_declaration_order.length == 0 && src_retired.length == 0 && src_placements.length == 0,
+        src_entries.length > dst_entries.length || src_fields.length > dst_fields.length || src_fields.length != src_declaration_order.length -> false,
+        src_declaration_order.length > dst_declaration_order.length || src_retired.length > dst_retired.length || src_placements.length > dst_placements.length ->
+            false,
+        _ -> {
+            copy_plans(src_entries, dst_entries, 0);
+            copy_fields(src_fields, dst_fields, 0);
+            copy_indices(src_declaration_order, dst_declaration_order, 0);
+            copy_indices(src_retired, dst_retired, 0);
+            copy_placements(src_placements, dst_placements, 0);
+            true
+        }
+    }
+}
+
 public machine copy_active(
     source: @Plans,
     output: @mutable Plans

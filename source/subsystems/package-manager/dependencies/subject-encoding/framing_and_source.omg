@@ -30,6 +30,83 @@ public const TAG_RES_WORKSPACE: u8 = 1u8;
 public const TAG_RES_EXTERNAL_LOCAL: u8 = 2u8;
 public const TAG_RES_BUNDLED: u8 = 3u8;
 
+public data SliceEncoder [copy] {
+    len: u64;
+    maximum: u64;
+    budget_used: u64;
+    budget_max: u64;
+    counting: bool8;
+    failed: bool8;
+    lineage_validations: u64;
+}
+
+public machine slice_encoder_new(
+    maximum: u64,
+    budget_max: u64
+) -> SliceEncoder {
+    SliceEncoder {
+        len: 0u64,
+        maximum: maximum,
+        budget_used: 0u64,
+        budget_max: budget_max,
+        counting: false,
+        failed: false,
+        lineage_validations: 0u64
+    }
+}
+
+public machine slice_encoder_push_bytes(
+    encoder: @mutable SliceEncoder,
+    output: @mutable [u8],
+    bytes: @[u8]
+) -> bool8 {
+    transition encoder.failed {
+        true -> false,
+        false -> {
+            let max_limit: u64 = min_u64(encoder.maximum, output.length);
+            transition bytes.length > max_limit -| encoder.len || bytes.length > encoder.budget_max -| encoder.budget_used {
+                true -> {
+                    encoder.failed = true;
+                    false
+                },
+                false -> {
+                    let start: u64 = encoder.len;
+                    transition encoder.counting {
+                        true -> {
+                            encoder.len = start + bytes.length;
+                            encoder.budget_used = encoder.budget_used + bytes.length;
+                            true
+                        },
+                        false -> {
+                            copy_into(output, start, bytes, 0u64);
+                            encoder.len = start + bytes.length;
+                            encoder.budget_used = encoder.budget_used + bytes.length;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_into(
+        destination: @mutable [u8],
+        start: u64,
+        source: @[u8],
+        index: u64
+    )
+        requires start <= destination.length && source.length <= destination.length - start && index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
+            false -> {},
+            true -> {
+                destination[start + index] = source[index];
+                copy_into(destination, start, source, index + 1u64)
+            }
+        }
+    }
+}
+
 public data BoundedEncoder [copy] {
     buf: [u8; 256];
     len: u64;
