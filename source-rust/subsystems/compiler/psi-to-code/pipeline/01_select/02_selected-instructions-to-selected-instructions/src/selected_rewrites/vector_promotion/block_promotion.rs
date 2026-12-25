@@ -909,6 +909,34 @@ pub(super) fn promote_function(
         );
     }
 
+    // Split memory-staged AArch64 `ld3`/`ld4`/`st3`/`st4` transposes at their
+    // non-escaping staging slot and retarget staged interleave outputs to their
+    // copy-out destination; store-to-load forwarding and dead-store elimination
+    // then keep the planes in vector registers.
+    if structure_transpose::promote_structure_transposes(
+        function,
+        environment,
+        packed_keys,
+        &all_non_escaping,
+        &all_edge_reads,
+        |v| multi_def_vregs.contains(&v),
+    ) {
+        machine_fresh = false;
+        dirty_for_machine = true;
+        dirty_since_renumber = true;
+        multi_def_dirty = true;
+        cleanup::dce_and_copy_prop_with_scratch(
+            function,
+            slot_sizes,
+            &all_non_escaping,
+            &all_edge_reads,
+            |v| multi_def_vregs.contains(&v),
+            |id| folded_ext_load_ids.contains(&id),
+            true,
+            dce_scratch,
+        );
+    }
+
     // Fuse packed register operations after eliminating dead local stores,
     // so promoted definitions have accurate single-use counts.
     if has_packed_op
