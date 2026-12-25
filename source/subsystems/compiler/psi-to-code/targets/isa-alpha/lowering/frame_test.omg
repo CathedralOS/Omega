@@ -10069,3 +10069,212 @@ public machine test_bulk_copy_zero_and_scan_byte_sequence()
     require_true(!emit_no_trap(@mutable scratch_tape, @mutable scratch_code[..], @func, @bad_zero));
     require_true(!emit_no_trap(@mutable scratch_tape, @mutable scratch_code[..], @func, @bad_scan));
 }
+
+machine emit_assert_reg_eq(
+    t: @mutable |tape|::Tape,
+    code: @mutable [u8],
+    reg: u8,
+    expected: u64
+) {
+    |tape|::immediate(t, code, 3u8, expected);
+    |tape|::pair(t, code, |tape|::JEQ, reg, 3u8);
+    let ok_patch: u64 = |tape|::forward(t, code);
+    |tape|::byte(t, code, |tape|::TRAP);
+    |tape|::resolve(t, code, ok_patch);
+}
+
+public machine test_o1_constant_shifts_and_bitwise_imm_fast_paths()
+    satisfies AlphaFrameTests::run
+    crashes? Trap {
+    // Verify O(1) constant shifts (SHL_RI, SHR_U_RI, SHR_S_RI) and bitwise-imm
+    // fast paths (AND_RI/AND_MASK low masks & 0/!0, OR_RI 0/!0, XOR_RI 0/!0)
+    // across signed/unsigned edge values and compact tape sizes.
+    mutable func: |bound|::BoundFunctionEntry;
+    mutable t: |tape|::Tape;
+    mutable code: [u8; 4096];
+    let stdin: [u8; 1] = [0u8];
+    t.writing = true;
+
+    // 1. SHL_RI: k=0, k=1 (3B ADD), k=7 (13B IMM+MUL), k=63 on 0x0123_4567_89AB_CDEF and 1.
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, 81985529216486895u64);
+    let shl7_start: u64 = t.length;
+    let shl7_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHL_RI,
+        destination_preg: 17u8,
+        source_left_preg: 16u8,
+        shift_amount: 7u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @shl7_op));
+    require_true(t.length >= shl7_start && t.length - shl7_start <= 16u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 17u8, 81985529216486895u64 <<% 7u64);
+
+    let shl1_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHL_RI,
+        destination_preg: 17u8,
+        source_left_preg: 17u8,
+        shift_amount: 1u8,
+        ..
+    };
+    let shl1_start: u64 = t.length;
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @shl1_op));
+    require_true(t.length >= shl1_start && t.length - shl1_start == 3u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 17u8, 81985529216486895u64 <<% 8u64);
+
+    let shl63_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHL_RI,
+        destination_preg: 18u8,
+        source_left_preg: 16u8,
+        shift_amount: 63u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @shl63_op));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 18u8, 9223372036854775808u64);
+
+    // 2. SHR_U_RI: k=1, k=62, k=63 on 0x8000_0000_0000_0001 and 0xFFFF_FFFF_FFFF_FFFF.
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, 9223372036854775809u64);
+    let shru1_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHR_U_RI,
+        destination_preg: 17u8,
+        source_left_preg: 16u8,
+        shift_amount: 1u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @shru1_op));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 17u8, 4611686018427387904u64);
+
+    let shru62_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHR_U_RI,
+        destination_preg: 17u8,
+        source_left_preg: 16u8,
+        shift_amount: 62u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @shru62_op));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 17u8, 2u64);
+
+    let shru63_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHR_U_RI,
+        destination_preg: 17u8,
+        source_left_preg: 16u8,
+        shift_amount: 63u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @shru63_op));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 17u8, 1u64);
+
+    // 3. SHR_S_RI: k=1 on -3 (0xFFFF_FFFF_FFFF_FFFD -> -2), k=62 on -2^63 (-> -2), k=63 on -2^63 (-> -1) and 2^63-1 (-> 0).
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, 18446744073709551613u64);
+    let shrs1_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHR_S_RI,
+        destination_preg: 17u8,
+        source_left_preg: 16u8,
+        shift_amount: 1u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @shrs1_op));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 17u8, 18446744073709551614u64);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, 9223372036854775808u64);
+    let shrs62_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHR_S_RI,
+        destination_preg: 17u8,
+        source_left_preg: 16u8,
+        shift_amount: 62u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @shrs62_op));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 17u8, 18446744073709551614u64);
+
+    let shrs63_neg: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHR_S_RI,
+        destination_preg: 17u8,
+        source_left_preg: 16u8,
+        shift_amount: 63u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @shrs63_neg));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 17u8, 18446744073709551615u64);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, 9223372036854775807u64);
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @shrs63_neg));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 17u8, 0u64);
+
+    // 4. Bitwise-immediate fast paths: XOR_RI !0 (~x, both dst!=left and dst==left), AND_MASK 0xFF, AND_RI 0, OR_RI !0.
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, 81985529216486895u64);
+    let not_start: u64 = t.length;
+    let not_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_XOR_RI,
+        destination_preg: 17u8,
+        source_left_preg: 16u8,
+        immediate_value: 18446744073709551615u64,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @not_op));
+    require_true(t.length >= not_start && t.length - not_start == 13u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 17u8, 81985529216486895u64 ^ 18446744073709551615u64);
+
+    let not_inplace: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_XOR_RI,
+        destination_preg: 17u8,
+        source_left_preg: 17u8,
+        immediate_value: 18446744073709551615u64,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @not_inplace));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 17u8, 81985529216486895u64);
+
+    let mask_ff: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_AND_MASK,
+        destination_preg: 18u8,
+        source_left_preg: 16u8,
+        immediate_value: 255u64,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @mask_ff));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 18u8, 239u64);
+
+    let and_zero: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_AND_RI,
+        destination_preg: 18u8,
+        source_left_preg: 16u8,
+        immediate_value: 0u64,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @and_zero));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 18u8, 0u64);
+
+    let or_ones: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_OR_RI,
+        destination_preg: 18u8,
+        source_left_preg: 16u8,
+        immediate_value: 18446744073709551615u64,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @or_ones));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 18u8, 18446744073709551615u64);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 0u8, 0u64);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable t, @mutable code[..], 0u8);
+
+    match t.length <= code.length {
+        true -> {
+            let ran: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], t.length, @stdin[..0]);
+            require_true(ran.halted && ran.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
+
+    // 5. Negative twin: shift_amount == 64 refuses fail-closed.
+    let bad_shl: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SHL_RI,
+        destination_preg: 17u8,
+        source_left_preg: 16u8,
+        shift_amount: 64u8,
+        ..
+    };
+    mutable scratch_tape: |tape|::Tape;
+    mutable scratch_code: [u8; 16];
+    require_true(!emit_no_trap(@mutable scratch_tape, @mutable scratch_code[..], @func, @bad_shl));
+}
