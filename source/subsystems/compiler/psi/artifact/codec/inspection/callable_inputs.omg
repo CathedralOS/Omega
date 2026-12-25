@@ -59,6 +59,58 @@ public machine resolve(
     }
 }
 
+const SMALL_CALL_SITE_SCRATCH: u64 = 256u64;
+
+machine count_machine_call_sites(
+    ops: @[|scalar|::ScalarOperation],
+    index: u64,
+    total: u64
+) -> u64
+    requires index <= ops.length
+    terminates by ops.length - index {
+    transition index == ops.length {
+        true -> total,
+        false -> {
+            let add: u64 = match |scalar|::direct_call(ops[index].kind) || ops[index].kind == |scalar|::CALL_MACHINE {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_machine_call_sites(ops, index + 1u64, total +| add)
+        }
+    }
+}
+
+machine count_call_sites(
+    graph: @|scope|::ScalarGraph,
+    machines: @[|program|::MachineSummary],
+    ops: @[|scalar|::ScalarOperation],
+    index: u64,
+    total: u64
+) -> u64
+    requires index <= graph.count
+    terminates by graph.count - index {
+    transition index == graph.count {
+        true -> total,
+        false -> {
+            transition index >= machines.length {
+                true -> |scalar|::MAX_CALL_SITES + 1u64,
+                false -> {
+                    let row: |program|::MachineSummary = machines[index];
+                    let start: u64 = row.first_operation;
+                    let end: u64 = start +| row.body.operation_count;
+                    transition start > end || end > ops.length {
+                        true -> |scalar|::MAX_CALL_SITES + 1u64,
+                        false -> {
+                            let next_total: u64 = count_machine_call_sites(@ops[start..end], 0u64, total);
+                            count_call_sites(graph, machines, ops, index + 1u64, next_total)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine resolve_active(
     graph: @|scope|::ScalarGraph,
     summary: @|program|::ScalarProgram,
@@ -70,12 +122,48 @@ machine resolve_active(
     formals: @mutable [Formal]
 ) -> bool8 {
     let root: u64 = |scope|::machine_index(graph, summary.contract.entry);
-    mutable site_rows: [|reach|::CallSiteDesc; |scalar|::MAX_CALL_SITES];
-    mutable site_count: u64 = 0u64;
-    transition {
-        root >= graph.count || !gather(graph, machines, params, ops, arguments, descriptors, formals, @mutable site_rows[..], @mutable site_count, 0) -> false,
-        site_count > site_rows.length -> false,
-        _ -> solve(graph, @site_rows[..site_count], root, formals)
+    transition root >= graph.count {
+        true -> false,
+        false -> {
+            let estimated: u64 = count_call_sites(graph, machines, ops, 0u64, 0u64);
+            transition estimated == 0u64 {
+                true -> {
+                    mutable empty_sites: [|reach|::CallSiteDesc; 0] = [];
+                    resolve_with_site_scratch(graph, machines, params, ops, arguments, descriptors, formals, root, @mutable empty_sites[..])
+                },
+                false -> {
+                    transition estimated <= SMALL_CALL_SITE_SCRATCH {
+                        true -> {
+                            mutable site_rows: [|reach|::CallSiteDesc; SMALL_CALL_SITE_SCRATCH];
+                            resolve_with_site_scratch(graph, machines, params, ops, arguments, descriptors, formals, root, @mutable site_rows[..])
+                        },
+                        false -> {
+                            mutable site_rows: [|reach|::CallSiteDesc; |scalar|::MAX_CALL_SITES];
+                            resolve_with_site_scratch(graph, machines, params, ops, arguments, descriptors, formals, root, @mutable site_rows[..])
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine resolve_with_site_scratch(
+        graph: @|scope|::ScalarGraph,
+        machines: @[|program|::MachineSummary],
+        params: @[|scalar|::ScalarValue],
+        ops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        descriptors: @[|callables|::MachineDescriptorRow],
+        formals: @mutable [Formal],
+        root: u64,
+        site_rows: @mutable [|reach|::CallSiteDesc]
+    ) -> bool8 {
+        mutable site_count: u64 = 0u64;
+        transition {
+            !gather(graph, machines, params, ops, arguments, descriptors, formals, site_rows, @mutable site_count, 0) -> false,
+            site_count > site_rows.length -> false,
+            _ -> solve(graph, @site_rows[..site_count], root, formals)
+        }
     }
 }
 
