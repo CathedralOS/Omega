@@ -1227,4 +1227,126 @@ mod tests {
             "unknown service in StateSignature::invokes must fail closed with UndeclaredIdentifier"
         );
     }
+
+    #[test]
+    fn deferred_body_items_distinguish_multi_file_handle_generations() {
+        use super::{
+            ResolveSink, ResolvedSyntaxProgram, SideTableSymbolIndex, bodies, declarations,
+        };
+        use syntax_trees::item::{DataDefinition, DataField, DataMember};
+
+        let empty_data = |name, members| DataDefinition {
+            access_policy: None,
+            name,
+            is_public: true,
+            supply_mode: language_core::DataSupplyMode::CheckedShape,
+            lifetime_parameters: Vec::new(),
+            type_parameters: HandleSpan::empty(),
+            conformance_bounds: Vec::new(),
+            generic_instance: None,
+            properties: Default::default(),
+            quotient: None,
+            requires_facts: HandleSpan::empty(),
+            members,
+        };
+
+        let file_a_source = SourceId(1);
+        let mut syntax = SyntaxTrees::new_with_generation(file_a_source, 1);
+        let region_item = syntax.push_root_item(Item::Data(empty_data(
+            make_ident("CodeRegion", file_a_source),
+            HandleSpan::empty(),
+        )));
+        let region_ref = syntax
+            .type_references
+            .insert(TypeReferenceNode::Named(make_ident(
+                "CodeRegion",
+                file_a_source,
+            )));
+        let field_slot = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                name: make_ident("region", file_a_source),
+                type_reference: region_ref,
+                ..Default::default()
+            }));
+        let layout_item = syntax.push_root_item(Item::Data(empty_data(
+            make_ident("CodeLayout", file_a_source),
+            HandleSpan::from_parts(field_slot, 1),
+        )));
+
+        let file_b_source = SourceId(2);
+        let mut other = SyntaxTrees::new_with_generation(file_b_source, 2);
+        other.push_root_item(Item::Trait(empty_trait(
+            make_ident("Checks", file_b_source),
+            true,
+            false,
+        )));
+        let state_name = make_ident("would_crash", file_b_source);
+        let state = other.items.insert_state(&State {
+            name: state_name.clone(),
+            ..Default::default()
+        });
+        let state_slot = other.items.append_state_handle(state);
+        other.push_root_item(Item::Machine(Machine {
+            name: state_name,
+            states: HandleSpan::from_parts(state_slot, 1),
+            ..Default::default()
+        }));
+
+        syntax.adopt_page(other);
+        let deferred_machine_item = *syntax
+            .root_item_handles()
+            .last()
+            .expect("merged syntax must include deferred machine item");
+        assert_eq!(
+            layout_item.arena_index(),
+            deferred_machine_item.arena_index(),
+            "regression precondition: distinct merged files must produce colliding arena_index"
+        );
+        assert_ne!(
+            layout_item.generation(),
+            deferred_machine_item.generation(),
+            "regression precondition: merged files must differ in handle generation"
+        );
+
+        let mut program = ResolvedSyntaxProgram::from_syntax_trees(syntax);
+        let mut symbol_index =
+            SideTableSymbolIndex::with_table_counts(program.dense_index.table_counts());
+        {
+            let ast = &program.ast;
+            let mut sink = ResolveSink {
+                dense_index: &program.dense_index,
+                side_table: &mut program.side_table,
+                member_types: None,
+                pending_expressions: Vec::new(),
+                recursion_depth: 0,
+                current_item: None,
+            };
+            declarations::index_all_declarations(ast, &mut sink, &mut symbol_index, None);
+            bodies::resolve_all_bodies(ast, &mut sink, &mut symbol_index, &[deferred_machine_item]);
+            symbol_index.publish_intrinsics(sink.side_table);
+        }
+
+        assert!(
+            program.is_ok(),
+            "resolving with a deferred machine must succeed: {:?}",
+            program.side_table.refusals()
+        );
+        let region_symbol = program
+            .item_symbol(region_item)
+            .expect("CodeRegion must have a symbol");
+        let deferred_machine_symbol = program
+            .item_symbol(deferred_machine_item)
+            .expect("would_crash must have a symbol");
+        assert_eq!(
+            program.type_symbol(region_ref),
+            Some(region_symbol),
+            "non-deferred item sharing arena_index with a deferred item must still resolve its field types"
+        );
+        assert_eq!(
+            program.side_table.deferred_body_symbols,
+            vec![deferred_machine_symbol],
+            "only the deferred machine handle in its own generation may be marked deferred"
+        );
+    }
 }

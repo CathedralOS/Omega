@@ -157,19 +157,22 @@ pub(crate) fn resolve_all_bodies(
         }
     }
 
+    let item_handle_key = |handle: ItemHandle| -> u64 {
+        u64::from(handle.arena_index()) | (u64::from(handle.generation()) << 32)
+    };
     let mut remaining_deferred: Vec<(ItemHandle, SymbolId)> = Vec::new();
-    let deferred_item_set: arena::FlatFnvMap<u32, ()> = if deferred_body_items.is_empty() {
+    let deferred_item_set: arena::FlatFnvMap<u64, ()> = if deferred_body_items.is_empty() {
         arena::FlatFnvMap::new()
     } else {
         let mut set = arena::FlatFnvMap::with_capacity(deferred_body_items.len());
         for &handle in deferred_body_items {
-            set.insert(handle.arena_index(), ());
+            set.insert(item_handle_key(handle), ());
         }
         set
     };
     for &item_handle in root_items {
         if !deferred_item_set.is_empty()
-            && deferred_item_set.contains_key(item_handle.arena_index())
+            && deferred_item_set.contains_key(item_handle_key(item_handle))
             && let Some(symbol) = sink.item_symbol(item_handle)
         {
             remaining_deferred.push((item_handle, symbol));
