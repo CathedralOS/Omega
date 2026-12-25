@@ -861,6 +861,29 @@ impl DeclarationIndex {
         None
     }
 
+    pub(super) fn find_conformance_method_by_symbol(
+        &self,
+        syntax: &SyntaxTrees,
+        conformance_symbol_id: u32,
+        method_name: &str,
+    ) -> Option<(MachineTemplateRecord, ItemHandle)> {
+        if conformance_symbol_id == NONE_SENTINEL || method_name.is_empty() {
+            return None;
+        }
+        let mut members = self.catalog().conformance_methods.iter().filter(|record| {
+            record.conformance_symbol_id == conformance_symbol_id
+                && self.conformance_method_name(syntax, record) == Some(method_name)
+        });
+        let member = members.next()?;
+        if members.next().is_some() {
+            return None;
+        }
+        Some((
+            self.machine_by_symbol(member.method_symbol_id)?,
+            member.conformance_item,
+        ))
+    }
+
     pub(super) fn find_conformance_method_for_argument(
         &self,
         syntax: &SyntaxTrees,
@@ -882,18 +905,7 @@ impl DeclarationIndex {
             ));
         }
         let selected = prepared_source::side_table::decode_spec_symbol(raw_tag)?;
-        let mut members = self.catalog().conformance_methods.iter().filter(|record| {
-            record.conformance_symbol_id == selected
-                && self.conformance_method_name(syntax, record) == Some(method_name)
-        });
-        let member = members.next()?;
-        if members.next().is_some() {
-            return None;
-        }
-        Some((
-            self.machine_by_symbol(member.method_symbol_id)?,
-            member.conformance_item,
-        ))
+        self.find_conformance_method_by_symbol(syntax, selected, method_name)
     }
 
     pub(super) fn machine_syntax<'a>(

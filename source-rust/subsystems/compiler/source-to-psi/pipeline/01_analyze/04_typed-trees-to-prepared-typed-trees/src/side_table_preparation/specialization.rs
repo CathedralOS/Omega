@@ -1127,6 +1127,20 @@ pub(super) fn close_call_site(
         }
     }
 
+    if callee_symbol_id == NONE_SENTINEL
+        && call.receiver.is_valid()
+        && call.target_is_static
+        && let Some(receiver_symbol) = resolved.expression_symbol(dense_index, call.receiver)
+        && let Some((template, _)) = index.find_conformance_method_by_symbol(
+            syntax,
+            receiver_symbol.raw(),
+            call.target.as_str(syntax),
+        )
+    {
+        callee_symbol_id = template.symbol_id;
+        pre_resolved_direct = Some(template);
+    }
+
     if callee_symbol_id == NONE_SENTINEL {
         if call.callee.is_valid()
             && let Some(callee_slot) = dense_index.expression_slot(call.callee)
@@ -1754,6 +1768,123 @@ pub(super) fn close_call_site(
         }
     }
 
+    let mut receiver_type_arg_refs: Vec<TypeReferenceHandle> = Vec::new();
+    let receiver_static_args: &[StaticMachineArgument] = if call.receiver.is_valid()
+        && call.target_is_static
+        && direct_or_conformance_template.is_some_and(|template| {
+            matches!(
+                template.body_source,
+                MachineBodySource::ConformanceMember { .. }
+                    | MachineBodySource::TraitDefault { .. }
+            )
+        }) {
+        match syntax.expressions.expression(call.receiver) {
+            ExpressionNode::Name {
+                application: Some(application),
+                ..
+            } => &application.arguments,
+            ExpressionNode::TypeExpression(type_ref) => {
+                match syntax.type_references.type_reference(*type_ref) {
+                    TypeReferenceNode::Generic { arguments, .. } => {
+                        receiver_type_arg_refs.extend_from_slice(
+                            syntax.type_references.type_reference_handles(*arguments),
+                        );
+                        &[]
+                    }
+                    TypeReferenceNode::StaticSelection(selection) => selection
+                        .application
+                        .as_ref()
+                        .map_or(&[], |application| &application.arguments),
+                    TypeReferenceNode::Reference { .. }
+                    | TypeReferenceNode::Constrained { .. }
+                    | TypeReferenceNode::FixedArray { .. }
+                    | TypeReferenceNode::Slice { .. }
+                    | TypeReferenceNode::ConstructorCarrier(_)
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::ConstExpression(_)
+                    | TypeReferenceNode::Named(_)
+                    | TypeReferenceNode::SomeOpening(_)
+                    | TypeReferenceNode::Unit => &[],
+                }
+            }
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::ZeroValue(_) => &[],
+        }
+    } else {
+        &[]
+    };
+    if !receiver_static_args.is_empty() || !receiver_type_arg_refs.is_empty() {
+        effective_args.clear();
+        if !receiver_static_args.is_empty() {
+            collect_static_call_args(
+                inputs.with_index(index),
+                prepared,
+                StaticCallArguments {
+                    arguments: receiver_static_args,
+                    call_slot: None,
+                },
+                specialization_scope,
+                effective_args,
+            );
+        } else {
+            for &arg_ref in &receiver_type_arg_refs {
+                let encoded = if let TypeReferenceNode::Named(ident) =
+                    syntax.type_references.type_reference(arg_ref)
+                {
+                    caller_type_params
+                        .iter()
+                        .position(|tp| tp.name.as_str(syntax) == ident.as_str(syntax))
+                        .and_then(|param_idx| active_spec_args.get(param_idx).copied())
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    let slot = dense_index.type_reference_slot(arg_ref)?;
+                    let raw_ty = typed.type_reference_type(slot)?;
+                    let substituted = substitute_type_id(raw_ty, typed, active_spec_args);
+                    if substituted == NONE_SENTINEL {
+                        return None;
+                    }
+                    if let Some(ty) = TypeId::new(substituted)
+                        && let Some(const_u64) = typed.type_pool.const_u64_value(ty)
+                    {
+                        let cid = prepared.push_const_value(PreparedConstValue::Uint(const_u64));
+                        return Some(encode_spec_const_value(cid));
+                    }
+                    Some(substituted)
+                });
+                if let Some(encoded) = encoded {
+                    effective_args.push(encoded);
+                }
+            }
+        }
+        if !effective_args.is_empty() {
+            effective_args.extend_from_slice(call_type_args);
+            std::mem::swap(call_type_args, effective_args);
+        }
+    }
+
     if let Some(callee_template) = direct_or_conformance_template {
         let callee_machine = index.machine_syntax(syntax, callee_template);
         let enclosing_method = if callee_template.is_nested
@@ -2153,11 +2284,42 @@ pub(super) fn close_call_site(
                 call_type_args
             };
             call_arg_refs.clear();
-            if !explicit_static_args.is_empty() {
+            if !receiver_static_args.is_empty()
+                || !receiver_type_arg_refs.is_empty()
+                || !explicit_static_args.is_empty()
+            {
                 let caller_arg_refs = prepared.specialization_type_arg_refs(caller_spec);
                 call_arg_refs.resize(callee_template.enclosing_generic_param_count, 0);
                 let mut has_any_ref = false;
-                for arg in explicit_static_args {
+                for &arg_ref in &receiver_type_arg_refs {
+                    let packed = if arg_ref.is_valid()
+                        && prep_type_reference_has_constrained_descendant_indexed(
+                            syntax,
+                            Some(index),
+                            arg_ref,
+                        ) {
+                        pack_type_reference_handle(arg_ref)
+                    } else if let TypeReferenceNode::Named(single) =
+                        syntax.type_references.type_reference(arg_ref)
+                        && let Some(param_position) = effective_caller_type_params
+                            .iter()
+                            .position(|tp| tp.name.as_str(syntax) == single.as_str(syntax))
+                        && let Some(&forwarded) = caller_arg_refs.get(param_position)
+                        && forwarded != 0
+                    {
+                        forwarded
+                    } else {
+                        0
+                    };
+                    if packed != 0 {
+                        has_any_ref = true;
+                    }
+                    call_arg_refs.push(packed);
+                }
+                for arg in receiver_static_args
+                    .iter()
+                    .chain(explicit_static_args.iter())
+                {
                     let packed = if arg.type_reference.is_valid()
                         && prep_type_reference_has_constrained_descendant_indexed(
                             syntax,

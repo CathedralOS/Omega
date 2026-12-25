@@ -20,9 +20,13 @@ pub(super) fn plan_machine_states(
     let record_erased_private = |context: &mut SideTableContext<'_>| {
         context.record_erased_private_machine(declaration_symbol_id);
     };
+    let compiling_plan_entry = context
+        .explicit_entry_spec
+        .and_then(|entry| context.prepared.specialization(entry))
+        .and_then(|entry| context.machine_source_for_symbol(entry.declaration_symbol_id))
+        .is_some_and(|entry_source| super::super::views::is_plan(context, entry_source));
     if super::super::contracts::content::is_projection(context, machine_decl)
-        || (super::super::views::is_plan(context, source)
-            && !(spec_id.is_some() && spec_id == context.explicit_entry_spec))
+        || (super::super::views::is_plan(context, source) && !compiling_plan_entry)
     {
         record_erased_private(context);
         return Ok(());
