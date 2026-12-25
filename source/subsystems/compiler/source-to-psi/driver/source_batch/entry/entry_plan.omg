@@ -1,6 +1,7 @@
 // Resolve and type the selected inline forwarding call against its helper.
 // After the shared module imports are bound, finish the target helper body
 // and nested declarations using the parameters from that first demand.
+use {omega}/language/core/collections/slice.omg;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {lowered_program_to_checked_program}/check_lowered.omg as checker;
 use source-syntax/scalar_syntax.omg as syntax;
@@ -46,6 +47,241 @@ public data Plan [copy] {
 public data RecordPage {
     binding: |bindings|::ResolvedPage;
     types: |pages|::TypedPage;
+}
+
+// Demand-zero scratch for installed entry planning so `check_in`,
+// `bind_shapes_in`, and `prepare_policy_in` never zero multi-megabyte
+// `TypedPage`, `ActiveBinding`, or `ResolvedPage` structs on the stack.
+public data EntryPlanScratch {
+    saved_typed: |pages|::TypedPage;
+    provider_typed: |pages|::TypedPage;
+    saved_binding: |pages|::ActiveBinding;
+    imported_binding: |bindings|::ResolvedPage;
+    entry_binding: |bindings|::ResolvedPage;
+}
+
+machine clamp_u64(
+    value: u64,
+    limit: u64
+) -> u64
+    ensures result <= limit {
+    match value <= limit {
+        true -> value,
+        false -> limit
+    }
+}
+
+machine bound_provider_extents(
+    roots: @|parser|::ParsedRootItems,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable
+) {
+    let exprs: u64 = clamp_u64(roots.tables.expressions.count, |typed|::MAX_EXPR_TYPES);
+    let syn: |symbols|::SyntaxExtent = |bindings|::syntax_extent(roots);
+    match table.expression_extent {
+        |symbols|::ExpressionExtent::Unknown -> {
+            table.expression_extent = |symbols|::ExpressionExtent::Rows { count: clamp_u64(exprs, |symbols|::MAX_EXPR_SYMS) };
+        },
+        |symbols|::ExpressionExtent::Rows { .. } -> {}
+    };
+    match table.syntax_extent {
+        |symbols|::SyntaxExtent::Unknown -> {
+            table.syntax_extent = syn;
+        },
+        |symbols|::SyntaxExtent::Rows { .. } -> {}
+    };
+    match typed.expression_extent {
+        |symbols|::ExpressionExtent::Unknown -> |typed|::begin_page(typed, exprs, syn),
+        |symbols|::ExpressionExtent::Rows { .. } -> {}
+    };
+}
+
+machine save_binding_prefix(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    dst: @mutable |pages|::ActiveBinding,
+    exprs: u64,
+    rows: |symbols|::SyntaxRows
+) {
+    let ec: u64 = clamp_u64(exprs, |symbols|::MAX_EXPR_SYMS);
+    let sc: u64 = clamp_u64(rows.static_arguments, |values|::STATIC_ARGUMENT_CAPACITY);
+    let tc: u64 = clamp_u64(rows.type_references, |symbols|::MAX_TYPE_SYMS);
+    let lc: u64 = clamp_u64(rows.statements, |symbols|::MAX_LOCAL_SYMS);
+    let fc: u64 = clamp_u64(rows.facts, |machines|::CONTRACT_ROW_CAPACITY);
+    dst.module_scope = table.active_module;
+    _ = |slice|::copy_range::<u32>(@table.static_syms[..], @mutable dst.static_syms[..], 0, 0, sc);
+    _ = |slice|::copy_range::<u32>(@table.type_syms[..], @mutable dst.type_syms[..], 0, 0, tc);
+    _ = |slice|::copy_range::<u32>(@table.local_syms[..], @mutable dst.local_syms[..], 0, 0, lc);
+    _ = |slice|::copy_range::<u32>(@table.result_owner[..], @mutable dst.result_owner[..], 0, 0, ec);
+    _ = |slice|::copy_range::<u32>(@table.expr_syms[..], @mutable dst.expr_syms[..], 0, 0, ec);
+    _ = |slice|::copy_range::<|symbols|::CallRoute>(@table.call_routes[..], @mutable dst.call_routes[..], 0, 0, ec);
+    _ = |slice|::copy_range::<u32>(@table.scalar_guarantee_owner[..], @mutable dst.scalar_guarantee_owner[..], 0, 0, fc);
+    _ = |slice|::copy_range::<u32>(@table.fact_syms[..], @mutable dst.fact_syms[..], 0, 0, fc);
+}
+
+machine restore_binding_prefix(
+    src: @|pages|::ActiveBinding,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    exprs: u64,
+    rows: |symbols|::SyntaxRows
+) {
+    let ec: u64 = clamp_u64(exprs, |symbols|::MAX_EXPR_SYMS);
+    let sc: u64 = clamp_u64(rows.static_arguments, |values|::STATIC_ARGUMENT_CAPACITY);
+    let tc: u64 = clamp_u64(rows.type_references, |symbols|::MAX_TYPE_SYMS);
+    let lc: u64 = clamp_u64(rows.statements, |symbols|::MAX_LOCAL_SYMS);
+    let fc: u64 = clamp_u64(rows.facts, |machines|::CONTRACT_ROW_CAPACITY);
+    |symbols|::clear_syntax(table);
+    |symbols|::clear_expressions(table);
+    table.active_module = src.module_scope;
+    _ = |slice|::copy_range::<u32>(@src.static_syms[..], @mutable table.static_syms[..], 0, 0, sc);
+    _ = |slice|::copy_range::<u32>(@src.type_syms[..], @mutable table.type_syms[..], 0, 0, tc);
+    _ = |slice|::copy_range::<u32>(@src.local_syms[..], @mutable table.local_syms[..], 0, 0, lc);
+    _ = |slice|::copy_range::<u32>(@src.result_owner[..], @mutable table.result_owner[..], 0, 0, ec);
+    _ = |slice|::copy_range::<u32>(@src.expr_syms[..], @mutable table.expr_syms[..], 0, 0, ec);
+    _ = |slice|::copy_range::<|symbols|::CallRoute>(@src.call_routes[..], @mutable table.call_routes[..], 0, 0, ec);
+    _ = |slice|::copy_range::<u32>(@src.scalar_guarantee_owner[..], @mutable table.scalar_guarantee_owner[..], 0, 0, fc);
+    _ = |slice|::copy_range::<u32>(@src.fact_syms[..], @mutable table.fact_syms[..], 0, 0, fc);
+    table.expression_extent = |symbols|::ExpressionExtent::Rows { count: ec };
+    table.syntax_extent = |symbols|::SyntaxExtent::Rows { rows: rows };
+}
+
+machine clear_u8_prefix(
+    values: @mutable [u8],
+    index: u64,
+    limit: u64
+)
+    requires index <= limit && limit <= values.length
+    terminates by limit - index {
+    transition index < limit {
+        true -> {
+            values[index] = 0u8;
+            clear_u8_prefix(values, index + 1u64, limit)
+        },
+        false -> {}
+    }
+}
+
+machine clear_handle_spans(
+    values: @mutable [|rel|::PageHandleSpan],
+    index: u64,
+    limit: u64
+)
+    requires index <= limit && limit <= values.length
+    terminates by limit - index {
+    transition index < limit {
+        true -> {
+            values[index] = |rel|::PageHandleSpan { .. };
+            clear_handle_spans(values, index + 1u64, limit)
+        },
+        false -> {}
+    }
+}
+
+machine clear_handles(
+    values: @mutable [|rel|::PageHandle],
+    index: u64,
+    limit: u64
+)
+    requires index <= limit && limit <= values.length
+    terminates by limit - index {
+    transition index < limit {
+        true -> {
+            values[index] = |rel|::PageHandle { .. };
+            clear_handles(values, index + 1u64, limit)
+        },
+        false -> {}
+    }
+}
+
+machine clear_typed_prefix(
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    exprs: u64,
+    rows: |symbols|::SyntaxRows
+) {
+    let ec: u64 = clamp_u64(exprs, |typed|::MAX_EXPR_TYPES);
+    let sc: u64 = clamp_u64(rows.static_arguments, |values|::STATIC_ARGUMENT_CAPACITY);
+    let tc: u64 = clamp_u64(rows.type_references, |typed|::MAX_TYPE_REF_TYPES);
+    let fc: u64 = clamp_u64(rows.facts, |machines|::CONTRACT_ROW_CAPACITY);
+    _ = |symbols|::clear_ids(@mutable typed.static_types[..], sc);
+    _ = |symbols|::clear_ids(@mutable typed.type_ref_types[..], tc);
+    clear_handle_spans(@mutable typed.fact_indices[..], 0u64, fc);
+    clear_handles(@mutable typed.fact_values[..], 0u64, fc);
+    _ = |symbols|::clear_ids(@mutable typed.fact_targets[..], fc);
+    _ = |symbols|::clear_ids(@mutable typed.expr_types[..], ec);
+    _ = |symbols|::clear_ids(@mutable typed.member_fields[..], ec);
+    _ = |symbols|::clear_ids(@mutable typed.initializer_fields[..], ec);
+    _ = |symbols|::clear_ids(@mutable typed.call_targets[..], ec);
+    _ = |symbols|::clear_ids(@mutable typed.selection_ids[..], ec);
+    _ = |symbols|::clear_ids(@mutable typed.inferred_calls[..], ec);
+    _ = |symbols|::clear_ids(@mutable typed.default_trait_applications[..], ec);
+    _ = |symbols|::clear_ids(@mutable typed.membership_domains[..], ec);
+    clear_u8_prefix(@mutable typed.expr_meaning_kinds[..], 0u64, ec);
+    clear_u8_prefix(@mutable typed.expr_result_routes[..], 0u64, ec);
+    |typed|::begin_page(typed, 0u64, |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } });
+}
+
+public machine check_in(
+    records_page: @mutable RecordPage,
+    input: @[u8],
+    file: |driver|::EntryContractSourceFile,
+    imported: |driver|::EntryContractSourceFile,
+    vocabulary: @|parser|::ParsedRootItems,
+    binding: |vocabulary|::Binding,
+    row: |realized|::Realization,
+    workspace: @mutable |candidates|::Workspace,
+    types: @mutable |typed|::TypedSyntaxSideTable,
+    scratch: @mutable EntryPlanScratch
+) -> Plan {
+    let missing: Plan = Plan { .. };
+    let left: u64 = file.source.offset;
+    let size: u64 = file.source.length;
+    let right: u64 = imported.source.offset;
+    let width: u64 = imported.source.length;
+    let route: u64 = imported.relative_source.offset;
+    let length: u64 = imported.relative_source.length;
+    transition {
+        route > input.length || length > input.length - route -> missing,
+        row.machine == 0 || row.generation == 0 || !file.is_selected || !imported.is_selected || file.source_id == imported.source_id -> missing,
+        left > input.length || size > input.length - left || right > input.length || width > input.length - right || file.package_root_id != imported.package_root_id ->
+            missing,
+        _ ->
+            match binding {
+                |vocabulary|::Binding::Bound { source_id, generation, provider, policy_index,.. } ->
+                    match source_id == imported.source_id && generation == row.generation {
+                        false -> missing,
+                        true ->
+                            match provider {
+                                |calling|::Policy::Named { import_index, conformance_index,.. } ->
+                                    match |import_path|::imports_file(
+                                            @input[left..left + size],
+                                            @workspace.page.roots,
+                                            import_index,
+                                            @input[route..route + length]
+                                        ) {
+                                        false -> missing,
+                                        true ->
+                                            bind_in(
+                                                records_page,
+                                                @input[left..left + size],
+                                                file.source_id,
+                                                @input[right..right + width],
+                                                vocabulary,
+                                                imported.source_id,
+                                                policy_index,
+                                                import_index,
+                                                conformance_index,
+                                                row,
+                                                @workspace.page.roots,
+                                                @mutable workspace.symbols,
+                                                types,
+                                                scratch
+                                            )
+                                    },
+                                _ -> missing
+                            }
+                    },
+                _ -> missing
+            }
+    }
 }
 
 public machine check(
@@ -113,6 +349,91 @@ public machine check(
 
 // The calling file and the alias have already passed installed contract
 // selection. Keep the imported declarations in their own module scope.
+machine bind_in(
+    records_page: @mutable RecordPage,
+    source: @[u8],
+    source_id: u64,
+    imported: @[u8],
+    page: @|parser|::ParsedRootItems,
+    vocabulary_id: u64,
+    policy_index: u64,
+    import_index: u64,
+    conformance_index: u64,
+    row: |realized|::Realization,
+    roots: @|parser|::ParsedRootItems,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    scratch: @mutable EntryPlanScratch
+) -> Plan {
+    let missing: Plan = Plan { .. };
+    let first: u64 = table.symbol_count as u64;
+    transition {
+        table.file_alias_count != 0 || !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> missing,
+        import_index >= roots.import_count || import_index >= roots.imports.length || conformance_index >= roots.count || conformance_index >= roots.items.length ->
+            missing,
+        _ -> {
+            let alias: @[u8] = |calling|::text(source, roots.imports[import_index].alias);
+            let name: u32 = |symbols|::intern_name(@mutable table.names, alias);
+            let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+            let owner: u32 = table.active_module;
+            table.active_module = scope;
+            |spelled_integers|::install(imported, @page.tables, table);
+            let indexed: bool8 = index_imports(imported, page, policy_index, table, 0);
+            table.active_module = owner;
+            transition {
+                name == 0 || scope <= |symbols|::ROOT_SYMBOL || !indexed -> missing,
+                _ -> {
+                    table.file_aliases[0] = |symbols|::FileAlias {
+                        importer: source_id,
+                        name: name,
+                        scope: scope,
+                        same_instance: true,
+                        ..
+                    };
+                    table.file_alias_count = 1;
+                    table.has_file_selection = true;
+                    |types|::extend_typed_side_table(table, typed, first);
+                    let ready: bool8 = type_fields_in(records_page, vocabulary_id, row.generation, imported, page, roots, scope, table, typed, scratch);
+                    let next: u64 = table.symbol_count as u64;
+                    let item: |parser|::Root = roots.items[conformance_index];
+                    match item {
+                        |parser|::Root::Conformance { declaration } ->
+                            |resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, row.provider, table),
+                        |parser|::Root::Data { .. } -> {},
+                        |parser|::Root::Measure { .. } -> {},
+                        |parser|::Root::Mathematical { .. } -> {},
+                        |parser|::Root::Domain { .. } -> {},
+                        |parser|::Root::Constant { .. } -> {},
+                        |parser|::Root::Trait { .. } -> {},
+                        |parser|::Root::Capability { .. } -> {},
+                        |parser|::Root::Package { .. } -> {},
+                        |parser|::Root::Machine { .. } -> {},
+                        |parser|::Root::Use { .. } -> {}
+                    };
+                    mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
+                    transition ready && |symbols|::is_ok(table) && row.root_index < root_syms.length && index_helpers(
+                            source,
+                            roots,
+                            row.root_index,
+                            @mutable root_syms[..],
+                            table,
+                            0
+                        ) {
+                        false -> missing,
+                        true -> {
+                            root_syms[row.root_index] = row.
+
+                            machine;
+
+                            forwarding_body(source, roots, row, root_syms, next, scope, vocabulary_id, table, typed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine bind(
     records_page: @mutable RecordPage,
     source: @[u8],
@@ -254,6 +575,134 @@ machine index_imports(
 // The calling module and provider reuse arena slots. Keep declaration
 // types in the shared symbol table and restore the provider's occurrence
 // bindings on every exit, including a refused field.
+machine type_fields_in(
+    records_page: @mutable RecordPage,
+    source_id: u64,
+    generation: u32,
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    provider_roots: @|parser|::ParsedRootItems,
+    scope: u32,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    scratch: @mutable EntryPlanScratch
+) -> bool8 {
+    bound_provider_extents(provider_roots, table, typed);
+    let prov_exprs: u64 = clamp_u64(provider_roots.tables.expressions.count, |typed|::MAX_EXPR_TYPES);
+    let prov_rows: |symbols|::SyntaxRows = match |bindings|::syntax_extent(provider_roots) {
+        |symbols|::SyntaxExtent::Rows { rows } -> rows,
+        |symbols|::SyntaxExtent::Unknown -> |symbols|::SyntaxRows { .. }
+    };
+    save_binding_prefix(table, @mutable scratch.saved_binding, prov_exprs, prov_rows);
+    |pages|::save_page(typed, @mutable scratch.saved_typed);
+    scratch.imported_binding.module_scope = scope;
+    scratch.imported_binding.occurrence_count = 0u64;
+    scratch.imported_binding.syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
+    |pages|::load_binding(@scratch.imported_binding, table);
+    clear_typed_prefix(typed, prov_exprs, prov_rows);
+    let vocab_syn: |symbols|::SyntaxExtent = |bindings|::syntax_extent(roots);
+    table.syntax_extent = vocab_syn;
+    |typed|::begin_page(typed, clamp_u64(roots.tables.expressions.count, |typed|::MAX_EXPR_TYPES), vocab_syn);
+    mutable record_symbols: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
+    let ready: bool8 = type_field_decls(source, roots, scope, table, typed, 0) && predicates(
+        source,
+        roots,
+        table,
+        typed,
+        @mutable record_symbols[..],
+        source_id,
+        0
+    );
+    records_page.binding.module_scope = table.active_module;
+    |bindings|::save_binding(table, @mutable records_page.binding, roots.tables.expressions.count);
+    records_page.binding.root_syms = record_symbols;
+    records_page.binding.source_id = source_id;
+    records_page.binding.generation = generation;
+    records_page.types.source_id = source_id;
+    records_page.types.generation = generation;
+    records_page.types.module_scope = scope;
+    |pages|::save_page(typed, @mutable records_page.types);
+    |pages|::load_page(@scratch.saved_typed, typed);
+    restore_binding_prefix(@scratch.saved_binding, table, prov_exprs, prov_rows);
+    ready
+}
+
+machine type_field_decls(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    scope: u32,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    index: u64
+) -> bool8
+    requires index <= roots.count
+    terminates by roots.count - index {
+    transition {
+        !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> false,
+        index == roots.count -> true,
+        index >= roots.items.length -> false,
+        _ -> {
+            let root: |parser|::Root = roots.items[index];
+            match root {
+                |parser|::Root::Domain { declaration } -> {
+                    let mask: u8 = |byte_domains|::predicate(source, roots, declaration);
+                    match mask != 0 {
+                        true -> {
+                            let domain: u32 = |symbols|::find_child_by_decl_and_kind(table, scope, index as u32, |symbols|::KIND_DOMAIN);
+                            _ = |resolve|::resolve_type_reference(
+                                source,
+                                @roots.tables,
+                                @roots.signatures,
+                                @roots.parameters,
+                                declaration.target_type,
+                                domain,
+                                table
+                            );
+                            |types|::type_domain_declaration(@roots.tables, table, declaration, domain, mask, typed);
+                        },
+                        false -> {}
+                    };
+                },
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } -> {
+                            let key: u32 = |symbols|::lookup_name_id(@table.names, |calling|::text(source, definition.name));
+                            let id: u32 = |symbols|::lookup_lexical(table, scope, key, |symbols|::NS_TYPE);
+                            match id == |symbols|::SYMBOL_NONE {
+                                true -> |symbols|::record_refusal(table, |symbols|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                                false -> {
+                                    |resolve|::resolve_data_types(
+                                        source,
+                                        @roots.tables,
+                                        @roots.signatures,
+                                        @roots.parameters,
+                                        @roots.clauses,
+                                        definition,
+                                        id,
+                                        table
+                                    );
+                                    |types|::type_data_definition(@roots.tables, table, definition, id, typed);
+                                    |types|::register_empty_data(@roots.tables, @roots.clauses, definition.requires_facts, id, typed);
+                                }
+                            };
+                        },
+                        |records|::DataItem::Alias { .. } -> {}
+                    },
+                |parser|::Root::Measure { .. } -> {},
+                |parser|::Root::Mathematical { .. } -> {},
+                |parser|::Root::Constant { .. } -> {},
+                |parser|::Root::Trait { .. } -> {},
+                |parser|::Root::Conformance { .. } -> {},
+                |parser|::Root::Capability { .. } -> {},
+                |parser|::Root::Package { .. } -> {},
+                |parser|::Root::Machine { .. } -> {},
+                |parser|::Root::Use { .. } -> {}
+            };
+            type_field_decls(source, roots, scope, table, typed, index + 1)
+        }
+    }
+}
+
 machine type_fields(
     records_page: @mutable RecordPage,
     source_id: u64,
@@ -624,6 +1073,99 @@ public machine clear_shapes(
     |parser|::clear(@mutable page.parsed.roots);
 }
 
+public machine bind_shapes_in(
+    records_page: @RecordPage,
+    input: @[u8],
+    entry: |driver|::EntryContractSourceFile,
+    shapes: |driver|::EntryContractSourceFile,
+    calling_file: |driver|::EntryContractSourceFile,
+    vocabulary: @|parser|::ParsedRootItems,
+    generation: u32,
+    plan: Plan,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    workspace: @mutable |candidates|::Workspace,
+    page: @mutable Shapes,
+    scratch: @mutable EntryPlanScratch
+) -> bool8
+    crashes? Trap {
+    let shape_path: u64 = shapes.relative_source.offset;
+    let shape_len: u64 = shapes.relative_source.length;
+    let calling_path: u64 = calling_file.relative_source.offset;
+    let calling_len: u64 = calling_file.relative_source.length;
+    let start: u64 = shapes.source.offset;
+    let byte_length: u64 = shapes.source.length;
+    let position: u64 = entry.source.offset;
+    let size: u64 = entry.source.length;
+    let scope: u32 = plan.scope;
+    let first: u64 = workspace.symbols.symbol_count as u64;
+    transition {
+        !calling_file.is_selected || calling_file.source_id != plan.vocabulary_id || calling_file.package_root_id != entry.package_root_id -> false,
+        shape_path > input.length || shape_len > input.length - shape_path || calling_path > input.length || calling_len > input.length - calling_path -> false,
+        !entry.is_selected || !shapes.is_selected || entry.package_root_id != shapes.package_root_id || entry.source_id == shapes.source_id || shapes.source_id > 4294967295 ->
+            false,
+        start > input.length || byte_length > input.length - start || position > input.length || size > input.length - position -> false,
+        generation == 0 || generation == 4294967295 || plan.call.generation != generation || scope <= |symbols|::ROOT_SYMBOL || workspace.symbols.file_alias_count != 1 ->
+            false,
+        workspace.symbols.file_aliases[0].scope != scope || workspace.symbols.file_aliases[0].importer != entry.source_id -> false,
+        _ -> {
+            let source: @[u8] = @input[start..start + byte_length];
+            let id: u32 = shapes.source_id as u32;
+            let next: u32 = generation + 1;
+            transition |syntax|::parse_scalar_page(source, id, next, @mutable page.parsed) in |syntax|::ParseResult::Complete {
+                false -> false,
+                true -> {
+                    let entry_source: @[u8] = @input[position..position + size];
+                    let shape_name: @[u8] = |calling|::text(
+                        entry_source,
+                        module_alias(entry_source, @workspace.page.roots, @input[shape_path..shape_path + shape_len], 0, |ids|::Identifier { .. })
+                    );
+                    let calling_name: @[u8] = |calling|::text(
+                        source,
+                        module_alias(source, @page.parsed.roots, @input[calling_path..calling_path + calling_len], 0, |ids|::Identifier { .. })
+                    );
+                    transition shape_name.length > 0 && calling_name.length > 0 {
+                        false -> false,
+                        true -> {
+                            let indexed: bool8 = bind_imports(
+                                entry.source_id,
+                                source,
+                                shape_name,
+                                calling_name,
+                                id,
+                                next,
+                                scope,
+                                @mutable workspace.symbols,
+                                page
+                            );
+                            transition indexed {
+                                false -> false,
+                                true -> {
+                                    |types|::extend_typed_side_table(@workspace.symbols, typed, first);
+                                    let ready: bool8 = type_shapes_in(source, @workspace.page.roots, page, @mutable workspace.symbols, typed, scratch);
+                                    ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols, typed)
+                                        && prepare_policy_in(
+                                        records_page,
+                                        entry_source,
+                                        source,
+                                        vocabulary,
+                                        entry.source_id,
+                                        generation,
+                                        plan,
+                                        typed,
+                                        workspace,
+                                        page,
+                                        scratch
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine bind_shapes(
     records_page: @RecordPage,
     input: @[u8],
@@ -720,6 +1262,64 @@ public machine bind_shapes(
 // The provider and the shared helpers can use the same occurrence indices.
 // Capture the helper occurrences under their own source identity before
 // returning to the provider. Only the symbol and type pools are shared.
+machine type_shapes_in(
+    source: @[u8],
+    provider_roots: @|parser|::ParsedRootItems,
+    page: @mutable Shapes,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    scratch: @mutable EntryPlanScratch
+) -> bool8 {
+    bound_provider_extents(provider_roots, table, typed);
+    let prov_exprs: u64 = clamp_u64(provider_roots.tables.expressions.count, |typed|::MAX_EXPR_TYPES);
+    let prov_rows: |symbols|::SyntaxRows = match |bindings|::syntax_extent(provider_roots) {
+        |symbols|::SyntaxExtent::Rows { rows } -> rows,
+        |symbols|::SyntaxExtent::Unknown -> |symbols|::SyntaxRows { .. }
+    };
+    save_binding_prefix(table, @mutable scratch.saved_binding, prov_exprs, prov_rows);
+    |pages|::save_page(typed, @mutable scratch.saved_typed);
+    match page.binding.syntax_extent {
+        |symbols|::SyntaxExtent::Unknown -> {
+            page.binding.syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
+        },
+        |symbols|::SyntaxExtent::Rows { .. } -> {}
+    };
+    match page.types.syntax_extent {
+        |symbols|::SyntaxExtent::Unknown -> {
+            page.types.syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
+        },
+        |symbols|::SyntaxExtent::Rows { .. } -> {}
+    };
+    |pages|::load_binding(@page.binding, table);
+    |pages|::load_page(@page.types, typed);
+    let shape_syn: |symbols|::SyntaxExtent = |bindings|::syntax_extent(@page.parsed.roots);
+    table.syntax_extent = shape_syn;
+    |typed|::begin_page(typed, clamp_u64(page.parsed.roots.tables.expressions.count, |typed|::MAX_EXPR_TYPES), shape_syn);
+    let count: u64 = page.parsed.roots.count;
+    let ready: bool8 = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
+        source,
+        @page.parsed.roots,
+        count,
+        HelperPass::Bodies,
+        table,
+        typed,
+        0
+    );
+    match ready {
+        true -> {
+            |bindings|::save_binding(table, @mutable page.binding, page.parsed.roots.tables.expressions.count);
+            page.types.source_id = page.binding.source_id;
+            page.types.generation = page.binding.generation;
+            page.types.module_scope = page.binding.module_scope;
+            |pages|::save_page(typed, @mutable page.types);
+        },
+        false -> {}
+    };
+    |pages|::load_page(@scratch.saved_typed, typed);
+    restore_binding_prefix(@scratch.saved_binding, table, prov_exprs, prov_rows);
+    ready
+}
+
 machine type_shapes(
     source: @[u8],
     page: @mutable Shapes,
@@ -943,6 +1543,91 @@ machine resolve_provider_helper(
 
 // The provider and the imported helper page can reuse a call index. Only a
 // closed specialization on the provider page may satisfy the plan slot.
+machine prepare_policy_in(
+    records_page: @RecordPage,
+    source: @[u8],
+    helper_source: @[u8],
+    vocabulary: @|parser|::ParsedRootItems,
+    source_id: u64,
+    generation: u32,
+    plan: Plan,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    workspace: @mutable |candidates|::Workspace,
+    helpers: @mutable Shapes,
+    scratch: @mutable EntryPlanScratch
+) -> bool8 {
+    clear_policy(@mutable helpers.policy);
+    let root: u64 = plan.realization_index;
+    let declaration: |machines|::Machine = machine_at(@workspace.page.roots, root);
+    let site: |rel|::PageHandle = single_call(@workspace.page.roots, declaration);
+    transition {
+        site.generation != generation || site.arena_index != plan.call.arena_index -> false,
+        plan.call.generation != generation || generation == 0 -> false,
+        workspace.symbols.file_alias_count != 3 || workspace.symbols.file_aliases[0].importer != source_id || workspace.symbols.file_aliases[1].importer != source_id || workspace.symbols.file_aliases[2].importer != helpers.binding.source_id ->
+            false,
+        workspace.symbols.file_aliases[1].scope != helpers.binding.module_scope || workspace.symbols.file_aliases[2].scope != plan.scope -> false,
+        root >= plan.root_syms.length || root >= workspace.page.roots.count || workspace.page.roots.count - root != 1 || plan.helper == 0 -> false,
+        _ -> {
+            scratch.entry_binding.module_scope = workspace.symbols.active_module;
+            |bindings|::save_binding(@mutable workspace.symbols, @mutable scratch.entry_binding, workspace.page.roots.tables.expressions.count);
+            scratch.entry_binding.source_id = source_id;
+            scratch.entry_binding.generation = generation;
+            scratch.entry_binding.root_syms = plan.root_syms;
+            scratch.provider_typed.source_id = source_id;
+            scratch.provider_typed.generation = generation;
+            scratch.provider_typed.module_scope = scratch.entry_binding.module_scope;
+            |pages|::save_page(typed, @mutable scratch.provider_typed);
+            let ready: bool8 = |preparation|::prepare_forwarding_call(
+                @workspace.page.roots,
+                @scratch.entry_binding,
+                @scratch.provider_typed,
+                vocabulary,
+                @records_page.binding,
+                @records_page.types,
+                plan.scope,
+                plan.vocabulary_id,
+                @helpers.parsed.roots,
+                @helpers.binding,
+                @helpers.types,
+                @mutable workspace.symbols,
+                typed,
+                plan.root_syms[root],
+                plan.helper,
+                site,
+                @mutable helpers.prepared[..],
+                @mutable helpers.policy.lowered.facts
+            );
+            transition ready && |lowering|::lower_policy(
+                    vocabulary,
+                    @records_page.binding,
+                    @records_page.types,
+                    source,
+                    @workspace.page,
+                    @scratch.entry_binding,
+                    @scratch.provider_typed,
+                    helper_source,
+                    @helpers.parsed,
+                    @helpers.binding,
+                    @helpers.types,
+                    @helpers.prepared[..],
+                    @mutable workspace.symbols,
+                    typed,
+                    @mutable helpers.policy.lowered
+                ) && |lowering|::returns_call_to(@helpers.policy.lowered, plan.root_syms[root], plan.helper) {
+                false -> {
+                    clear_policy(@mutable helpers.policy);
+                    false
+                },
+                true -> {
+                    helpers.policy.source_id = source_id;
+                    helpers.policy.generation = generation;
+                    true
+                }
+            }
+        }
+    }
+}
+
 public machine prepare_policy(
     records_page: @RecordPage,
     source: @[u8],

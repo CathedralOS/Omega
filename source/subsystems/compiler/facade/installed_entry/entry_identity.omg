@@ -59,6 +59,100 @@ public machine clear(
 
 // The caller has selected this closed, non-generic boundary in the exact
 // installed contract file. A package supplier uses another identity form.
+public machine retain_in(
+    input: @[u8],
+    file: |driver|::EntryContractSourceFile,
+    path: @[u8],
+    generation: u32,
+    workspace: @mutable |frontend|::Workspace,
+    calling_file: |driver|::EntryContractSourceFile,
+    imported: @|syntax|::ParsedText,
+    surface: @mutable |projection|::LocalSurface,
+    core: @[u8],
+    storage: @|parent|::Page,
+    binding: |vocabulary|::Binding,
+    names: @mutable Names,
+    scratch: @mutable |plans|::EntryPlanScratch
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    clear(names);
+    let start: u64 = file.source.offset;
+    let size: u64 = file.source.length;
+    transition {
+        !|sources|::selected(calling_file) || generation == 0 || path.length == 0 -> false,
+        start > input.length || size > input.length - start -> false,
+        _ -> {
+            let owner: |provenance|::DigestResult = |sources|::retain_entry(workspace, input, file);
+            transition owner.ok && encode(path, @owner.digest, names) && |policy|::project(
+                    @input[start..start + size],
+                    file.source_id,
+                    generation,
+                    path,
+                    @workspace.page.roots,
+                    @imported.roots,
+                    binding,
+                    @mutable names.calling
+                ) {
+                true -> {
+                    |methods|::collect(
+                        @input[start..start + size],
+                        path,
+                        generation,
+                        @workspace.page.roots,
+                        @workspace.symbols,
+                        surface,
+                        core,
+                        storage,
+                        @mutable names.methods
+                    );
+                    let size_application: u64 = names.application.length;
+                    match size_application <= names.application.bytes.length {
+                        true -> {
+                            names.service.length = |service|::encode(
+                                path,
+                                @names.application.bytes[..size_application],
+                                @names.calling,
+                                @names.methods,
+                                @mutable names.service.bytes[..]
+                            );
+                        },
+                        false -> {}
+                    };
+                    names.realization = |realized|::lower(@input[start..start + size], file.source_id, generation, binding, workspace);
+                    names.plan = |plans|::check_in(
+                        @mutable names.records_page,
+                        input,
+                        file,
+                        calling_file,
+                        @imported.roots,
+                        binding,
+                        names.realization,
+                        workspace,
+                        @mutable surface.types,
+                        scratch
+                    );
+                    transition names.realization.generation == generation && names.plan.helper != 0 && bind_realization(input, file, @owner.digest, names)
+                            && names.plan.vocabulary_id == calling_file.source_id && |sources|::retain_module(workspace, names.plan.scope) {
+                        true -> {
+                            names.source_id = file.source_id;
+                            names.generation = generation;
+                            true
+                        },
+                        false -> {
+                            clear(names);
+                            false
+                        }
+                    }
+                },
+                false -> {
+                    clear(names);
+                    false
+                }
+            }
+        }
+    }
+}
+
 public machine retain(
     input: @[u8],
     file: |driver|::EntryContractSourceFile,
