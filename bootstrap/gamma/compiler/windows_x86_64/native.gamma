@@ -289,7 +289,7 @@
     (s9 Int (i_jeq s8 0 1 8))
     (s10 Int (i_mov s9 10 249))
     (s11 Int (e_add s10 10 1))
-    (s12 Int (e_bound s11 10 137363456 4))
+    (s12 Int (e_bound s11 10 268435455 4))
     (s13 Int (i_mov s12 10 249))
     (s14 Int (e_add s13 10 268435456))
     (s15 Int (i_storeb s14 10 0))

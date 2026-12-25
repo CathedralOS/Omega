@@ -18,7 +18,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 // Build a Linux Gamma compiler that can publish a 256 MiB ELF image
 // matching `tests/bootstrap/independent/native/linux_image_compiler.py`.
-const ORDINARY_INPUT_LIMIT: u64 = 137363456u64;
+const ORDINARY_INPUT_LIMIT: u64 = 268435455u64;
 const DEPLOYMENT_INPUT_LIMIT: u64 = 201326592u64;
 const ORDINARY_OUTPUT_LIMIT: u64 = 134217728u64;
 const PUBLISHER_OUTPUT_LIMIT: u64 = 268435456u64;
@@ -1810,7 +1810,7 @@ machine run_linux_image_compiler(
         let base_ok: bool8 = count_substring_occurrences(stock_source, "(def e_output_base () Int 536870912)") == 1u64 && count_substring_occurrences(
             stock_source,
             "(def e_pair_heap_base () Int 805306368)"
-        ) == 1u64 && count_substring_occurrences(stock_source, "(def i_input_capacity () Int 137363456)") == 1u64;
+        ) == 1u64 && count_substring_occurrences(stock_source, "(def i_input_capacity () Int 268435455)") == 1u64;
         transition !base_ok {
             true -> false,
             false -> {
@@ -1884,7 +1884,7 @@ machine run_linux_image_compiler(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let input_default: @[u8] = "(def i_input_capacity () Int 137363456)";
+        let input_default: @[u8] = "(def i_input_capacity () Int 268435455)";
         let deployment_capacity: @[u8] = "(def i_input_capacity () Int 201326592)";
         transition replace_single_exact(maker_source, input_default, deployment_capacity, open_buffer_or_trap(maker_source.length +% 64u64)) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {

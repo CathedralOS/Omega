@@ -15,7 +15,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 // Exercise bulk Linux x86-64 stdin/stdout I/O in the native Gamma backend
 // matching `tests/bootstrap/independent/native/gamma_bulk_io_test.py`.
-const EXACT_INPUT_LIMIT: u64 = 137363456u64;
+const EXACT_INPUT_LIMIT: u64 = 268435455u64;
 const PATTERN_BYTE_COUNT: u64 = 524288u64;
 const CHUNK_READ_SIZE: u64 = 4096u64;
 const DEFAULT_TIMEOUT_SECONDS: u64 = 300u64;
@@ -780,7 +780,7 @@ machine run_bulk_suite(
                     "",
                     DEFAULT_TIMEOUT_SECONDS
                 );
-                let exact_expected: [u8; 4] = [0u8, 0u8, 48u8, 8u8];
+                let exact_expected: [u8; 4] = [255u8, 255u8, 255u8, 15u8];
                 let exact_storage: @[u8] = |pages|::as_slice::<u8>(@exact_run.stdout_buffer.run);
                 let exact_ok: bool8 = exact_run.ok && exact_run.exited && exact_run.exit_code == 0u32 && exact_run.stderr_buffer.length == 0u64
                     && exact_run.stdout_buffer.length == 4u64 && exact_run.stdout_buffer.length <= exact_storage.length && |buffer_lib|::bytes_equal(
@@ -791,7 +791,7 @@ machine run_bulk_suite(
                 transition !exact_ok {
                     true -> false,
                     false -> {
-                        |console|::Console::write_line("PASS boundary-exact-limit: 137363456 bytes");
+                        |console|::Console::write_line("PASS boundary-exact-limit: 268435455 bytes");
                         let overflow_app_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_streaming_repeat(
                             length_app_path,
                             "",

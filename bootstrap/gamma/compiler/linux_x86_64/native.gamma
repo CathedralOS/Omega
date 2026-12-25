@@ -303,7 +303,7 @@
 (def i_call ((s Int) (label Int)) Int (i_address (i_field s 1 232) label)) ; e8 rel32
 (def i_ret ((s Int)) Int (i_field s 1 195)) ; c3
 
-(def i_input_capacity () Int 137363456)
+(def i_input_capacity () Int 268435455)
 
 ; Seal stdin directly into [r15+268435456] with bulk read(0, buf, remaining).
 ; Read one extra byte to detect overflow before calling the program.

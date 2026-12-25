@@ -531,3 +531,142 @@ public machine test_arithmetic_conversions_directed_rounding_and_fma(
     bufs.args[0] = valid_u64;
     assert_true(|nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, from_u64_op, @bufs.args[0..1]).status == |nim|::EFFECT_OK_SCALAR);
 }
+
+public machine test_soft_ieee_edge_cases(
+    bufs: @mutable NumericImportsTestBufs
+)
+    satisfies NumericImportsTests::run
+    crashes? Trap {
+    let f32_fmt: u8 = |ni|::FLOAT_FORMAT_F32;
+    let f64_fmt: u8 = |ni|::FLOAT_FORMAT_F64;
+
+    // i64::MIN -> f64 (-2^63 == 0xc3e0000000000000) and f32 (0xdf000000).
+    let from_i64_f64: |nim|::NumericRealization = |nim|::NumericRealization {
+        operation: |nim|::OP_FROM_INTEGER,
+        format: f64_fmt,
+        comparison: 0u8,
+        int_carrier: |nim|::INT_CARRIER_I64,
+        int_domain: 0u8,
+        rounding: 0u8,
+        binary_op: 0u8
+    };
+    let from_i64_f32: |nim|::NumericRealization = |nim|::NumericRealization {
+        operation: |nim|::OP_FROM_INTEGER,
+        format: f32_fmt,
+        comparison: 0u8,
+        int_carrier: |nim|::INT_CARRIER_I64,
+        int_domain: 0u8,
+        rounding: 0u8,
+        binary_op: 0u8
+    };
+    bufs.args[0] = |nim|::scalar_signed(|nim|::INT_CARRIER_I64, -9223372036854775807i64 - 1i64);
+    let i64_min_64: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, from_i64_f64, @bufs.args[0..1]);
+    assert_true(i64_min_64.status == |nim|::EFFECT_OK_SCALAR && i64_min_64.scalar.f64_bits == 0xc3e0000000000000u64);
+    let i64_min_32: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, from_i64_f32, @bufs.args[0..1]);
+    assert_true(i64_min_32.status == |nim|::EFFECT_OK_SCALAR && i64_min_32.scalar.f32_bits == 0xdf000000u32);
+
+    // u64::MAX -> f64 rounds to 2^64 (0x43f0000000000000) and f32 (0x5f800000).
+    let from_u64_f64: |nim|::NumericRealization = |nim|::NumericRealization {
+        operation: |nim|::OP_FROM_INTEGER,
+        format: f64_fmt,
+        comparison: 0u8,
+        int_carrier: |nim|::INT_CARRIER_U64,
+        int_domain: 0u8,
+        rounding: 0u8,
+        binary_op: 0u8
+    };
+    let from_u64_f32: |nim|::NumericRealization = |nim|::NumericRealization {
+        operation: |nim|::OP_FROM_INTEGER,
+        format: f32_fmt,
+        comparison: 0u8,
+        int_carrier: |nim|::INT_CARRIER_U64,
+        int_domain: 0u8,
+        rounding: 0u8,
+        binary_op: 0u8
+    };
+    bufs.args[0] = |nim|::scalar_unsigned(|nim|::INT_CARRIER_U64, 18446744073709551615u64);
+    let u64_max_64: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, from_u64_f64, @bufs.args[0..1]);
+    assert_true(u64_max_64.status == |nim|::EFFECT_OK_SCALAR && u64_max_64.scalar.f64_bits == 0x43f0000000000000u64);
+    let u64_max_32: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, from_u64_f32, @bufs.args[0..1]);
+    assert_true(u64_max_32.status == |nim|::EFFECT_OK_SCALAR && u64_max_32.scalar.f32_bits == 0x5f800000u32);
+
+    // Format conversions: subnormal f32 (2^-149) -> exact f64 (0x36a0000000000000), and back.
+    bufs.args[0] = |nim|::scalar_f32(0x00000001u32);
+    let sub32_to_64: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(
+        |nim|::FLOAT_EVAL_RUNTIME,
+        make_op(|nim|::OP_CONVERT_FORMAT, f64_fmt),
+        @bufs.args[0..1]
+    );
+    assert_true(sub32_to_64.status == |nim|::EFFECT_OK_SCALAR && sub32_to_64.scalar.f64_bits == 0x36a0000000000000u64);
+    bufs.args[0] = sub32_to_64.scalar;
+    let back_to_sub32: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(
+        |nim|::FLOAT_EVAL_RUNTIME,
+        make_op(|nim|::OP_CONVERT_FORMAT, f32_fmt),
+        @bufs.args[0..1]
+    );
+    assert_true(back_to_sub32.status == |nim|::EFFECT_OK_SCALAR && back_to_sub32.scalar.f32_bits == 0x00000001u32);
+
+    // Overflow f64 (1e300) -> f32 (+Inf).
+    bufs.args[0] = |nim|::scalar_f64(0x7e37e43c8800759cu64);
+    let ovf_to_32: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(
+        |nim|::FLOAT_EVAL_RUNTIME,
+        make_op(|nim|::OP_CONVERT_FORMAT, f32_fmt),
+        @bufs.args[0..1]
+    );
+    assert_true(ovf_to_32.status == |nim|::EFFECT_OK_SCALAR && ovf_to_32.scalar.f32_bits == 0x7f800000u32);
+
+    // sqrt(-0.0) == -0.0, sqrt(-1.0) == NaN, sqrt(2^-1074) == 2^-537 (0x1e60000000000000).
+    bufs.args[0] = |nim|::scalar_f64(0x8000000000000000u64);
+    let sq_nz: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, make_op(|nim|::OP_SQUARE_ROOT, f64_fmt), @bufs.args[0..1]);
+    assert_true(sq_nz.status == |nim|::EFFECT_OK_SCALAR && sq_nz.scalar.f64_bits == 0x8000000000000000u64);
+
+    bufs.args[0] = |nim|::scalar_f64(0xbff0000000000000u64);
+    let sq_neg_ct: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(
+        |nim|::FLOAT_EVAL_COMPILE_TIME,
+        make_op(|nim|::OP_SQUARE_ROOT, f64_fmt),
+        @bufs.args[0..1]
+    );
+    assert_true(sq_neg_ct.status == |nim|::EFFECT_OK_SCALAR && sq_neg_ct.scalar.kind == |nim|::SCALAR_UNDETERMINED_NAN_F64);
+
+    bufs.args[0] = |nim|::scalar_f64(0x0000000000000001u64);
+    let sq_sub: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(
+        |nim|::FLOAT_EVAL_RUNTIME,
+        make_op(|nim|::OP_SQUARE_ROOT, f64_fmt),
+        @bufs.args[0..1]
+    );
+    assert_true(sq_sub.status == |nim|::EFFECT_OK_SCALAR && sq_sub.scalar.f64_bits == 0x1e60000000000000u64);
+
+    // Signed-zero addition: (-0.0) + (-0.0) == -0.0; (+0.0) + (-0.0) == +0.0 (nearest), -0.0 (toward_negative).
+    bufs.args[0] = |nim|::scalar_f64(0x8000000000000000u64);
+    bufs.args[1] = |nim|::scalar_f64(0x8000000000000000u64);
+    let nz_add: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, make_op(|nim|::OP_ADD, f64_fmt), @bufs.args[0..2]);
+    assert_true(nz_add.status == |nim|::EFFECT_OK_SCALAR && nz_add.scalar.f64_bits == 0x8000000000000000u64);
+
+    bufs.args[0] = |nim|::scalar_f64(0x0000000000000000u64);
+    bufs.args[1] = |nim|::scalar_f64(0x8000000000000000u64);
+    let pz_nz_ne: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, make_op(|nim|::OP_ADD, f64_fmt), @bufs.args[0..2]);
+    assert_true(pz_nz_ne.status == |nim|::EFFECT_OK_SCALAR && pz_nz_ne.scalar.f64_bits == 0x0000000000000000u64);
+
+    let add_neg: |nim|::NumericRealization = |nim|::NumericRealization {
+        operation: |nim|::OP_DIRECTED_BINARY,
+        format: f64_fmt,
+        comparison: 0u8,
+        int_carrier: 0u8,
+        int_domain: 0u8,
+        rounding: |nim|::ROUND_TOWARD_NEGATIVE,
+        binary_op: |nim|::BINOP_ADD
+    };
+    let pz_nz_neg: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, add_neg, @bufs.args[0..2]);
+    assert_true(pz_nz_neg.status == |nim|::EFFECT_OK_SCALAR && pz_nz_neg.scalar.f64_bits == 0x8000000000000000u64);
+
+    // 1.0 / (-0.0) == -Inf; subnormal division 2^-1022 / 2.0 == 2^-1023 (0x0008000000000000).
+    bufs.args[0] = |nim|::scalar_f64(0x3ff0000000000000u64);
+    bufs.args[1] = |nim|::scalar_f64(0x8000000000000000u64);
+    let div_nz: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, make_op(|nim|::OP_DIVIDE, f64_fmt), @bufs.args[0..2]);
+    assert_true(div_nz.status == |nim|::EFFECT_OK_SCALAR && div_nz.scalar.f64_bits == 0xfff0000000000000u64);
+
+    bufs.args[0] = |nim|::scalar_f64(0x0010000000000000u64);
+    bufs.args[1] = |nim|::scalar_f64(0x4000000000000000u64);
+    let div_sub: |nim|::NumericImportResult = |nim|::evaluate_numeric_import(|nim|::FLOAT_EVAL_RUNTIME, make_op(|nim|::OP_DIVIDE, f64_fmt), @bufs.args[0..2]);
+    assert_true(div_sub.status == |nim|::EFFECT_OK_SCALAR && div_sub.scalar.f64_bits == 0x0008000000000000u64);
+}

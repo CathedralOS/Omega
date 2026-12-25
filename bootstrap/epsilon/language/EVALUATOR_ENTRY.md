@@ -23,7 +23,7 @@ slice, canonical observation format, and an unmistakable refusal frame.
 | Gamma evaluator tape `gamma.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
 | packed Epsilon evaluator closure | 649,197 | `402b74d5694ff8557f178772642fec04993506191dfea7c3ec539fb71fff1e6e` |
 | canonical entry `interpreter.delta` | 6,359 | `0c1ef9b9517385eecf1c0a0b6b422f518b4bf3d6f9a4dc81de224219f1b422cc` |
-| Delta support section | 4,303 | `72301f6d74beea9d6a3a0a86fe96eb90aae7571126474a7b3018eca0bfff5cc8` |
+| Delta support section | 4,303 | `c382183292f8a4df1cbb7f03f029c466706571c57adf5a7c495cd77090a2b1b1` |
 | canonical evaluator receipt | 744,175 | `9e6372379a6a9fa96fec41965b209c456f58732ea30de0c8330ebb29343fee6a` |
 
 The entry embeds the SHA-256 hash of the packed library. To build the Delta

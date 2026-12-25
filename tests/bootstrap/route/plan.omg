@@ -471,7 +471,7 @@ public machine transform_deployment_source(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let original: @[u8] = "(def i_input_capacity () Int 137363456)";
+    let original: @[u8] = "(def i_input_capacity () Int 268435455)";
     transition |byte_buffer|::bytes_count(gamma_source, original) == 1u64 && DEPLOYMENT_INPUT_LIMIT + 1u64 <= 268435456u64 {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         true -> {

@@ -8,7 +8,7 @@ compiler copies into generated programs:
 | `bytes.gamma` | Byte-rope runtime (`$dbe`, `$dbs`, `$dbl`, `$dbc`, `$dbg`, `$dbgi`): empty, singleton, length, checked concatenation, and bounds-checked indexing over `(pair length (pair tag payload))` ropes. |
 | `conformance.gamma` | `ConformanceBytesV1` runtime (`$pbg`, `$pbgi`, `$pbi`, `$pbw`): the same rope contract plus tag-3 sealed-input views and the output writer. |
 | `adapter.gamma` | The generated `main` adapter for `ConformanceBytesV1`: input/output extent guards and the `__d_main` call. |
-| `construction.gamma` | The `ConstructionBytesV1` adapter, which checks the 128 MiB input and 128 MiB output extents, then publishes the result in rope order. |
+| `construction.gamma` | The `ConstructionBytesV1` adapter, which checks the 256 MiB input and 128 MiB output extents, then publishes the result in rope order. |
 
 `support.gamma.sources` is the ordered member manifest. Its four packed members form the current support
 section. The original three members are a complete alternative for DCREQ ID 1.

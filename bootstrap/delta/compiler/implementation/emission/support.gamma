@@ -32,7 +32,7 @@
     2838127974949508143
     (if (eq member 1)
       12190257483807601720
-      (if (eq member 2) 17850154272413477696 14027218935013457436))))
+      (if (eq member 2) 17850154272413477696 14859486760945128484))))
 
 ; DCREQ's checked source length locates both the original three-member
 ; trailer and the full trailer. The scalar diagnostic uses raw source.

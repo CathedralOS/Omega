@@ -3286,7 +3286,7 @@ machine run_deployment_suite(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let small: u8 = match arena_size <= 134217728u64 {
+        let small: u8 = match arena_size <= 268435456u64 {
             true -> 1u8,
             false -> 0u8
         };

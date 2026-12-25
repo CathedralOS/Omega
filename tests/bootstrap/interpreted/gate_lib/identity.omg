@@ -33,7 +33,7 @@ public machine execution_adapter_sha256_hex(
 public machine epsilon_receipt_sha256_hex(
 ) -> @[u8]
     reaches none {
-    "4c05abd2c360fdec2be771d7e91ec80fe0bef0f5fefba6dd54b1536ac1f889de"
+    "cf46e389975bb17617335d88a145c29209a621bae3ef52c7a312886f06f6177a"
 }
 
 public data CompilerPin [copy] {
