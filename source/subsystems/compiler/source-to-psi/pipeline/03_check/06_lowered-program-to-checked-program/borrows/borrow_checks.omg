@@ -1255,11 +1255,18 @@ machine active_match(
                 loan.instruction,
                 inst_id
             );
+            let deferred_call_non_overlap: bool8 = (query in LoanQuery::Borrow) && deferred_call_arg_non_overlapping(
+                program,
+                machine_idx,
+                block_idx,
+                loan.instruction,
+                inst_id
+            );
             transition {
                 target == 0 || target > |lpir|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, target -1) || previous >= handle ->
                     invalid,
                 |check_workspace|::val_origin_local_at(workspace, target -1) != requested.root -> invalid,
-                !writing_through_self && !disjoint_windows && matches_loan(program, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) && !loan_dead_before(program, workspace, machine_idx, block_idx, inst_id, loan) ->
+                !writing_through_self && !disjoint_windows && !deferred_call_non_overlap && matches_loan(program, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) && !loan_dead_before(program, workspace, machine_idx, block_idx, inst_id, loan) ->
                     true,
                 _ -> active_match(program, workspace, requested, query, machine_idx, block_idx, inst_id, previous)
             }
@@ -3613,5 +3620,209 @@ machine windows_provably_disjoint(
             |bounds|::Operand { local: hi_loc, .. }
         );
         !ord.greater && (ord.less || ord.equal)
+    }
+}
+
+data UniqueCallUse [copy] {
+    ok: bool8;
+    call_id: u32;
+}
+
+// Two-phase call-argument borrow: `outer(@mutable x, inner(..., @mutable x))`.
+// When `outer_borrow` (`loan_id`) is ONLY ever used as a direct argument to call `c2`,
+// and `inner_borrow` (`inst_id`) is ONLY ever used as a direct argument to a strictly
+// earlier reference-free call `c1` (`inst_id < c1 < c2`) in the same block, `inner_borrow`
+// is completely retired at `c1` before `c2` activates `outer_borrow`.
+// Same-call aliasing (`c1 == c2`), stored borrows, and reference-returning inner calls fail closed.
+machine deferred_call_arg_non_overlapping(
+    program: @|lpir|::LoweredProgram,
+    machine_idx: u32,
+    block_idx: u32,
+    outer_borrow_id: u32,
+    inner_borrow_id: u32
+) -> bool8 {
+    let m_slot: u64 = (machine_idx as u64) -| 1u64;
+    let b_slot: u64 = (block_idx as u64) -| 1u64;
+    let outer_slot: u64 = (outer_borrow_id as u64) -| 1u64;
+    let inner_slot: u64 = (inner_borrow_id as u64) -| 1u64;
+    transition machine_idx == 0u32 || block_idx == 0u32 || outer_borrow_id == 0u32 || inner_borrow_id == 0u32 || outer_borrow_id >= inner_borrow_id
+            || m_slot >= program.machines.length || m_slot >= (program.machine_count as u64) || b_slot >= program.blocks.length || b_slot >= (program.block_count as u64)
+            || outer_slot >= program.insts.length || inner_slot >= program.insts.length {
+        true -> false,
+        false -> {
+            let m_row: |lpir|::LoweredMachine = program.machines[m_slot];
+            let blk: |lpir|::LoweredBlock = program.blocks[b_slot];
+            let b_start: u64 = blk.inst_start as u64;
+            let b_end: u64 = b_start +| (blk.inst_count as u64);
+            let outer_op: u8 = program.insts[outer_slot].op;
+            let inner_op: u8 = program.insts[inner_slot].op;
+            transition b_start > b_end || b_end > program.insts.length || outer_slot < b_start || outer_slot >= b_end || inner_slot < b_start
+                    || inner_slot >= b_end || (outer_op != |lpir|::OP_BORROW && outer_op != |lpir|::OP_COLLECTION_WINDOW) || (inner_op != |lpir|::OP_BORROW
+                    && inner_op != |lpir|::OP_COLLECTION_WINDOW) {
+                true -> false,
+                false -> {
+                    let outer_use: UniqueCallUse = find_unique_call_use(program, blk, b_start, b_end, outer_borrow_id);
+                    let inner_use: UniqueCallUse = match outer_use.ok {
+                        true -> find_unique_call_use(program, blk, b_start, b_end, inner_borrow_id),
+                        false -> UniqueCallUse { .. }
+                    };
+                    let c1_slot: u64 = (inner_use.call_id as u64) -| 1u64;
+                    let order_ok: bool8 = outer_use.ok && inner_use.ok && inner_borrow_id < inner_use.call_id && inner_use.call_id < outer_use.call_id
+                        && c1_slot < program.insts.length && |value_storage|::reference_free(program, @program.types, program.insts[c1_slot].type_id as u32);
+                    match order_ok {
+                        false -> false,
+                        true ->
+                            unused_in_other_blocks(program, m_row.block_start as u64, 0u64, m_row.block_count as u64, b_slot, outer_borrow_id)
+                                && unused_in_other_blocks(program, m_row.block_start as u64, 0u64, m_row.block_count as u64, b_slot, inner_borrow_id)
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_in_args(
+        program: @|lpir|::LoweredProgram,
+        first: u64,
+        offset: u64,
+        count: u64,
+        target_id: u32,
+        hits: u64
+    ) -> u64
+        requires offset <= count
+        terminates by count - offset {
+        transition offset == count {
+            true -> hits,
+            false -> {
+                let idx: u64 = first +| offset;
+                let next_hits: u64 = match idx < (program.arg_count as u64) && idx < program.args.length && program.args[idx] == target_id {
+                    true -> hits +| 1u64,
+                    false -> hits
+                };
+                count_in_args(program, first, offset + 1u64, count, target_id, next_hits)
+            }
+        }
+    }
+
+    machine inst_uses_val(
+        program: @|lpir|::LoweredProgram,
+        row: |lpir|::LoweredInst,
+        target_id: u32
+    ) -> bool8 {
+        let op: u8 = row.op;
+        let has_list_a: bool8 = op == |lpir|::OP_STRUCT_INIT || op == |lpir|::OP_CASE_INIT || op == |lpir|::OP_ARRAY_INIT;
+        let has_list_b: bool8 = op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL || op == |lpir|::OP_INDIRECT_CALL || op == |lpir|::OP_FLOAT_OPERATION
+            || op == |lpir|::OP_AUTHORED_ASSEMBLY || op == |lpir|::OP_ATOMIC_OP;
+        match {
+            has_list_a -> count_in_args(program, row.arg_a as u64, 0u64, row.arg_b as u64, target_id, 0u64) > 0u64,
+            has_list_b ->
+                (op == |lpir|::OP_INDIRECT_CALL && row.arg_a == target_id) || count_in_args(program, row.arg_b as u64, 0u64, row.imm_u64, target_id, 0u64) > 0u64,
+            op == |lpir|::OP_COLLECTION_WINDOW -> row.arg_a == target_id || row.arg_b == target_id || row.imm_u64 == (target_id as u64),
+            op == |lpir|::OP_INDEX_WRITE || op == |lpir|::OP_BYTE_WORD_WRITE ->
+                row.arg_a == target_id || row.arg_b == target_id || row.imm_u64 == (target_id as u64),
+            op == |lpir|::OP_STORE_LOCAL -> row.arg_b == target_id,
+            op == |lpir|::OP_PARAM || op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_UINT || op == |lpir|::OP_CONST_FLOAT || op == |lpir|::OP_CONST_BOOL || op == |lpir|::OP_CONST_INTEGER128 || op == |lpir|::OP_SIZE_OF || op == |lpir|::OP_ALIGN_OF || op == |lpir|::OP_CPU_SUPPORTS ->
+                false,
+            _ -> row.arg_a == target_id || row.arg_b == target_id
+        }
+    }
+
+    machine find_unique_call_use(
+        program: @|lpir|::LoweredProgram,
+        blk: |lpir|::LoweredBlock,
+        b_start: u64,
+        b_end: u64,
+        target_id: u32
+    ) -> UniqueCallUse
+        requires b_start <= b_end && b_end <= program.insts.length {
+        transition blk.term_val_a == target_id || blk.term_val_b == target_id {
+            true -> UniqueCallUse { .. },
+            false -> scan(program, b_start, b_end, target_id, UniqueCallUse { .. })
+        }
+
+        machine scan(
+            program: @|lpir|::LoweredProgram,
+            cursor: u64,
+            b_end: u64,
+            target_id: u32,
+            found: UniqueCallUse
+        ) -> UniqueCallUse
+            requires cursor <= b_end && b_end <= program.insts.length
+            terminates by b_end - cursor {
+            transition cursor == b_end {
+                true -> found,
+                false -> {
+                    let row: |lpir|::LoweredInst = program.insts[cursor];
+                    let op: u8 = row.op;
+                    let is_call: bool8 = op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL;
+                    let call_hits: u64 = match is_call {
+                        true -> count_in_args(program, row.arg_b as u64, 0u64, row.imm_u64, target_id, 0u64),
+                        false -> 0u64
+                    };
+                    transition {
+                        is_call && call_hits == 1u64 && !found.ok ->
+                            scan(program, cursor + 1u64, b_end, target_id, UniqueCallUse { ok: true, call_id: (cursor + 1u64) as u32 }),
+                        is_call && call_hits > 0u64 -> UniqueCallUse { .. },
+                        !is_call && inst_uses_val(program, row, target_id) -> UniqueCallUse { .. },
+                        _ -> scan(program, cursor + 1u64, b_end, target_id, found)
+                    }
+                }
+            }
+        }
+    }
+
+    machine unused_in_other_blocks(
+        program: @|lpir|::LoweredProgram,
+        b_start: u64,
+        offset: u64,
+        b_count: u64,
+        skip_slot: u64,
+        target_id: u32
+    ) -> bool8
+        requires offset <= b_count
+        terminates by b_count - offset {
+        transition offset == b_count {
+            true -> true,
+            false -> {
+                let b_slot: u64 = b_start +| offset;
+                transition b_slot == skip_slot {
+                    true -> unused_in_other_blocks(program, b_start, offset + 1u64, b_count, skip_slot, target_id),
+                    false ->
+                        match b_slot < program.blocks.length {
+                            false -> false,
+                            true -> {
+                                let blk: |lpir|::LoweredBlock = program.blocks[b_slot];
+                                let i_start: u64 = blk.inst_start as u64;
+                                let i_end: u64 = i_start +| (blk.inst_count as u64);
+                                transition blk.term_val_a == target_id || blk.term_val_b == target_id || i_start > i_end || i_end > program.insts.length {
+                                    true -> false,
+                                    false ->
+                                        match block_unused(program, i_start, i_end, target_id) {
+                                            true -> unused_in_other_blocks(program, b_start, offset + 1u64, b_count, skip_slot, target_id),
+                                            false -> false
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+
+        machine block_unused(
+            program: @|lpir|::LoweredProgram,
+            cursor: u64,
+            i_end: u64,
+            target_id: u32
+        ) -> bool8
+            requires cursor <= i_end && i_end <= program.insts.length
+            terminates by i_end - cursor {
+            transition cursor == i_end {
+                true -> true,
+                false ->
+                    match inst_uses_val(program, program.insts[cursor], target_id) {
+                        true -> false,
+                        false -> block_unused(program, cursor + 1u64, i_end, target_id)
+                    }
+            }
+        }
     }
 }

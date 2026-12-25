@@ -267,6 +267,14 @@ machine transfer_value(
             }
         },
         AffineTransferKind::LoadedOrField -> {
+            let restored_mut_field: bool8 = field && position != 0u32 && source.imm_u64 == 0u64 && restored_mut_ref_field_move(
+                program,
+                facts,
+                source,
+                root,
+                block_idx,
+                inst_id
+            );
             transition {
                 root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS || |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
@@ -274,7 +282,7 @@ machine transfer_value(
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 !|check_workspace|::state_init_at(states, resident) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
-                field && ((source.imm_u64 != 0 && |cverdict|::payload_case_at(verdict, slot) == 0u32) || !owned_field(program, facts, source, root, slot, block_idx)) ->
+                field && !restored_mut_field && ((source.imm_u64 != 0 && |cverdict|::payload_case_at(verdict, slot) == 0u32) || !owned_field(program, facts, source, root, slot, block_idx)) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
                 _ -> {
                     |borrow_checks|::check_write_against_active_loans(
@@ -290,7 +298,10 @@ machine transfer_value(
                     );
                     match |cverdict|::is_ok(verdict) {
                         true -> {
-                            |check_workspace|::set_state_init(states, resident, false);
+                            match restored_mut_field {
+                                true -> {},
+                                false -> |check_workspace|::set_state_init(states, resident, false)
+                            };
                             match position == 0 {
                                 true -> {
                                     |cverdict|::set_moved_into_local(verdict, slot, inst_id);
@@ -301,7 +312,7 @@ machine transfer_value(
                             };
                             |check_workspace|::mark_val_dirty(workspace, slot);
                             |check_workspace|::set_val_moved_block(workspace, slot, (block_local + 1u64) as u32);
-                            match field || position == 0 {
+                            match !restored_mut_field && (field || position == 0) {
                                 true -> retire_loaded_root(program, root, block_idx, inst_id as u64, workspace),
                                 false -> {}
                             };
@@ -356,6 +367,53 @@ machine transfer_value(
 
     // Emit the move where its field is evaluated. The same block must
     // consume it and settle the remaining fields at its normal return.
+    machine other_fields_non_affine(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner_sym: u32,
+        moved_field: u32
+    ) -> bool8 {
+        match |lpir|::record_for(program, owner_sym) {
+            |lpir|::SourceRecord::Fields { first, count } -> scan_siblings(program, facts, first as u64, 0u64, count as u64, moved_field as u64),
+            _ -> false
+        }
+
+        machine scan_siblings(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            first: u64,
+            offset: u64,
+            count: u64,
+            moved_field: u64
+        ) -> bool8
+            requires offset <= count
+            terminates by count - offset {
+            transition offset == count {
+                true -> true,
+                false -> {
+                    let fslot: u64 = first +| offset;
+                    transition fslot >= program.field_count || fslot >= program.fields.length {
+                        true -> false,
+                        false -> {
+                            let fty: u32 = program.fields[fslot].type_id as u32;
+                            let fkind: u8 = |lowered_types|::type_kind(@facts.pool, fty);
+                            let fowner: u64 = |lowered_types|::type_data_a(@facts.pool, fty) as u64;
+                            let is_safe_copy: bool8 = fkind == |lowered_types|::TY_KIND_UNIT || fkind == |lowered_types|::TY_KIND_BOOL || fkind == |lowered_types|::TY_KIND_INT
+                                || fkind == |lowered_types|::TY_KIND_FLOAT || fkind == |lowered_types|::TY_KIND_POLICY_INTEGER || fkind == |lowered_types|::TY_KIND_CONST_INTEGER
+                                || fkind == |lowered_types|::TY_KIND_STR || fkind == |lowered_types|::TY_KIND_SLICE || fkind == |lowered_types|::TY_KIND_REFERENCE
+                                || fkind == |lowered_types|::TY_KIND_MACHINE || ((fkind == |lowered_types|::TY_KIND_DATA || fkind == |lowered_types|::TY_KIND_GENERIC_INSTANCE)
+                                && fowner > 0u64 && (fowner - 1u64) < |lpir|::MAX_RECORD_SYMBOLS && !|lpir|::is_affine_record(program, fowner - 1u64));
+                            transition offset != moved_field && !is_safe_copy {
+                                true -> false,
+                                false -> scan_siblings(program, facts, first, offset + 1u64, count, moved_field)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine owned_field(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -369,13 +427,88 @@ machine transfer_value(
         let block: u64 = (block_id as u64) -| 1;
         transition {
             block_id == 0 || block >= program.blocks.length -> false,
-            program.blocks[block].terminator_kind != |lpir|::TERM_RETURN || slot < (program.blocks[block].inst_start as u64) -> false,
+            slot < (program.blocks[block].inst_start as u64) -> false,
             field.arg_a == 0 || parent >= program.insts.length || local >= program.locals.length -> false,
             _ -> {
                 let load: |lpir|::LoweredInst = program.insts[parent];
                 let kind: u8 = |lowered_types|::type_kind(@facts.pool, load.type_id as u32);
-                (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root && load.type_id == program.locals[local].type_id
-                    && (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE)
+                let base_ok: bool8 = (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root && load.type_id == program.locals[local].type_id
+                    && (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE);
+                let term_ok: bool8 = program.blocks[block].terminator_kind == |lpir|::TERM_RETURN || (field.imm_u64 == 0u64 && other_fields_non_affine(
+                    program,
+                    facts,
+                    |lowered_types|::type_data_a(@facts.pool, load.type_id as u32),
+                    field.arg_b
+                ));
+                base_ok && term_ok
+            }
+        }
+    }
+
+    // Permit moving an affine field out of a `@mutable` reference parameter into a call
+    // when the very same block immediately writes a replacement value of the same type
+    // back to `(root, field.arg_b)` with no intervening access to `root`.
+    machine restored_mut_ref_field_move(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        field: |lpir|::LoweredInst,
+        root: u32,
+        block_id: u32,
+        call_inst_id: u32
+    ) -> bool8 {
+        let local: u64 = (root as u64) -| 1u64;
+        let parent: u64 = (field.arg_a as u64) -| 1u64;
+        let block: u64 = (block_id as u64) -| 1u64;
+        let call_slot: u64 = (call_inst_id as u64) -| 1u64;
+        transition block_id == 0u32 || block >= program.blocks.length || field.arg_a == 0u32 || parent >= program.insts.length || local >= program.locals.length
+                || call_inst_id == 0u32 || call_slot >= program.insts.length {
+            true -> false,
+            false -> {
+                let load: |lpir|::LoweredInst = program.insts[parent];
+                let loc_ty: u32 = program.locals[local].type_id as u32;
+                let ref_ok: bool8 = (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root && load.type_id == loc_ty
+                    && |lowered_types|::type_kind(@facts.pool, loc_ty) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(
+                    @facts.pool,
+                    loc_ty
+                ) == |lowered_types|::REF_ACCESS_MUTABLE;
+                let call_op: u8 = program.insts[call_slot].op;
+                let b_row: |lpir|::LoweredBlock = program.blocks[block];
+                let b_end: u64 = (b_row.inst_start as u64) +| (b_row.inst_count as u64);
+                transition !ref_ok || (call_op != |lpir|::OP_CALL && call_op != |lpir|::OP_BOUNDARY_CALL) || call_slot + 1u64 > b_end || b_end > program.insts.length {
+                    true -> false,
+                    false -> scan_restore(program, root, field.arg_b as u64, field.type_id as u32, call_slot + 1u64, b_end)
+                }
+            }
+        }
+
+        machine scan_restore(
+            program: @|lpir|::LoweredProgram,
+            root: u32,
+            field_off: u64,
+            field_ty: u32,
+            cursor: u64,
+            b_end: u64
+        ) -> bool8
+            requires cursor <= b_end && b_end <= program.insts.length
+            terminates by b_end - cursor {
+            transition cursor == b_end {
+                true -> false,
+                false -> {
+                    let row: |lpir|::LoweredInst = program.insts[cursor];
+                    let op: u8 = row.op;
+                    let recv_slot: u64 = (row.arg_a as u64) -| 1u64;
+                    let val_slot: u64 = (row.arg_b as u64) -| 1u64;
+                    let is_restore: bool8 = op == |lpir|::OP_FIELD_WRITE && row.imm_u64 == field_off && row.arg_a > 0u32 && recv_slot < program.insts.length
+                        && (program.insts[recv_slot].op == |lpir|::OP_PARAM || program.insts[recv_slot].op == |lpir|::OP_LOAD_LOCAL) && program.insts[recv_slot].arg_a == root
+                        && row.arg_b > 0u32 && val_slot < program.insts.length && program.insts[val_slot].type_id == field_ty;
+                    let allowed_step: bool8 = (op == |lpir|::OP_LOAD_LOCAL && row.arg_a == root) || op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_UINT
+                        || op == |lpir|::OP_CONST_FLOAT || op == |lpir|::OP_CONST_BOOL;
+                    transition {
+                        is_restore -> true,
+                        allowed_step -> scan_restore(program, root, field_off, field_ty, cursor + 1u64, b_end),
+                        _ -> false
+                    }
+                }
             }
         }
     }

@@ -930,7 +930,19 @@ machine tighten_from_linear_guards(
                             },
                         |lpir|::ScalarGuard::Ordered { .. } -> {},
                         |lpir|::ScalarGuard::SubConstUpper { .. } -> {},
-                        |lpir|::ScalarGuard::Alternative { .. } -> {},
+                        |lpir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
+                            match first.local != 0u32 && first.field == 0u32 && !first.is_length && second.local == first.local && second.field == 0u32
+                                    && !second.is_length {
+                                true -> {
+                                    let cap_u64: u64 = match first_max >= second_max {
+                                        true -> first_max,
+                                        false -> second_max
+                                    };
+                                    intersect_local(states, first.local, 0i128, cap_u64 as i128);
+                                },
+                                false -> {}
+                            }
+                        },
                         |lpir|::ScalarGuard::Affine { .. } -> {},
                         |lpir|::ScalarGuard::EmbeddedSum { .. } -> {},
                         |lpir|::ScalarGuard::LengthBound { .. } -> {},

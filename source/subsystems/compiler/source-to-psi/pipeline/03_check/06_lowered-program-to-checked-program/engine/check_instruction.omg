@@ -4333,7 +4333,7 @@ machine check_instruction(
                             match (carrier.known && inst.imm_u64 <= carrier.maximum) {
                                 true -> |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64)),
                                 false ->
-                                    match (!carrier.known && bit_width == 128u32) {
+                                    match (!carrier.known && (bit_width == 128u32 || |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_UNTYPED_INT)) {
                                         true -> |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64)),
                                         false -> {}
                                     }
@@ -4983,6 +4983,24 @@ machine check_instruction(
                                             inst.arg_b,
                                             @workspace.branches[..],
                                             @workspace.dominators[block_local_slot]
+                                        ) || strict_lt_minus_one_ge(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            machine_idx,
+                                            inst.type_id as u32,
+                                            inst.arg_a,
+                                            inst.arg_b,
+                                            @workspace.branches[..],
+                                            @workspace.dominators[block_local_slot]
+                                        ) || guard_field_ge_param_unmodified(
+                                            program,
+                                            facts,
+                                            machine_idx,
+                                            block_idx,
+                                            inst.type_id as u32,
+                                            inst.arg_a,
+                                            inst.arg_b
                                         )) {
                                         true -> |branch_bounds|::Order {
                                                 less: false,
@@ -5312,7 +5330,7 @@ machine check_instruction(
                                     |check_workspace|::record_discharged_obligation(verdict);
                                 },
                                 false ->
-                                    match op == |lpir|::OP_MUL && inst.imm_u64 == 0u64 && is_signed && bit_width == 128u32 && i128_mul_fits(
+                                    match (op == |lpir|::OP_MUL && inst.imm_u64 == 0u64 && is_signed && bit_width == 128u32 && i128_mul_fits(
                                             program,
                                             facts,
                                             verdict,
@@ -5320,7 +5338,7 @@ machine check_instruction(
                                             inst.arg_b,
                                             @workspace.branches[..],
                                             @workspace.dominators[block_local_slot]
-                                        ) {
+                                        )) || (!is_signed && bit_width == 128u32 && inst.imm_u64 == 0u64 && u128_exact_fits(program, verdict, inst, a, b)) {
                                         true -> {
                                             verdict.exact_arithmetic_proved[inst_slot] = true;
                                             |check_workspace|::record_discharged_obligation(verdict);
@@ -7092,9 +7110,13 @@ machine tighten_param_from_record_field_guard(
         true -> program.field_bound_count,
         false -> program.field_bounds.length
     };
-    transition machine_idx == 0u32 || !carrier.known || glim == 0u64 || fblim == 0u64 {
+    let pfblim: u64 = match program.param_field_bound_count <= program.param_field_bounds.length {
+        true -> program.param_field_bound_count,
+        false -> program.param_field_bounds.length
+    };
+    transition machine_idx == 0u32 || !carrier.known || glim == 0u64 || (fblim == 0u64 && pfblim == 0u64) {
         true -> prior,
-        false -> scan_guards(program, facts, machine_idx, param_local, carrier, fblim, 0u64, glim, prior)
+        false -> scan_guards(program, facts, machine_idx, param_local, carrier, fblim, pfblim, 0u64, glim, prior)
     }
 
     machine intersect_upper(
@@ -7149,6 +7171,87 @@ machine tighten_param_from_record_field_guard(
         }
     }
 
+    machine scan_param_field_bounds(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        rec_local: u32,
+        field_off: u32,
+        carrier: |cverdict|::Interval,
+        slot: u64,
+        limit: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires slot <= limit && limit <= program.param_field_bounds.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> acc,
+            false -> {
+                let bound: |lpir|::ParameterFieldBound = program.param_field_bounds[slot];
+                let hit: bool8 = bound.owner == owner && bound.param_local == rec_local && !bound.is_length && !bound.has_index && bound.depth == 1u64
+                    && bound.offsets[0] == field_off && bound.upper;
+                let next_acc: |cverdict|::Interval = match hit {
+                    false -> acc,
+                    true -> {
+                        let raw_end: i128 = bound.endpoint as i128;
+                        let cap: i128 = match bound.strict {
+                            true -> raw_end - 1i128,
+                            false -> raw_end
+                        };
+                        intersect_upper(carrier, acc, cap)
+                    }
+                };
+                scan_param_field_bounds(program, owner, rec_local, field_off, carrier, slot + 1u64, limit, next_acc)
+            }
+        }
+    }
+
+    machine subject_nonneg(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        subj: |lpir|::GuardSubject
+    ) -> bool8 {
+        let lslot: u64 = (subj.local as u64) -| 1u64;
+        transition subj.local == 0u32 || subj.field != 0u32 || subj.is_length || lslot >= program.locals.length {
+            true -> false,
+            false -> {
+                let ty: u32 = program.locals[lslot].type_id as u32;
+                let unsigned_int: bool8 = !|scalar_facts|::int_type_is_signed(facts, ty) && |scalar_facts|::int_type_bit_width(facts, ty) > 0u32;
+                let nonneg_entry: bool8 = match |lpir|::local_entry_range_at(program, lslot) {
+                    |lpir|::EntryRange::Bounded { minimum,.. } -> minimum >= 0i128,
+                    |lpir|::EntryRange::Unrestricted -> false
+                };
+                unsigned_int || nonneg_entry
+            }
+        }
+    }
+
+    machine apply_upper_field(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        upper: |lpir|::GuardSubject,
+        carrier: |cverdict|::Interval,
+        fblim: u64,
+        pfblim: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires fblim <= program.field_bounds.length && pfblim <= program.param_field_bounds.length {
+        let u_slot: u64 = (upper.local as u64) -| 1u64;
+        transition upper.is_length || upper.local == 0u32 || upper.field == 0u32 || u_slot >= program.locals.length {
+            true -> acc,
+            false -> {
+                let rec_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, program.locals[u_slot].type_id as u32);
+                let rec_kind: u8 = |lowered_types|::type_kind(@facts.pool, rec_carrier);
+                let field_off: u32 = upper.field - 1u32;
+                let from_fb: |cverdict|::Interval = match rec_kind == |lowered_types|::TY_KIND_DATA || rec_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
+                    false -> acc,
+                    true -> scan_field_bounds(program, |lowered_types|::type_data_a(@facts.pool, rec_carrier), field_off, carrier, 0u64, fblim, acc)
+                };
+                scan_param_field_bounds(program, (machine_idx -| 1u32) as u64, upper.local, field_off, carrier, 0u64, pfblim, from_fb)
+            }
+        }
+    }
+
     machine scan_guards(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -7156,11 +7259,12 @@ machine tighten_param_from_record_field_guard(
         param_local: u32,
         carrier: |cverdict|::Interval,
         fblim: u64,
+        pfblim: u64,
         slot: u64,
         limit: u64,
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
-        requires slot <= limit && limit <= program.guards.length && fblim <= program.field_bounds.length
+        requires slot <= limit && limit <= program.guards.length && fblim <= program.field_bounds.length && pfblim <= program.param_field_bounds.length
         terminates by limit - slot {
         transition slot == limit {
             true -> acc,
@@ -7170,34 +7274,20 @@ machine tighten_param_from_record_field_guard(
                     false -> acc,
                     true ->
                         match g.predicate {
-                            |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> {
-                                let u_slot: u64 = (upper.local as u64) -| 1u64;
-                                match upper_prefix == 0u32 && !lower.is_length && lower.local == param_local && lower.field == 0u32 && !upper.is_length
-                                        && upper.local != 0u32 && upper.field > 0u32 && u_slot < program.locals.length {
-                                    false -> acc,
-                                    true -> {
-                                        let rec_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, program.locals[u_slot].type_id as u32);
-                                        let rec_kind: u8 = |lowered_types|::type_kind(@facts.pool, rec_carrier);
-                                        match rec_kind == |lowered_types|::TY_KIND_DATA || rec_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
-                                            false -> acc,
-                                            true ->
-                                                scan_field_bounds(
-                                                    program,
-                                                    |lowered_types|::type_data_a(@facts.pool, rec_carrier),
-                                                    upper.field - 1u32,
-                                                    carrier,
-                                                    0u64,
-                                                    fblim,
-                                                    acc
-                                                )
-                                        }
-                                    }
-                                }
-                            },
+                            |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                                match upper_prefix == 0u32 && !lower.is_length && lower.local == param_local && lower.field == 0u32 {
+                                    true -> apply_upper_field(program, facts, machine_idx, upper, carrier, fblim, pfblim, acc),
+                                    false -> acc
+                                },
+                            |lpir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                                match !value.is_length && value.local == param_local && value.field == 0u32 && subject_nonneg(program, facts, lower) {
+                                    true -> apply_upper_field(program, facts, machine_idx, upper, carrier, fblim, pfblim, acc),
+                                    false -> acc
+                                },
                             _ -> acc
                         }
                 };
-                scan_guards(program, facts, machine_idx, param_local, carrier, fblim, slot + 1u64, limit, next_acc)
+                scan_guards(program, facts, machine_idx, param_local, carrier, fblim, pfblim, slot + 1u64, limit, next_acc)
             }
         }
     }
@@ -11036,6 +11126,252 @@ machine field_strict_upper_guard(
                 transition ok {
                     true -> true,
                     false -> scan_field_lt(program, machine_idx, param_local, field_one, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+data U128Upper [copy] {
+    known: bool8;
+    maximum: u128;
+}
+
+// Discharge exact unsigned `u128` multiply/add when operands fit `u128::MAX` even
+// if the exact product/sum exceeds `i128::MAX` (`(u64 as u128) * (u64 as u128) + C`).
+machine u128_exact_fits(
+    program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    inst: |lpir|::LoweredInst,
+    a_iv: |cverdict|::Interval,
+    b_iv: |cverdict|::Interval
+) -> bool8 {
+    let max_u128: u128 = 340282366920938463463374607431768211455u128;
+    let ua: U128Upper = upper_u128(program, verdict, inst.arg_a, a_iv, 4u32);
+    let ub: U128Upper = upper_u128(program, verdict, inst.arg_b, b_iv, 4u32);
+    match {
+        !ua.known || !ub.known -> false,
+        inst.op == |lpir|::OP_MUL -> ub.maximum == 0u128 || ua.maximum <= max_u128 / ub.maximum,
+        inst.op == |lpir|::OP_ADD -> ua.maximum <= max_u128 -% ub.maximum,
+        _ -> false
+    }
+
+    machine upper_u128(
+        program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val_id: u32,
+        direct_iv: |cverdict|::Interval,
+        depth: u32
+    ) -> U128Upper
+        terminates by depth {
+        let max_u128: u128 = 340282366920938463463374607431768211455u128;
+        transition direct_iv.known && direct_iv.minimum >= 0i128 && direct_iv.minimum <= direct_iv.maximum {
+            true -> U128Upper { known: true, maximum: direct_iv.maximum as u128 },
+            false -> {
+                let id: u64 = |branch_bounds|::unique_immutable_init(program, val_id) as u64;
+                transition depth == 0u32 || id == 0u64 || id > program.insts.length || (id - 1u64) >= verdict.exact_arithmetic_proved.length {
+                    true -> U128Upper { .. },
+                    false -> {
+                        let slot: u64 = id - 1u64;
+                        let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
+                        transition iv.known && iv.minimum >= 0i128 && iv.minimum <= iv.maximum {
+                            true -> U128Upper { known: true, maximum: iv.maximum as u128 },
+                            false -> {
+                                let row: |lpir|::LoweredInst = program.insts[slot];
+                                transition !verdict.exact_arithmetic_proved[slot] || row.imm_u64 != 0u64 || (row.op != |lpir|::OP_MUL && row.op != |lpir|::OP_ADD) {
+                                    true -> U128Upper { .. },
+                                    false -> {
+                                        let la: U128Upper = upper_u128_leaf(program, verdict, row.arg_a, depth - 1u32);
+                                        let lb: U128Upper = upper_u128_leaf(program, verdict, row.arg_b, depth - 1u32);
+                                        match {
+                                            !la.known || !lb.known -> U128Upper { .. },
+                                            row.op == |lpir|::OP_MUL && (lb.maximum == 0u128 || la.maximum <= max_u128 / lb.maximum) ->
+                                                U128Upper { known: true, maximum: la.maximum *% lb.maximum },
+                                            row.op == |lpir|::OP_ADD && la.maximum <= max_u128 -% lb.maximum ->
+                                                U128Upper { known: true, maximum: la.maximum +% lb.maximum },
+                                            _ -> U128Upper { .. }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine upper_u128_leaf(
+        program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val_id: u32,
+        depth: u32
+    ) -> U128Upper {
+        let id: u64 = |branch_bounds|::unique_immutable_init(program, val_id) as u64;
+        let iv: |cverdict|::Interval = match id > 0u64 && (id - 1u64) < |cverdict|::MAX_CHECKED_VALUES {
+            true -> |cverdict|::value_range_at(verdict, id - 1u64),
+            false -> |cverdict|::Interval { .. }
+        };
+        match iv.known && iv.minimum >= 0i128 && iv.minimum <= iv.maximum {
+            true -> U128Upper { known: true, maximum: iv.maximum as u128 },
+            false -> U128Upper { .. }
+        }
+    }
+}
+
+// Dual of `strict_lt_plus_one_le`: discharge unsigned `(count - 1) - index`
+// when a comparison, entry guard, or dominating branch proves strict `index < count`.
+machine strict_lt_minus_one_ge(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    carrier_ty: u32,
+    lhs_val: u32,
+    rhs_val: u32,
+    branches: @[|branch_bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> bool8 {
+    let lhs_unw: u32 = |branch_bounds|::unique_immutable_init(program, lhs_val);
+    let lid: u64 = lhs_unw as u64;
+    transition lid == 0u64 || lid > program.insts.length {
+        true -> false,
+        false -> {
+            let lrow: |lpir|::LoweredInst = program.insts[lid - 1u64];
+            let exact_sub: bool8 = lrow.op == |lpir|::OP_SUB && lrow.imm_u64 == 0u64 && (lid - 1u64) < verdict.exact_arithmetic_proved.length
+                && verdict.exact_arithmetic_proved[lid - 1u64];
+            let b_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, lrow.arg_b).range;
+            let b_is_one: bool8 = b_iv.known && b_iv.minimum == 1i128 && b_iv.maximum == 1i128;
+            transition !exact_sub || !b_is_one {
+                true -> false,
+                false -> {
+                    let count_val: u32 = lrow.arg_a;
+                    let idx_loc: u32 = |branch_bounds|::stable_local(program, rhs_val);
+                    let cnt_loc: u32 = |branch_bounds|::stable_local(program, count_val);
+                    (idx_loc != 0u32 && cnt_loc != 0u32 && |call_preconditions|::inherited_comparison(
+                        program,
+                        machine_idx,
+                        carrier_ty,
+                        |lpir|::ParameterRelation::Less,
+                        idx_loc,
+                        false,
+                        cnt_loc,
+                        false
+                    )) || scan_branch_lt_m1(program, facts, verdict, rhs_val, count_val, branches, dominators, 0u64)
+                }
+            }
+        }
+    }
+
+    machine scan_branch_lt_m1(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        lo_val: u32,
+        hi_val: u32,
+        branches: @[|branch_bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+            true -> false,
+            false -> {
+                let br: |branch_bounds|::Branch = branches[slot];
+                let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
+                let lt_lr: bool8 = yes != no && ((yes && br.op == |lpir|::OP_LT) || (no && br.op == |lpir|::OP_GE));
+                let gt_lr: bool8 = yes != no && ((yes && br.op == |lpir|::OP_GT) || (no && br.op == |lpir|::OP_LE));
+                let hit: bool8 = (lt_lr && same_step_base(program, facts, verdict, lo_val, br.left_value) && same_step_base(
+                    program,
+                    facts,
+                    verdict,
+                    hi_val,
+                    br.right_value
+                )) || (gt_lr && same_step_base(program, facts, verdict, hi_val, br.left_value) && same_step_base(
+                    program,
+                    facts,
+                    verdict,
+                    lo_val,
+                    br.right_value
+                ));
+                transition hit {
+                    true -> true,
+                    false -> scan_branch_lt_m1(program, facts, verdict, lo_val, hi_val, branches, dominators, slot + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Discharge unsigned `rec.field - rhs` when an entry guard `ScalarGuard::Ordered`
+// states `rhs <= rec.field` and `rec.field` has not been mutated since machine entry
+// (including across sibling-field writes and interprocedurally field-preserving calls).
+machine guard_field_ge_param_unmodified(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    block_idx: u32,
+    carrier_ty: u32,
+    lhs_val: u32,
+    rhs_val: u32
+) -> bool8 {
+    let lid: u64 = lhs_val as u64;
+    let glim: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    let rhs_loc: u32 = |branch_bounds|::stable_local(program, rhs_val);
+    transition lid == 0u64 || lid > program.insts.length || rhs_loc == 0u32 || glim == 0u64 || program.insts[lid - 1u64].op != |lpir|::OP_FIELD_READ
+            || program.insts[lid - 1u64].imm_u64 != 0u64 {
+        true -> false,
+        false -> {
+            let fread: |lpir|::LoweredInst = program.insts[lid - 1u64];
+            let param_local: u32 = |branch_bounds|::loaded_local(program, fread.arg_a);
+            let field_one: u32 = fread.arg_b +| 1u32;
+            let pslot: u64 = (param_local as u64) -| 1u64;
+            let unmodified: bool8 = param_local != 0u32 && pslot < program.locals.length && program.locals[pslot].is_param && |field_bounds|::ref_param_unmodified_in_entry_block(
+                program,
+                facts,
+                machine_idx,
+                block_idx,
+                lhs_val,
+                param_local,
+                field_one as u64
+            );
+            transition unmodified {
+                false -> false,
+                true -> scan_ordered_field(program, machine_idx, carrier_ty, rhs_loc, param_local, field_one, 0u64, glim)
+            }
+        }
+    }
+
+    machine scan_ordered_field(
+        program: @|lpir|::LoweredProgram,
+        machine_idx: u32,
+        carrier_ty: u32,
+        rhs_loc: u32,
+        param_local: u32,
+        field_one: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= program.guards.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let g: |lpir|::EntryGuard = program.guards[slot];
+                let ok: bool8 = g.machine_id == machine_idx && g.carrier == carrier_ty && match g.predicate {
+                    |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        upper_prefix == 0u32 && !lower.is_length && lower.local == rhs_loc && lower.field == 0u32 && !upper.is_length && upper.local == param_local
+                            && upper.field == field_one,
+                    _ -> false
+                };
+                transition ok {
+                    true -> true,
+                    false -> scan_ordered_field(program, machine_idx, carrier_ty, rhs_loc, param_local, field_one, slot + 1u64, limit)
                 }
             }
         }

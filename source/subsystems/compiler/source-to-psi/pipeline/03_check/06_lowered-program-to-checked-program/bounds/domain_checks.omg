@@ -680,7 +680,9 @@ machine check_integer_cast(
             let original: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[slot].type_id as u32);
             let target_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, target_type);
             let orig_kind: u8 = |lowered_types|::type_kind(@facts.pool, original);
+            let target_kind: u8 = |lowered_types|::type_kind(@facts.pool, target_carrier);
             let from_untyped: bool8 = orig_kind == |lowered_types|::TY_KIND_UNTYPED_INT;
+            let to_untyped: bool8 = target_kind == |lowered_types|::TY_KIND_UNTYPED_INT;
             let raw_from_width: u32 = |lowered_types|::type_data_b(@facts.pool, original);
             let raw_to_width: u32 = |lowered_types|::type_data_b(@facts.pool, target_carrier);
             let from_is_address: bool8 = original == |lowered_types|::TYPE_ADDRESS;
@@ -689,7 +691,7 @@ machine check_integer_cast(
                 true -> 64u32,
                 false -> raw_from_width
             };
-            let to_width: u32 = match to_is_address {
+            let to_width: u32 = match to_is_address || to_untyped {
                 true -> 64u32,
                 false -> raw_to_width
             };
@@ -698,7 +700,7 @@ machine check_integer_cast(
             let address_boundary_cast: bool8 = from_is_address != to_is_address;
             let valid_widths: bool8 = from_width > 0 && (from_width <= 64 || from_width == 128) && to_width > 0 && (to_width <= 64 || to_width == 128);
             transition {
-                (orig_kind != |lowered_types|::TY_KIND_INT && !from_untyped) || |lowered_types|::type_kind(@facts.pool, target_carrier) != |lowered_types|::TY_KIND_INT || !valid_widths -> {},
+                (orig_kind != |lowered_types|::TY_KIND_INT && !from_untyped) || (target_kind != |lowered_types|::TY_KIND_INT && !to_untyped) || !valid_widths -> {},
                 original == target_carrier || (!address_boundary_cast && from_width < to_width && (!signed || target_signed)) -> {
                     match from_width <= 64 && to_width <= 64 {
                         true -> {

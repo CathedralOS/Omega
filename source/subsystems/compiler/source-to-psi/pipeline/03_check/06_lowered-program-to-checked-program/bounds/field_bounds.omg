@@ -547,11 +547,12 @@ machine ref_param_unmodified_in_entry_block(
             param_local,
             field_offset_plus_one - 1u64
         );
-        let safe_call: bool8 = (cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL) && |projection_bounds|::call_preserves_parameter(
+        let safe_call: bool8 = (cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL) && |projection_bounds|::call_preserves_field(
             program,
             facts,
             cand,
-            param_local
+            param_local,
+            field_offset_plus_one
         );
         let safe_borrow: bool8 = cand.op == |lpir|::OP_BORROW && cand.arg_b != |lowered_types|::REF_ACCESS_SHARED && (|projection_bounds|::is_disjoint_write_root(
             program,
