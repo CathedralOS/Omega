@@ -13,6 +13,7 @@ use {psi_callable_encoding}/result_and_proof_evidence.omg as origins;
 use {psi_callable_encoding}/machine_declarations.omg as declaration;
 use {psi_callable_encoding}/contracts.omg as contract;
 use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
 use codecs/machines/scalar/rows/scalar_row_fields.omg as row_fields;
 use codecs/machines/scalar/calls/scalar_contracts.omg as contracts;
 use codecs/machines/scalar/admission/scalar_value_checks.omg as value_checks;
@@ -374,7 +375,7 @@ public machine signature(
     values: @mutable [|scalar|::ScalarValue],
     table: @|inputs|::Table,
     selections: @mutable |callbacks|::SelectionPool,
-    locals: @|local_records|::Locals,
+    locals: @mutable |local_records|::Locals,
     records: @[|record_types|::StructuralRow],
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
@@ -404,12 +405,33 @@ public machine signature(
                             let diverging_result: bool8 = body.record_result.place == 0 && body.record_result.storage == 0 && locals.result_place == local_res
                                 && body.crash_exit_count != 0;
                             let returned_result: bool8 = body.record_result.place == local_res && body.record_result.storage != 0 && body.record_result.storage == storage.value;
-                            place.ok && storage.ok && multiplicity.ok && (returned_result || diverging_result) && |local_records|::result_matches(
+                            let matched_decl: bool8 = place.ok && storage.ok && multiplicity.ok && (returned_result || diverging_result) && |local_records|::result_matches(
                                 records,
                                 storage.value,
                                 decl.declaration.result_type,
                                 multiplicity.value
-                            ) && |row_fields|::empty_lists(bytes, cursor_position, 2) && result_origins(
+                            );
+                            let result_ok: bool8 = match matched_decl && diverging_result {
+                                true -> {
+                                    mutable div_place: |local_records|::Place;
+                                    match |local_records|::describe_diverging_result(bytes, records, storage.value, locals, @mutable div_place) {
+                                        false -> false,
+                                        true -> {
+                                            let record: |inputs|::RecordResult = |field_layout|::diverging_record_result(
+                                                locals,
+                                                @mutable body.layout,
+                                                local_res,
+                                                div_place
+                                            );
+                                            body.record_result = record;
+                                            body.result.scalar_type = |field_layout|::result_carrier(@body.layout, record);
+                                            record.storage == storage.value && record.place == local_res
+                                        }
+                                    }
+                                },
+                                false -> matched_decl
+                            };
+                            result_ok && |row_fields|::empty_lists(bytes, cursor_position, 2) && result_origins(
                                 bytes,
                                 cursor_position,
                                 locals,

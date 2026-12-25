@@ -14,6 +14,11 @@ use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_policies.omg as policies;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
+use {psi_artifact_wire}/codecs/machines/scalar/admission/scalar_array_reads.omg as array_reads;
+use {psi_artifact_wire}/codecs/machines/scalar/admission/scalar_value_checks.omg as value_checks;
+use {psi_artifact_wire}/codecs/layout/native_record_places.omg as local_records;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
@@ -61,28 +66,32 @@ public data ScalarProgram {
 }
 
 // Restore one machine directly into a caller-owned `LoadedMachine` without
-// copying `FieldLayout` (117,856 B) across `expand_body` or return values.
+// copying `FieldLayout` (117,856 B) or `Conditions` across return values.
 public machine load_machine_into(
     program: @ScalarProgram,
     index: u64,
     out: @mutable LoadedMachine
 ) -> bool8 {
-    mutable requirements: |conditions|::Conditions;
-    mutable exits: |conditions|::Conditions;
     transition {
         index >= program.count || index >= program.machines.length -> false,
-        !|retained|::restore_clauses(@program.layouts, program.machines[index].body.requirements, @mutable requirements) -> false,
-        !|retained|::restore_clauses(@program.layouts, program.machines[index].body.result_bound.exit_conditions, @mutable exits) -> false,
-        !|retained|::restore(@program.layouts, @program.machines[index].body.layout, @mutable out.body.layout) -> false,
+        !|retained|::restore_clauses(@program.layouts, program.machines[index].body.requirements, @mutable out.body.requirements) -> false,
+        !|retained|::restore_clauses(@program.layouts, program.machines[index].body.result_bound.exit_conditions, @mutable out.body.result_bound.exit_conditions) ->
+            false,
         _ -> {
-            let row: MachineSummary = program.machines[index];
-            out.recursive_group = row.recursive_group;
-            out.callable_parameter = row.callable_parameter;
-            out.id = row.id;
-            out.first_parameter = row.first_parameter;
-            out.first_operation = row.first_operation;
-            |retained|::expand_body_into(@row.body, requirements, exits, @mutable out.body);
-            true
+            |field_layout|::reset_field_layout_prefix(@mutable out.body.layout);
+            transition |retained|::restore(@program.layouts, @program.machines[index].body.layout, @mutable out.body.layout) {
+                false -> false,
+                true -> {
+                    let row: MachineSummary = program.machines[index];
+                    out.recursive_group = row.recursive_group;
+                    out.callable_parameter = row.callable_parameter;
+                    out.id = row.id;
+                    out.first_parameter = row.first_parameter;
+                    out.first_operation = row.first_operation;
+                    |retained|::expand_body_meta_into(@row.body, @mutable out.body);
+                    true
+                }
+            }
         }
     }
 }
@@ -311,7 +320,147 @@ machine close_scalar(
     native_admission: bool8
 ) -> InspectionStatus
     requires keys.length <= scratch.goals.length {
-    mutable work: |loading|::LoadAccount = module.work;
+    let installed: u64 = match native_admission && target.length != 0 && module.counts.boundary_machine_count != 0 {
+        true -> module.counts.boundary_machine_count,
+        false -> 0
+    };
+    transition installed <= 128u64 {
+        true ->
+            close_scalar_small_bindings(
+                artifact,
+                bytes,
+                identities,
+                keys,
+                scratch,
+                module,
+                target,
+                external_boundaries,
+                parameters,
+                operations,
+                arguments,
+                native_admission,
+                installed
+            ),
+        false ->
+            close_scalar_large_bindings(
+                artifact,
+                bytes,
+                identities,
+                keys,
+                scratch,
+                module,
+                target,
+                external_boundaries,
+                parameters,
+                operations,
+                arguments,
+                native_admission,
+                installed
+            )
+    }
+}
+
+machine close_scalar_small_bindings(
+    artifact: @[u8],
+    bytes: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    keys: @[|prefix|::IdentitySlot],
+    scratch: @mutable InspectionWorkspace,
+    module: @|mod_insp|::ModuleSummary,
+    target: @[u8],
+    external_boundaries: @[u64],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    native_admission: bool8,
+    installed: u64
+) -> InspectionStatus
+    requires keys.length <= scratch.goals.length {
+    mutable bindings: [|scope|::ProviderBody; 128];
+    close_scalar_with_bindings(
+        artifact,
+        bytes,
+        identities,
+        keys,
+        scratch,
+        module,
+        target,
+        external_boundaries,
+        parameters,
+        operations,
+        arguments,
+        native_admission,
+        installed,
+        @mutable bindings[..]
+    )
+}
+
+machine close_scalar_large_bindings(
+    artifact: @[u8],
+    bytes: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    keys: @[|prefix|::IdentitySlot],
+    scratch: @mutable InspectionWorkspace,
+    module: @|mod_insp|::ModuleSummary,
+    target: @[u8],
+    external_boundaries: @[u64],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    native_admission: bool8,
+    installed: u64
+) -> InspectionStatus
+    requires keys.length <= scratch.goals.length {
+    mutable bindings: [|scope|::ProviderBody; |catalog|::MAX_MACHINES];
+    close_scalar_with_bindings(
+        artifact,
+        bytes,
+        identities,
+        keys,
+        scratch,
+        module,
+        target,
+        external_boundaries,
+        parameters,
+        operations,
+        arguments,
+        native_admission,
+        installed,
+        @mutable bindings[..]
+    )
+}
+
+machine count_catalog_blocks(
+    machines: @[|catalog|::MachineEntryRow],
+    count: u64,
+    index: u64,
+    total: u64
+) -> u64
+    requires index <= count && count <= machines.length
+    terminates by count - index {
+    transition index < count {
+        true -> count_catalog_blocks(machines, count, index + 1u64, total +| machines[index].body.block_count),
+        false -> total
+    }
+}
+
+machine close_scalar_with_bindings(
+    artifact: @[u8],
+    bytes: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    keys: @[|prefix|::IdentitySlot],
+    scratch: @mutable InspectionWorkspace,
+    module: @|mod_insp|::ModuleSummary,
+    target: @[u8],
+    external_boundaries: @[u64],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    native_admission: bool8,
+    installed: u64,
+    bindings: @mutable [|scope|::ProviderBody]
+) -> InspectionStatus
+    requires keys.length <= scratch.goals.length {
     let checked: u64 = match native_admission {
         true -> keys.length,
         false -> 0
@@ -322,11 +471,6 @@ machine close_scalar(
         false -> |providers|::ProgramEntryContractRow { .. }
     };
     let root: u64 = contract.entry;
-    mutable bindings: [|scope|::ProviderBody; |catalog|::MAX_MACHINES];
-    let installed: u64 = match native_admission && target.length != 0 && module.counts.boundary_machine_count != 0 {
-        true -> module.counts.boundary_machine_count,
-        false -> 0
-    };
     // Only lend the selected catalog to the native reader when its layout
     // inventory matches. A scalar-only closure never needs those places.
     let record_count: u64 = match native_admission && (!selected || |scope|::natural_layouts(bytes, @scratch.tables, @module.counts, true)) {
@@ -346,37 +490,204 @@ machine close_scalar(
         !|scope|::bind_program_graph(bytes, module.next_semantic_table, identities, @mutable scratch.types[..], @scratch.tables, @module.counts, root, keys, @scratch.goals[..checked], @mutable scratch.graph, record_count != 0, @bindings[..installed]) ->
             InspectionStatus::UnsupportedShape,
         scratch.graph.count > scratch.summary.machines.length -> InspectionStatus::UnsupportedShape,
+        module.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: module.identity.program_fingerprint },
+        module.counts.callable_contract_count > scratch.tables.callable_contracts.length || module.counts.callable_descriptor_count > scratch.tables.callable_descriptors.length ->
+            InspectionStatus::UnsupportedShape,
+        !match native_admission { true -> |report|::matches_execution_calls_with_exits(bytes, module, @scratch.tables, scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(bytes, module, @scratch.tables, scratch.graph.boundary_call_count) } ->
+            InspectionStatus::UnsupportedShape,
         _ -> {
-            // Scan the same decoded catalog as the interpreter, including
-            // non-entry bodies. A scalar program can feed any output driver,
-            // so refuse here before exposing the decoded operations.
             scratch.summary.identity = module.identity;
             scratch.summary.entry = module.entry;
             scratch.summary.contract = contract;
             scratch.summary.count = scratch.graph.count;
             |retained|::reset(@mutable scratch.summary.layouts);
-            mutable links: CallLinks = CallLinks { .. };
-            mutable row_scratch: LoadedMachine;
-            mutable callee_scratch: LoadedMachine;
-            transition {
-                // A missing root is itself a non-neutral row. Preserve the
-                // precise refusal without handing out a program to a driver.
-                module.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: module.identity.program_fingerprint },
-                module.counts.callable_contract_count > scratch.tables.callable_contracts.length || module.counts.callable_descriptor_count > scratch.tables.callable_descriptors.length ->
-                    InspectionStatus::UnsupportedShape,
-                !match native_admission { true -> |report|::matches_execution_calls_with_exits(bytes, module, @scratch.tables, scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(bytes, module, @scratch.tables, scratch.graph.boundary_call_count) } ->
-                    InspectionStatus::UnsupportedShape,
-                !bodies(bytes, @scratch.tables.qualifications, @scratch.tables.callable_contracts[..module.counts.callable_contract_count], native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariants[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable links.heads[..], @mutable links.wrappers[..], @mutable row_scratch.body, 0, 0, 0, 0) ->
-                    InspectionStatus::UnsupportedShape,
-                !|callbacks|::resolve(@scratch.graph, @scratch.summary, parameters, operations, arguments, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], @mutable links.formals[..]) ->
-                    InspectionStatus::UnsupportedShape,
-                !call_rows(@scratch.graph, @scratch.summary, @mutable links, operations, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], 0) || !linked(bytes, @scratch.graph, @mutable links, @mutable scratch.summary, parameters, operations, arguments, @mutable row_scratch, @mutable callee_scratch, 0) ->
-                    InspectionStatus::UnsupportedShape,
-                !|inputs|::resolve_loans(@links.loans, @mutable scratch.summary.blocks.records, |inputs|::MAX_INPUTS) -> InspectionStatus::UnsupportedShape,
-                !|components|::publish_groups(@mutable links.components, @mutable scratch.summary, 0) -> InspectionStatus::UnsupportedShape,
-                _ -> InspectionStatus::Program
+            let total_blocks: u64 = match module.counts.machine_count <= scratch.tables.machines.length {
+                true -> count_catalog_blocks(@scratch.tables.machines[..], module.counts.machine_count, 0u64, 0u64),
+                false -> |scalar|::MAX_BLOCKS
+            };
+            transition scratch.graph.count <= 512u64 && total_blocks <= 2048u64 {
+                true ->
+                    close_scalar_small_links(
+                        artifact,
+                        bytes,
+                        identities,
+                        keys,
+                        scratch,
+                        module,
+                        parameters,
+                        operations,
+                        arguments,
+                        native_admission,
+                        record_count,
+                        checked
+                    ),
+                false ->
+                    close_scalar_large_links(
+                        artifact,
+                        bytes,
+                        identities,
+                        keys,
+                        scratch,
+                        module,
+                        parameters,
+                        operations,
+                        arguments,
+                        native_admission,
+                        record_count,
+                        checked
+                    )
             }
         }
+    }
+}
+
+machine close_scalar_small_links(
+    artifact: @[u8],
+    bytes: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    keys: @[|prefix|::IdentitySlot],
+    scratch: @mutable InspectionWorkspace,
+    module: @|mod_insp|::ModuleSummary,
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    native_admission: bool8,
+    record_count: u64,
+    checked: u64
+) -> InspectionStatus
+    requires keys.length <= scratch.goals.length
+        && checked <= scratch.goals.length
+        && record_count <= scratch.tables.structural_types.length
+        && module.sections.pub_evidence_start <= artifact.length
+        && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
+        && module.counts.callable_contract_count <= scratch.tables.callable_contracts.length
+        && module.counts.callable_descriptor_count <= scratch.tables.callable_descriptors.length {
+    mutable loans: |inputs|::LoanLinks;
+    mutable heads: [u64; 2048];
+    mutable folded_by: [u64; 512];
+    mutable formals: [|callbacks|::Formal; 512];
+    mutable wrappers: [PureWrapper; 512];
+    mutable saved: SavedWrappers;
+    mutable visits: [|components|::Visit; 512];
+    mutable open: [u64; 512];
+    close_scalar_in_slices(
+        artifact,
+        bytes,
+        identities,
+        keys,
+        scratch,
+        module,
+        parameters,
+        operations,
+        arguments,
+        native_admission,
+        record_count,
+        checked,
+        @mutable loans,
+        @mutable heads[..],
+        @mutable folded_by[..],
+        @mutable formals[..],
+        @mutable wrappers[..],
+        @mutable saved,
+        @mutable visits[..],
+        @mutable open[..]
+    )
+}
+
+machine close_scalar_large_links(
+    artifact: @[u8],
+    bytes: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    keys: @[|prefix|::IdentitySlot],
+    scratch: @mutable InspectionWorkspace,
+    module: @|mod_insp|::ModuleSummary,
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    native_admission: bool8,
+    record_count: u64,
+    checked: u64
+) -> InspectionStatus
+    requires keys.length <= scratch.goals.length
+        && checked <= scratch.goals.length
+        && record_count <= scratch.tables.structural_types.length
+        && module.sections.pub_evidence_start <= artifact.length
+        && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
+        && module.counts.callable_contract_count <= scratch.tables.callable_contracts.length
+        && module.counts.callable_descriptor_count <= scratch.tables.callable_descriptors.length {
+    mutable links: CallLinks = CallLinks { .. };
+    close_scalar_in_slices(
+        artifact,
+        bytes,
+        identities,
+        keys,
+        scratch,
+        module,
+        parameters,
+        operations,
+        arguments,
+        native_admission,
+        record_count,
+        checked,
+        @mutable links.loans,
+        @mutable links.heads[..],
+        @mutable links.folded_by[..],
+        @mutable links.formals[..],
+        @mutable links.wrappers[..],
+        @mutable links.saved,
+        @mutable links.components.visits[..],
+        @mutable links.components.open[..]
+    )
+}
+
+machine close_scalar_in_slices(
+    artifact: @[u8],
+    bytes: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    keys: @[|prefix|::IdentitySlot],
+    scratch: @mutable InspectionWorkspace,
+    module: @|mod_insp|::ModuleSummary,
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    native_admission: bool8,
+    record_count: u64,
+    checked: u64,
+    loans: @mutable |inputs|::LoanLinks,
+    heads: @mutable [u64],
+    folded_by: @mutable [u64],
+    formals: @mutable [|callbacks|::Formal],
+    wrappers: @mutable [PureWrapper],
+    saved: @mutable SavedWrappers,
+    visits: @mutable [|components|::Visit],
+    open: @mutable [u64]
+) -> InspectionStatus
+    requires keys.length <= scratch.goals.length
+        && checked <= scratch.goals.length
+        && record_count <= scratch.tables.structural_types.length
+        && module.sections.pub_evidence_start <= artifact.length
+        && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
+        && module.counts.callable_contract_count <= scratch.tables.callable_contracts.length
+        && module.counts.callable_descriptor_count <= scratch.tables.callable_descriptors.length {
+    mutable work: |loading|::LoadAccount = module.work;
+    mutable row_scratch: LoadedMachine;
+    mutable callee_scratch: LoadedMachine;
+    mutable policy_bindings: |policies|::Bindings;
+    mutable array_defs: |array_reads|::StorageDefinitions;
+    mutable local_places: |local_records|::Locals;
+    mutable block_defs: |value_checks|::BlockDefinitions;
+    mutable discovered: u64 = 0u64;
+    mutable open_count: u64 = 0u64;
+    transition {
+        !bodies(bytes, @scratch.tables.qualifications, @scratch.tables.callable_contracts[..module.counts.callable_contract_count], native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariants[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable local_places, @mutable block_defs, @mutable row_scratch.body, 0, 0, 0, 0) ->
+            InspectionStatus::UnsupportedShape,
+        !|callbacks|::resolve(@scratch.graph, @scratch.summary, parameters, operations, arguments, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], formals) ->
+            InspectionStatus::UnsupportedShape,
+        !call_rows_slices(@scratch.graph, @scratch.summary, heads, folded_by, formals, visits, open, @mutable discovered, @mutable open_count, operations, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], 0) || !linked_slices(bytes, @scratch.graph, loans, heads, wrappers, saved, @visits[..], @mutable scratch.summary, parameters, operations, arguments, @mutable row_scratch, @mutable callee_scratch, 0) ->
+            InspectionStatus::UnsupportedShape,
+        !|inputs|::resolve_loans(loans, @mutable scratch.summary.blocks.records, |inputs|::MAX_INPUTS) -> InspectionStatus::UnsupportedShape,
+        !|components|::publish_groups_in_slices(visits, @mutable scratch.summary, 0) -> InspectionStatus::UnsupportedShape,
+        _ -> InspectionStatus::Program
     }
 }
 
@@ -409,6 +720,10 @@ machine bodies(
     summary: @mutable ScalarProgram,
     heads: @mutable [u64],
     wrappers: @mutable [PureWrapper],
+    policy_bindings: @mutable |policies|::Bindings,
+    array_defs: @mutable |array_reads|::StorageDefinitions,
+    local_places: @mutable |local_records|::Locals,
+    block_defs: @mutable |value_checks|::BlockDefinitions,
     body: @mutable |scalar|::ScalarBodyResult,
     machine_index: u64,
     first_parameter: u64,
@@ -454,6 +769,10 @@ machine bodies(
                         first_argument,
                         @mutable summary.blocks,
                         heads,
+                        policy_bindings,
+                        array_defs,
+                        local_places,
+                        block_defs,
                         body
                     );
                     let needs_owner: bool8 = body.tail_count != 0 || body.call_obligation_count != 0 || body.reference_obligation_count != 0 || body.result_bound.present
@@ -521,6 +840,10 @@ machine bodies(
                                 summary,
                                 heads,
                                 wrappers,
+                                policy_bindings,
+                                array_defs,
+                                local_places,
+                                block_defs,
                                 body,
                                 machine_index + 1,
                                 first_parameter + body.parameter_count,
@@ -645,10 +968,14 @@ machine checked_body_into(
     first_argument: u64,
     blocks: @mutable |scalar|::ScalarBlocks,
     heads: @mutable [u64],
+    policy_bindings: @mutable |policies|::Bindings,
+    array_defs: @mutable |array_reads|::StorageDefinitions,
+    local_places: @mutable |local_records|::Locals,
+    block_defs: @mutable |value_checks|::BlockDefinitions,
     body: @mutable |scalar|::ScalarBodyResult
 ) {
     mutable types: [u32; 1024];
-    |scalar|::read_with_records_and_exits_into(
+    |scalar|::read_with_records_and_exits_reusing(
         bytes,
         qualifications,
         identities,
@@ -668,6 +995,10 @@ machine checked_body_into(
         native_admission,
         storage,
         decl.contract,
+        policy_bindings,
+        array_defs,
+        local_places,
+        block_defs,
         body
     );
     let result: u64 = decl.result_type as u64;
@@ -697,10 +1028,14 @@ public machine validate_attached_publication(
     |mod_insp|::validate_attached_publication(metadata, counts, tables)
 }
 
-machine linked(
+machine linked_slices(
     bytes: @[u8],
     graph: @|scope|::ScalarGraph,
-    links: @mutable CallLinks,
+    loans: @mutable |inputs|::LoanLinks,
+    heads: @[u64],
+    wrappers: @[PureWrapper],
+    saved: @mutable SavedWrappers,
+    visits: @[|components|::Visit],
     summary: @mutable ScalarProgram,
     params: @[|scalar|::ScalarValue],
     ops: @mutable [|scalar|::ScalarOperation],
@@ -715,22 +1050,26 @@ machine linked(
         machine_index == graph.count -> true,
         machine_index >= summary.machines.length -> false,
         _ -> {
-            links.saved.count = 0u64;
+            saved.count = 0u64;
             transition load_machine_into(summary, machine_index, row) && row.body.ok && (row.body.requirements.count == 0 || !matches_entry(
                     summary.entry,
                     row.id
                 )) && row.first_operation <= ops.length && row.body.operation_count <= ops.length - row.first_operation && row.first_parameter <= params.length
-                    && row.body.parameter_count <= params.length - row.first_parameter && (row.body.tail_count == 0 || linked_heads(
+                    && row.body.parameter_count <= params.length - row.first_parameter && (row.body.tail_count == 0 || linked_heads_slices(
                     graph,
-                    links,
+                    heads,
+                    visits,
                     summary,
                     params,
                     machine_index,
                     row.body.block_count
-                )) && check_calls(
+                )) && check_calls_slices(
                     bytes,
                     graph,
-                    links,
+                    loans,
+                    wrappers,
+                    saved,
+                    visits,
                     summary,
                     params,
                     @params[row.first_parameter..row.first_parameter + row.body.parameter_count],
@@ -738,11 +1077,13 @@ machine linked(
                     arguments,
                     row,
                     callee_scratch,
+                    summary.count,
                     row.body.origins,
                     0,
                     0
                 ) {
-                true -> linked(bytes, graph, links, summary, params, ops, arguments, row, callee_scratch, machine_index + 1),
+                true ->
+                    linked_slices(bytes, graph, loans, heads, wrappers, saved, visits, summary, params, ops, arguments, row, callee_scratch, machine_index + 1),
                 _ -> false
             }
         }
@@ -752,9 +1093,10 @@ machine linked(
 // Each foreign head names one member of the owner's recursive component.
 // The wire reader checked jump arguments against the head. Compare the
 // head to the member after decoding even forward declarations.
-machine linked_heads(
+machine linked_heads_slices(
     graph: @|scope|::ScalarGraph,
-    links: @CallLinks,
+    heads: @[u64],
+    visits: @[|components|::Visit],
     summary: @ScalarProgram,
     params: @[|scalar|::ScalarValue],
     owner: u64,
@@ -771,12 +1113,16 @@ machine linked_heads(
                 base >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - base -> false,
                 _ -> {
                     let slot: u64 = base + remaining - 1;
-                    let id: u64 = links.heads[slot];
+                    let id: u64 = match slot < heads.length {
+                        true -> heads[slot],
+                        false -> 0u64
+                    };
                     let index: u64 = |scope|::machine_index(graph, id);
                     transition {
-                        id == 0 -> linked_heads(graph, links, summary, params, owner, remaining - 1),
+                        slot >= heads.length -> false,
+                        id == 0 -> linked_heads_slices(graph, heads, visits, summary, params, owner, remaining - 1),
                         index >= summary.count || index >= graph.rows.length || index >= summary.machines.length -> false,
-                        graph.rows[index].decl.may_block || graph.rows[index].decl.envelope_terminates || !|components|::calls_back(@links.components, owner, index) ->
+                        graph.rows[index].decl.may_block || graph.rows[index].decl.envelope_terminates || !|components|::calls_back_in_slices(visits, owner, index) ->
                             false,
                         _ -> {
                             let callee: MachineSummary = summary.machines[index];
@@ -789,7 +1135,7 @@ machine linked_heads(
                                 !|scalar|::same_qualified_type(caller.body.result.scalar_type, callee.body.result.scalar_type) -> false,
                                 !|scalar|::signature_matches(@summary.blocks, summary.blocks.rows[slot], @params[first..], callee.body.parameter_count, 0) ->
                                     false,
-                                _ -> linked_heads(graph, links, summary, params, owner, remaining - 1)
+                                _ -> linked_heads_slices(graph, heads, visits, summary, params, owner, remaining - 1)
                             }
                         }
                     }
@@ -801,10 +1147,13 @@ machine linked_heads(
 
 // Scan each caller's executable operations once. read_sites already matched
 // every call with the scope, retained behavior and authored formation records.
-machine check_calls(
+machine check_calls_slices(
     bytes: @[u8],
     graph: @|scope|::ScalarGraph,
-    links: @mutable CallLinks,
+    loans: @mutable |inputs|::LoanLinks,
+    wrappers: @[PureWrapper],
+    saved: @mutable SavedWrappers,
+    visits: @[|components|::Visit],
     summary: @mutable ScalarProgram,
     params: @[|scalar|::ScalarValue],
     caller_params: @[|scalar|::ScalarValue],
@@ -812,6 +1161,7 @@ machine check_calls(
     arguments: @[u64],
     caller: @LoadedMachine,
     callee: @mutable LoadedMachine,
+    loaded_callee: u64,
     origins: |inputs|::Origins,
     operation_index: u64,
     ordinal: u64
@@ -828,7 +1178,7 @@ machine check_calls(
                 @caller_ops[..],
                 arguments
             );
-            restore_saved_wrappers(caller_ops, @mutable links.saved);
+            restore_saved_wrappers(caller_ops, saved);
             caller_ok
         },
         operation_index >= caller_ops.length -> false,
@@ -836,7 +1186,7 @@ machine check_calls(
         // and trapping operations against the caller's Trap route.
         // Keep every other non-leaf subject to the direct-call checks below.
         (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || |scalar|::native_checked_integer(caller_ops[operation_index].kind) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_integer(@caller_ops[operation_index])) -> {
-            match caller.body.result_bound.present || caller.body.call_obligation_count != 0 || caller.body.has_data_obligations {
+            match caller_ops[operation_index].result.id != 0 && (caller.body.result_bound.present || caller.body.call_obligation_count != 0 || caller.body.has_data_obligations) {
                 true -> {
                     let derived: |ranges|::ScalarInterval = |scalar|::result_interval(
                         bytes,
@@ -870,10 +1220,13 @@ machine check_calls(
                 ) {
                 false -> false,
                 true ->
-                    check_calls(
+                    check_calls_slices(
                         bytes,
                         graph,
-                        links,
+                        loans,
+                        wrappers,
+                        saved,
+                        visits,
                         summary,
                         params,
                         caller_params,
@@ -881,6 +1234,7 @@ machine check_calls(
                         arguments,
                         caller,
                         callee,
+                        loaded_callee,
                         origins,
                         operation_index + 1,
                         ordinal
@@ -888,7 +1242,25 @@ machine check_calls(
             }
         },
         caller_ops[operation_index].kind == |scalar|::SELECT_MACHINE ->
-            check_calls(bytes, graph, links, summary, params, caller_params, caller_ops, arguments, caller, callee, origins, operation_index + 1, ordinal),
+            check_calls_slices(
+                bytes,
+                graph,
+                loans,
+                wrappers,
+                saved,
+                visits,
+                summary,
+                params,
+                caller_params,
+                caller_ops,
+                arguments,
+                caller,
+                callee,
+                loaded_callee,
+                origins,
+                operation_index + 1,
+                ordinal
+            ),
         !|scalar|::direct_call(caller_ops[operation_index].kind) && caller_ops[operation_index].kind != |scalar|::CALL_MACHINE -> false,
         _ -> {
             let runtime: bool8 = caller_ops[operation_index].kind == |scalar|::CALL_MACHINE;
@@ -916,10 +1288,13 @@ machine check_calls(
                         },
                         false -> {}
                     };
-                    check_calls(
+                    check_calls_slices(
                         bytes,
                         graph,
-                        links,
+                        loans,
+                        wrappers,
+                        saved,
+                        visits,
                         summary,
                         params,
                         caller_params,
@@ -927,6 +1302,7 @@ machine check_calls(
                         arguments,
                         caller,
                         callee,
+                        loaded_callee,
                         resolved,
                         operation_index + 1,
                         ordinal +| 1
@@ -937,12 +1313,16 @@ machine check_calls(
                     transition {
                         target >= graph.count || target >= summary.machines.length -> false,
                         _ -> {
-                            let recursive: bool8 = |components|::calls_back(@links.components, source, target);
+                            let recursive: bool8 = |components|::calls_back_in_slices(visits, source, target);
                             let row: |scope|::GraphMachine = graph.rows[source];
                             let site: u64 = row.first_call +| ordinal;
                             let covered: bool8 = !runtime && ordinal < row.call_count && site < graph.progress.length && graph.progress[site];
-                            transition load_machine_into(summary, target, callee) && callee.body.ok && (!recursive || !row.decl.envelope_terminates || covered)
-                                    && callee.first_parameter <= params.length && |scalar|::call_at(
+                            let callee_ready: bool8 = match target == loaded_callee {
+                                true -> true,
+                                false -> load_machine_into(summary, target, callee)
+                            };
+                            transition callee_ready && callee.body.ok && (!recursive || !row.decl.envelope_terminates || covered) && callee.first_parameter <= params.length
+                                    && |scalar|::call_at(
                                     bytes,
                                     @caller.body,
                                     @callee.body,
@@ -961,7 +1341,7 @@ machine check_calls(
                                     operation.record_arguments,
                                     callee.body.origins
                                 ) && |inputs|::link_loans(
-                                    @mutable links.loans,
+                                    loans,
                                     @summary.blocks.records,
                                     caller.body.layout.parameters.span,
                                     operation.record_arguments,
@@ -995,14 +1375,17 @@ machine check_calls(
                                         operation_index,
                                         recursive,
                                         target,
-                                        @links.wrappers[..],
-                                        @mutable links.saved,
+                                        wrappers,
+                                        saved,
                                         operation
                                     );
-                                    check_calls(
+                                    check_calls_slices(
                                         bytes,
                                         graph,
-                                        links,
+                                        loans,
+                                        wrappers,
+                                        saved,
+                                        visits,
                                         summary,
                                         params,
                                         caller_params,
@@ -1010,6 +1393,7 @@ machine check_calls(
                                         arguments,
                                         caller,
                                         callee,
+                                        target,
                                         resolved,
                                         operation_index + 1,
                                         match runtime {
@@ -1281,10 +1665,16 @@ data CallLinks {
     components: |components|::CallComponents;
 }
 
-machine call_rows(
+machine call_rows_slices(
     graph: @|scope|::ScalarGraph,
     summary: @ScalarProgram,
-    links: @mutable CallLinks,
+    heads: @[u64],
+    folded_by: @mutable [u64],
+    formals: @[|callbacks|::Formal],
+    visits: @mutable [|components|::Visit],
+    open: @mutable [u64],
+    discovered: @mutable u64,
+    open_count: @mutable u64,
     ops: @mutable [|scalar|::ScalarOperation],
     descriptors: @[|callables|::MachineDescriptorRow],
     index: u64
@@ -1292,21 +1682,21 @@ machine call_rows(
     requires index <= |catalog|::MAX_MACHINES
     terminates by |catalog|::MAX_MACHINES - index {
     transition {
-        index == graph.count -> |components|::find(@mutable links.components, graph, summary, @links.heads[..], @ops[..]),
-        index >= |catalog|::MAX_MACHINES || index >= summary.machines.length -> false,
+        index == graph.count -> |components|::find_in_slices(visits, open, discovered, open_count, graph, summary, heads, @ops[..]),
+        index >= |catalog|::MAX_MACHINES || index >= summary.machines.length || index >= formals.length -> false,
         _ -> {
             let row: |scope|::GraphMachine = graph.rows[index];
             let row_body: MachineSummary = summary.machines[index];
             let first: u64 = summary.machines[index].first_operation;
             transition first <= ops.length && row_body.body.operation_count <= ops.length - first && (row_body.body.tail_count == 0 || folded(
                     graph,
-                    @links.heads[..],
-                    @mutable links.folded_by[..],
+                    heads,
+                    folded_by,
                     index + 1,
                     row_body.body.first_block,
                     row_body.body.block_count
-                )) && calls(graph, links.formals[index], @row, @mutable ops[first..first + row_body.body.operation_count], descriptors, 0, 0) {
-                true -> call_rows(graph, summary, links, ops, descriptors, index + 1),
+                )) && calls(graph, formals[index], @row, @mutable ops[first..first + row_body.body.operation_count], descriptors, 0, 0) {
+                true -> call_rows_slices(graph, summary, heads, folded_by, formals, visits, open, discovered, open_count, ops, descriptors, index + 1),
                 _ -> false
             }
         }

@@ -641,10 +641,32 @@ public machine validate_attached_publication(
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables
 ) -> bool8 {
-    mutable entry: [u32; 256];
-    mutable calling: [u32; |catalog|::MAX_CALLING_POLICY_REQUESTS];
-    mutable known: [u64; |catalog|::MAX_MACHINES];
-    validate_attached_publication_with_scratch(metadata, counts, tables, @mutable entry[..], @mutable calling[..], @mutable known[..])
+    transition counts.machine_count <= 512u64 {
+        true -> validate_attached_publication_small(metadata, counts, tables),
+        false -> validate_attached_publication_large(metadata, counts, tables)
+    }
+
+    machine validate_attached_publication_small(
+        metadata: @|publication|::PublishedEntryMetadata,
+        counts: @|catalog|::ModuleSectionCounts,
+        tables: @|catalog|::ModuleCatalogTables
+    ) -> bool8 {
+        mutable entry: [u32; 256];
+        mutable calling: [u32; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+        mutable known: [u64; 512];
+        validate_attached_publication_with_scratch(metadata, counts, tables, @mutable entry[..], @mutable calling[..], @mutable known[..])
+    }
+
+    machine validate_attached_publication_large(
+        metadata: @|publication|::PublishedEntryMetadata,
+        counts: @|catalog|::ModuleSectionCounts,
+        tables: @|catalog|::ModuleCatalogTables
+    ) -> bool8 {
+        mutable entry: [u32; 256];
+        mutable calling: [u32; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+        mutable known: [u64; |catalog|::MAX_MACHINES];
+        validate_attached_publication_with_scratch(metadata, counts, tables, @mutable entry[..], @mutable calling[..], @mutable known[..])
+    }
 }
 
 // Bounds-checked lookup into the live identity slot table populated by `read`.

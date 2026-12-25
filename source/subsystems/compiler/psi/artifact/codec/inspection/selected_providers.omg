@@ -555,12 +555,25 @@ machine unconditional_mask(
     start: u64
 ) -> u8 {
     mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: start };
-    mutable empty: |locals|::Locals;
-    mutable predicates: |routes|::RoutePredicates;
-    let mask: u8 = |routes|::read(bytes, @mutable cursor_position, @empty, @mutable predicates);
-    match |routes|::unconditional(predicates) {
-        true -> mask,
-        false -> 255
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable cursor_position);
+    transition {
+        !count.ok -> 255u8,
+        count.value == 0u32 -> 0u8,
+        _ -> unconditional_mask_nonempty(bytes, start)
+    }
+
+    machine unconditional_mask_nonempty(
+        bytes: @[u8],
+        start: u64
+    ) -> u8 {
+        mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: start };
+        mutable empty: |locals|::Locals;
+        mutable predicates: |routes|::RoutePredicates;
+        let mask: u8 = |routes|::read(bytes, @mutable cursor_position, @empty, @mutable predicates);
+        match |routes|::unconditional(predicates) {
+            true -> mask,
+            false -> 255
+        }
     }
 }
 

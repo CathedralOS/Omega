@@ -56,20 +56,32 @@ public machine matching(
         known.valid && check_result && !|scalar|::matches_result(table, @body.result_bound, prior, id, known) -> |ranges|::ScalarInterval { .. },
         known.valid || id == 0 || table.param_count == 0 -> known,
         body.first_block > table.rows.length || body.block_count > table.rows.length - body.first_block -> known,
-        _ -> {
-            let blocks: @[|scalar|::ScalarBlock] = @table.rows[body.first_block..body.first_block + body.block_count];
-            mutable pending: RangeInputs;
-            // A repeated formal on an acyclic graph is a shared input.
-            // On a loop it could denote an unproved recurrence.
-            pending.check_result = check_result;
-            pending.forward = !body.cyclic;
-            pending.ids[0] = id;
-            pending.count = 1;
-            transition resolve(body, table, blocks, arguments, params, prior, @mutable pending, 0) {
-                true -> pending.bounds,
-                false -> known
-            }
-        }
+        _ -> matching_pending(body, table, arguments, params, prior, id, check_result, known)
+    }
+}
+
+machine matching_pending(
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    arguments: @[u64],
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    id: u64,
+    check_result: bool8,
+    known: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval
+    requires body.first_block <= table.rows.length && body.block_count <= table.rows.length - body.first_block {
+    let blocks: @[|scalar|::ScalarBlock] = @table.rows[body.first_block..body.first_block + body.block_count];
+    mutable pending: RangeInputs;
+    // A repeated formal on an acyclic graph is a shared input.
+    // On a loop it could denote an unproved recurrence.
+    pending.check_result = check_result;
+    pending.forward = !body.cyclic;
+    pending.ids[0] = id;
+    pending.count = 1;
+    transition resolve(body, table, blocks, arguments, params, prior, @mutable pending, 0) {
+        true -> pending.bounds,
+        false -> known
     }
 
     machine resolve(

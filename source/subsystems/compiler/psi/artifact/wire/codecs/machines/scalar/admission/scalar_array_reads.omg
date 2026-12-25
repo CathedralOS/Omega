@@ -13,6 +13,68 @@ public data StorageDefinitions {
     storage: [bool8; |sets|::CAPACITY];
 }
 
+public machine reset_storage_definitions_prefix(
+    definitions: @mutable StorageDefinitions,
+    count: u64
+) {
+    let limit: u64 = match count <= definitions.blocks.length {
+        true -> count,
+        false -> definitions.blocks.length
+    };
+    clear_prefix(definitions, 0u64, limit);
+
+    machine clear_prefix(
+        definitions: @mutable StorageDefinitions,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= definitions.
+        blocks.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                definitions.blocks[index] = 0u64;
+                definitions.storage[index] = false;
+                clear_prefix(definitions, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine copy_frame_required_prefix(
+    source: @[bool8],
+    destination: @mutable [bool8],
+    count: u64
+) {
+    let limit: u64 = match count <= source.length && count <= destination.length {
+        true -> count,
+        false ->
+            match source.length <= destination.length {
+                true -> source.length,
+                false -> destination.length
+            }
+    };
+    copy_step(source, destination, 0u64, limit);
+
+    machine copy_step(
+        source: @[bool8],
+        destination: @mutable [bool8],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= source.length && limit <= destination.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                destination[index] = source[index];
+                copy_step(source, destination, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
 // Incoming arrays dominate the body. Local reads and call operands must
 // be dominated by the constructor, including across sibling blocks.
 machine array_use(

@@ -223,6 +223,43 @@ public machine read_operands(
     entry: bool8
 ) -> bool8 {
     locals.retire = |sets|::PlaceSet { .. };
+    match locals.vacant == 0 && locals.discard == 0 && ((operation.kind >= |scalar|::INTEGER_CONSTANT && operation.kind <= |scalar|::INTEGER_WIDEN)
+            || operation.kind == |structural|::OP_TRAPPING_INTEGER || |leaf_checks|::native_checked_integer(operation.kind)) {
+        true -> operands(bytes, cursor_position, operation),
+        false ->
+            read_non_leaf_operands(
+                bytes,
+                cursor_position,
+                routes,
+                runtime_indices,
+                record_results,
+                operation,
+                site,
+                records,
+                arguments,
+                locals,
+                produced,
+                layout,
+                entry
+            )
+    }
+}
+
+machine read_non_leaf_operands(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    routes: @mutable |crash_routes|::RoutePool,
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    record_results: @mutable |scalar|::RecordResultPool,
+    operation: @mutable |scalar|::ScalarOperation,
+    site: |scalar|::CallSite,
+    records: @mutable |inputs|::Table,
+    arguments: @mutable [u64],
+    locals: @mutable |local_records|::Locals,
+    produced: @|result_wire|::DecodeOperationResult,
+    layout: @mutable |scalar|::FieldLayout,
+    entry: bool8
+) -> bool8 {
     transition {
         locals.vacant != 0 && operation.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
         locals.discard != 0 -> false,
@@ -284,7 +321,7 @@ public machine read_operands(
                                             let idx_val: u64 = store.path.segments[last_idx].u64_a;
                                             let obl_id: u64 = store.path.segments[last_idx].u64_b;
                                             operation.constant = elem_width;
-                                            operation.constant_high = replaced.first;
+                                            operation.constant_high = 0;
                                             let rt_index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
                                                 value: idx_val,
                                                 obligation: obl_id,
@@ -545,7 +582,7 @@ public machine read_operands(
                     operation.right = source_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, operation.id, locals);
                     transition {
-                        runtime_view_copy -> {
+                        runtime_view_copy && source_id > 0 && source_id <= locals.slots.length -> {
                             let src_home: |local_records|::Place = locals.slots[source_id - 1];
                             let idx_val: u64 = path.segments[0].u64_a;
                             let obl_id: u64 = path.segments[0].u64_b;
@@ -563,7 +600,7 @@ public machine read_operands(
                                 && home.storage != 0 && home.storage == src_home.element_storage && home.count == src_home.view_field_count && home.count > 0
                                 && |byte_views|::view_copy_fields_match(locals, layout, src_home, operation.left, 0)
                         },
-                        runtime_array_copy -> {
+                        runtime_array_copy && source_id > 0 && source_id <= locals.slots.length -> {
                             let src_home: |local_records|::Place = locals.slots[source_id - 1];
                             let fields: |inputs|::RecordResult = |field_layout|::record_result(layout, operation.left, operation.left, home);
                             let idx_val: u64 = path.segments[0].u64_a;
@@ -600,7 +637,7 @@ public machine read_operands(
                             let idx_val: u64 = path.segments[last_idx].u64_a;
                             let obl_id: u64 = path.segments[last_idx].u64_b;
                             operation.constant = fields.count;
-                            operation.constant_high = member.first;
+                            operation.constant_high = 0;
                             |scalar|::alloc_runtime_index(
                                 runtime_indices,
                                 @mutable operation.runtime_index_slot,

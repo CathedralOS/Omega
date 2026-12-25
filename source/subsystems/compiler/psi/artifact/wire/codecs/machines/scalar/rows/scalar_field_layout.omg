@@ -2,8 +2,89 @@ use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as local_records;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use codecs/machines/scalar_machine_body.omg as scalar;
+
+// Reset only the active place/field/domain prefixes of a reused FieldLayout
+// instead of zeroing all 117,856 bytes on every machine body.
+public machine reset_field_layout_prefix(
+    layout: @mutable |scalar|::FieldLayout
+) {
+    let place_limit: u64 = match layout.place_count <= layout.first.length {
+        true -> layout.place_count,
+        false -> layout.first.length
+    };
+    let field_limit: u64 = match layout.field_count <= layout.fields.length {
+        true -> layout.field_count,
+        false -> layout.fields.length
+    };
+    let domain_limit: u64 = match layout.domains.count <= layout.domains.rows.length {
+        true -> layout.domains.count,
+        false -> layout.domains.rows.length
+    };
+    clear_places(layout, 0u64, place_limit);
+    clear_fields(layout, 0u64, field_limit);
+    clear_domains(@mutable layout.domains.rows[..domain_limit], 0u64);
+    layout.place_count = 0u64;
+    layout.field_count = 0u64;
+    layout.domains.count = 0u64;
+    layout.parameters = |inputs|::Formals { .. };
+    layout.byte_views = |sets|::PlaceSet { .. };
+
+    machine clear_places(
+        layout: @mutable |scalar|::FieldLayout,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= layout.first.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                layout.first[index] = 0u16;
+                layout.array_elements[index] = |scalar|::unknown_type();
+                layout.frame_required[index] = false;
+                layout.place_requirements[index] = |inputs|::RequirementSpan { .. };
+                clear_places(layout, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_fields(
+        layout: @mutable |scalar|::FieldLayout,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= layout.fields.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                layout.fields[index] = |scalar|::unknown_type();
+                layout.field_keys[index] = |local_records|::FieldKey { .. };
+                layout.field_cases[index] = 0u64;
+                layout.element_sources[index] = 0u16;
+                clear_fields(layout, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_domains(
+        rows: @mutable [|local_records|::Domain],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
+            true -> {
+                rows[index] = |local_records|::Domain { .. };
+                clear_domains(rows, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
 
 // Place IDs and flattened scalar fields have independent capacities.
 // A single record can consume more fields than there are local places.
@@ -303,6 +384,67 @@ machine field_result(
                     false -> false
                 }
             }
+        }
+    }
+}
+
+public machine diverging_record_result(
+    locals: @|local_records|::Locals,
+    layout: @mutable |scalar|::FieldLayout,
+    place: u64,
+    home: |local_records|::Place
+) -> |inputs|::RecordResult {
+    let invalid: |inputs|::RecordResult = |inputs|::RecordResult { .. };
+    let first: u64 = layout.field_count;
+    transition {
+        home.storage == 0 || home.count == 0 || first >= layout.fields.length || home.count > layout.fields.length - first -> invalid,
+        home.element.tag != 0 -> {
+            let scalar: |scalar|::ScalarType = |scalar|::admitted_type(home.element);
+            fill_diverging(@mutable layout.fields[first..first + home.count], scalar, 0u64);
+            layout.field_count = first + home.count;
+            mutable leaves: |local_records|::Place = home;
+            leaves.first = first;
+            field_result(layout, place, leaves)
+        },
+        home.first > locals.scalars.length || home.count > locals.scalars.length - home.first -> invalid,
+        _ -> {
+            copy_diverging(@locals.scalars[home.first..home.first + home.count], @mutable layout.fields[first..first + home.count], 0u64);
+            layout.field_count = first + home.count;
+            mutable leaves: |local_records|::Place = home;
+            leaves.first = first;
+            field_result(layout, place, leaves)
+        }
+    }
+
+    machine fill_diverging(
+        fields: @mutable [|scalar|::ScalarType],
+        scalar: |scalar|::ScalarType,
+        index: u64
+    )
+        requires index <= fields.length
+        terminates by fields.length - index {
+        transition index < fields.length {
+            true -> {
+                fields[index] = scalar;
+                fill_diverging(fields, scalar, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine copy_diverging(
+        source: @[|places|::ScalarTypeWire],
+        fields: @mutable [|scalar|::ScalarType],
+        index: u64
+    )
+        requires index <= fields.length && source.length == fields.length
+        terminates by fields.length - index {
+        transition index < fields.length {
+            true -> {
+                fields[index] = |scalar|::admitted_type(source[index]);
+                copy_diverging(source, fields, index + 1u64)
+            },
+            false -> {}
         }
     }
 }

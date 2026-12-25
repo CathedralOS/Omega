@@ -59,15 +59,25 @@ public machine resolve(
         graph.count != summary.count || graph.count > graph.rows.length || graph.count > summary.machines.length || graph.count > formals.length -> false,
         !has_inputs(graph, graph.count) -> true,
         graph.count > |reach|::MAX_MASK_MACHINES -> false,
-        _ -> {
-            let root: u64 = |scope|::machine_index(graph, summary.contract.entry);
-            mutable sites: Sites;
-            transition {
-                root >= graph.count || !gather(graph, summary, params, ops, arguments, descriptors, formals, @mutable sites, 0) -> false,
-                sites.count > sites.rows.length -> false,
-                _ -> solve(graph, @sites.rows[..sites.count], root, formals)
-            }
-        }
+        _ -> resolve_active(graph, summary, params, ops, arguments, descriptors, formals)
+    }
+}
+
+machine resolve_active(
+    graph: @|scope|::ScalarGraph,
+    summary: @|program|::ScalarProgram,
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    descriptors: @[|callables|::MachineDescriptorRow],
+    formals: @mutable [Formal]
+) -> bool8 {
+    let root: u64 = |scope|::machine_index(graph, summary.contract.entry);
+    mutable sites: Sites;
+    transition {
+        root >= graph.count || !gather(graph, summary, params, ops, arguments, descriptors, formals, @mutable sites, 0) -> false,
+        sites.count > sites.rows.length -> false,
+        _ -> solve(graph, @sites.rows[..sites.count], root, formals)
     }
 }
 
@@ -215,24 +225,58 @@ machine solve(
     root: u64,
     formals: @mutable [Formal]
 ) -> bool8 {
-    mutable selected: [u64; |scalar|::MAX_CALL_SITES];
-    mutable unresolved: [bool8; |scalar|::MAX_CALL_SITES];
-    mutable descriptors: [u64; |reach|::MAX_MASK_MACHINES];
-    mutable inputs: [u64; |reach|::MAX_MASK_MACHINES];
-    mutable active: [bool8; |reach|::MAX_MASK_MACHINES];
-    mutable ceilings: [bool8; |reach|::MAX_MASK_MACHINES];
-    let solved: |reach|::ReachSolveResult = |reach|::solve_reachable_callables_into(
-        graph.count,
-        sites,
-        |reach|::bit_u64(root),
-        @mutable selected[..],
-        @mutable unresolved[..],
-        @mutable descriptors[..],
-        @mutable inputs[..],
-        @mutable active[..],
-        @mutable ceilings[..]
-    );
-    solved.ok && bind(graph, formals, @descriptors[..], @inputs[..], @ceilings[..], graph.count)
+    transition sites.length <= 512u64 {
+        true -> solve_small(graph, sites, root, formals),
+        false -> solve_large(graph, sites, root, formals)
+    }
+
+    machine solve_small(
+        graph: @|scope|::ScalarGraph,
+        sites: @[|reach|::CallSiteDesc],
+        root: u64,
+        formals: @mutable [Formal]
+    ) -> bool8 {
+        mutable selected: [u64; 512];
+        mutable unresolved: [bool8; 512];
+        solve_with_scratch(graph, sites, root, formals, @mutable selected[..], @mutable unresolved[..])
+    }
+
+    machine solve_large(
+        graph: @|scope|::ScalarGraph,
+        sites: @[|reach|::CallSiteDesc],
+        root: u64,
+        formals: @mutable [Formal]
+    ) -> bool8 {
+        mutable selected: [u64; |scalar|::MAX_CALL_SITES];
+        mutable unresolved: [bool8; |scalar|::MAX_CALL_SITES];
+        solve_with_scratch(graph, sites, root, formals, @mutable selected[..], @mutable unresolved[..])
+    }
+
+    machine solve_with_scratch(
+        graph: @|scope|::ScalarGraph,
+        sites: @[|reach|::CallSiteDesc],
+        root: u64,
+        formals: @mutable [Formal],
+        selected: @mutable [u64],
+        unresolved: @mutable [bool8]
+    ) -> bool8 {
+        mutable descriptors: [u64; |reach|::MAX_MASK_MACHINES];
+        mutable inputs: [u64; |reach|::MAX_MASK_MACHINES];
+        mutable active: [bool8; |reach|::MAX_MASK_MACHINES];
+        mutable ceilings: [bool8; |reach|::MAX_MASK_MACHINES];
+        let solved: |reach|::ReachSolveResult = |reach|::solve_reachable_callables_into(
+            graph.count,
+            sites,
+            |reach|::bit_u64(root),
+            selected,
+            unresolved,
+            @mutable descriptors[..],
+            @mutable inputs[..],
+            @mutable active[..],
+            @mutable ceilings[..]
+        );
+        solved.ok && bind(graph, formals, @descriptors[..], @inputs[..], @ceilings[..], graph.count)
+    }
 }
 
 machine bind(

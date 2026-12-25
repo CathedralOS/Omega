@@ -12,6 +12,16 @@ data BlockGraph {
     reached: [bool8; |scalar|::MAX_BLOCKS];
 }
 
+data TinyBlockGraph {
+    root: u64;
+    used: u64;
+    offsets: [u64; 65];
+    targets: [u64; 128];
+    order: [u64; 64];
+    stack: [u64; 64];
+    reached: [bool8; 64];
+}
+
 data SmallBlockGraph {
     root: u64;
     used: u64;
@@ -440,8 +450,236 @@ public machine prepare_flow(
                 false -> false
             }
         },
+        count <= 64u64 -> prepare_flow_tiny(table, body, base, count),
         count <= |scalar|::MAX_BLOCKS_PER_MACHINE -> prepare_flow_small(table, body, base, count),
         _ -> prepare_flow_large(table, body)
+    }
+}
+
+machine analyze_tiny_into(
+    table: @|scalar|::ScalarBlocks,
+    first_block: u64,
+    block_count: u64,
+    entry_block: u64,
+    declared_must_crash: bool8,
+    crash_mask: u8,
+    walk: @mutable TinyBlockGraph
+) -> SmallFlowStatus
+    requires block_count > 0 && block_count <= 64u64 && first_block < |scalar|::MAX_BLOCKS && block_count <= |scalar|::MAX_BLOCKS - first_block {
+    let invalid: SmallFlowStatus = SmallFlowStatus::Done { flow: |scalar|::ControlFlow { valid: false, cyclic: false } };
+    let root: u64 = find_block_slot(table, first_block, block_count, entry_block, block_count);
+    walk.used = 0;
+    walk.offsets[0] = 0;
+    transition {
+        root >= |scalar|::MAX_BLOCKS || root < first_block || table.rows[root].param_count != 0 || table.transfers[root].parameters.count != 0 -> invalid,
+        _ -> {
+            let row_status: u8 = fill_rows_tiny(table, first_block, block_count, declared_must_crash, crash_mask, walk, 0);
+            transition {
+                row_status == 2u8 -> SmallFlowStatus::Overflow,
+                row_status != 0u8 || walk.used > walk.targets.length -> invalid,
+                _ -> {
+                    walk.root = root - first_block;
+                    mutable marks: [u8; 64];
+                    mutable cursors: [u64; 64];
+                    let order: |graph|::PostorderCycleResult = |graph|::csr_postorder_and_cycle_check(
+                        @walk.offsets[..],
+                        @walk.targets[..],
+                        block_count,
+                        walk.used,
+                        walk.root,
+                        @mutable marks[..],
+                        @mutable walk.stack[..],
+                        @mutable cursors[..],
+                        @mutable walk.order[..]
+                    );
+                    SmallFlowStatus::Done {
+                        flow: |scalar|::ControlFlow {
+                            valid: order.finished_count == block_count && !(declared_must_crash && order.has_back_edge),
+                            cyclic: order.has_back_edge
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_rows_tiny(
+        table: @|scalar|::ScalarBlocks,
+        first_block: u64,
+        block_count: u64,
+        declared_must_crash: bool8,
+        crash_mask: u8,
+        walk: @mutable TinyBlockGraph,
+        index: u64
+    ) -> u8
+        requires index <= block_count && block_count <= 64u64 && first_block < |scalar|::MAX_BLOCKS && block_count <= |scalar|::MAX_BLOCKS - first_block
+        terminates by block_count - index {
+        transition {
+            index == block_count -> 0u8,
+            _ -> {
+                let row: |scalar|::ScalarBlock = table.rows[first_block + index];
+                let status: u8 = match row.exit {
+                    |scalar|::ScalarExit::Jump { successor } -> push_edge_tiny(table, first_block, block_count, walk, successor.target),
+                    |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } -> {
+                        let first_st: u8 = push_edge_tiny(table, first_block, block_count, walk, when_true.target);
+                        match first_st == 0u8 {
+                            true -> push_edge_tiny(table, first_block, block_count, walk, when_false.target),
+                            false -> first_st
+                        }
+                    },
+                    |scalar|::ScalarExit::StructuralCase { dispatch } ->
+                        push_case_edges_tiny(table, first_block, block_count, walk, dispatch.first, dispatch.count),
+                    |scalar|::ScalarExit::ExternalCompletion { .. } -> 0u8,
+                    |scalar|::ScalarExit::Crash { cause,.. } ->
+                        match !declared_must_crash || |crash_guards|::declared_crash(crash_mask, cause) {
+                            true -> 0u8,
+                            false -> 1u8
+                        },
+                    _ ->
+                        match !declared_must_crash {
+                            true -> 0u8,
+                            false -> 1u8
+                        }
+                };
+                transition status == 0u8 {
+                    true -> {
+                        walk.offsets[index + 1] = walk.used;
+                        fill_rows_tiny(table, first_block, block_count, declared_must_crash, crash_mask, walk, index + 1)
+                    },
+                    false -> status
+                }
+            }
+        }
+    }
+
+    machine push_case_edges_tiny(
+        table: @|scalar|::ScalarBlocks,
+        first_block: u64,
+        block_count: u64,
+        walk: @mutable TinyBlockGraph,
+        first: u64,
+        remaining: u64
+    ) -> u8
+        requires block_count <= 64u64 && first_block < |scalar|::MAX_BLOCKS && block_count <= |scalar|::MAX_BLOCKS - first_block
+        terminates by remaining {
+        transition {
+            remaining == 0 -> 0u8,
+            first >= table.cases.count || first >= table.cases.arms.length -> 1u8,
+            _ -> {
+                let status: u8 = push_edge_tiny(table, first_block, block_count, walk, table.cases.arms[first].target);
+                match status == 0u8 {
+                    true -> push_case_edges_tiny(table, first_block, block_count, walk, first + 1, remaining - 1),
+                    false -> status
+                }
+            }
+        }
+    }
+
+    machine push_edge_tiny(
+        table: @|scalar|::ScalarBlocks,
+        first_block: u64,
+        block_count: u64,
+        walk: @mutable TinyBlockGraph,
+        target: u64
+    ) -> u8
+        requires block_count <= 64u64 && first_block < |scalar|::MAX_BLOCKS && block_count <= |scalar|::MAX_BLOCKS - first_block {
+        let index: u64 = find_block_slot(table, first_block, block_count, target, block_count);
+        let position: u64 = walk.used;
+        transition {
+            index < first_block || index >= |scalar|::MAX_BLOCKS -> 1u8,
+            position >= walk.targets.length -> 2u8,
+            _ -> {
+                walk.targets[position] = index - first_block;
+                walk.used = position + 1;
+                0u8
+            }
+        }
+    }
+}
+
+machine prepare_flow_tiny(
+    table: @mutable |scalar|::ScalarBlocks,
+    body: @mutable |scalar|::ScalarBodyResult,
+    base: u64,
+    count: u64
+) -> bool8
+    requires count > 0 && count <= 64u64 && base < |scalar|::MAX_BLOCKS && count <= |scalar|::MAX_BLOCKS - base {
+    match body.declared_must_crash && body.crash_mask != |scalar|::CRASH_MASK_TRAP && body.crash_mask != |scalar|::CRASH_MASK_ABORT {
+        true -> {
+            body.cyclic = false;
+            false
+        },
+        false -> {
+            mutable walk: TinyBlockGraph;
+            match analyze_tiny_into(table, base, count, body.entry_block, body.declared_must_crash, body.crash_mask, @mutable walk) {
+                SmallFlowStatus::Overflow -> prepare_flow_small(table, body, base, count),
+                SmallFlowStatus::Done { flow } -> {
+                    body.cyclic = flow.cyclic;
+                    transition flow.valid && walk.root < count {
+                        true -> {
+                            table.parents[base + walk.root] = |scalar|::MAX_BLOCKS;
+                            candidates_tiny(@mutable walk, @mutable table.parents[base..base + count], base, count)
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine candidates_tiny(
+        walk: @mutable TinyBlockGraph,
+        parents: @mutable [u64],
+        base: u64,
+        remaining: u64
+    ) -> bool8
+        requires parents.length <= 64u64 && remaining <= parents.length && base < |scalar|::MAX_BLOCKS
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let slot: u64 = walk.order[remaining - 1];
+                _ = |graph|::csr_reachable_avoiding(
+                    @walk.offsets[..],
+                    @walk.targets[..],
+                    parents.length,
+                    walk.root,
+                    slot,
+                    @mutable walk.reached[..],
+                    @mutable walk.stack[..]
+                );
+                transition slot < parents.length && slot < |scalar|::MAX_BLOCKS {
+                    true -> {
+                        assign_tiny(parents, @walk.reached[..], base, slot, 0);
+                        candidates_tiny(walk, parents, base, remaining - 1)
+                    },
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine assign_tiny(
+        parents: @mutable [u64],
+        reached: @[bool8],
+        base: u64,
+        slot: u64,
+        index: u64
+    )
+        requires index <= parents.length && parents.length <= reached.length && base < |scalar|::MAX_BLOCKS && slot < |scalar|::MAX_BLOCKS
+        terminates by parents.length - index {
+        transition index < parents.length {
+            true -> {
+                match index != slot && !reached[index] {
+                    true -> {
+                        parents[index] = base + slot;
+                    },
+                    false -> {}
+                };
+                assign_tiny(parents, reached, base, slot, index + 1)
+            },
+            false -> {}
+        }
     }
 }
 

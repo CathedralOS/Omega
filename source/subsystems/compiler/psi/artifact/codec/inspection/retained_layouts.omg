@@ -129,12 +129,11 @@ public machine compact_body(
 }
 
 // Write retained scalar metadata into a caller-owned `ScalarBodyResult`
-// without copying `FieldLayout` (117,856 B) by value. The caller restores
-// `out.layout` directly via `restore(tables, @body.layout, @mutable out.layout)`.
-public machine expand_body_into(
+// without copying `FieldLayout` (117,856 B) or `Conditions` by value.
+// The caller restores `out.layout`, `out.requirements`, and
+// `out.result_bound.exit_conditions` directly in place.
+public machine expand_body_meta_into(
     body: @Body,
-    requirements: |conditions|::Conditions,
-    exits: |conditions|::Conditions,
     out: @mutable |scalar|::ScalarBodyResult
 ) {
     out.semantic_declaration = body.semantic_declaration;
@@ -171,18 +170,28 @@ public machine expand_body_into(
     out.block_count = body.block_count;
     out.site_count = body.site_count;
     out.result = body.result;
-    out.requirements = requirements;
     out.first_call_obligation = body.first_call_obligation;
     out.last_call_obligation = body.last_call_obligation;
-    out.result_bound = |scalar|::ResultBound {
-        exit_conditions: exits,
-        fields: body.result_bound.fields,
-        choices: body.result_bound.choices,
-        expression: body.result_bound.expression,
-        present: body.result_bound.present,
-        count: body.result_bound.count,
-        range: body.result_bound.range
-    };
+    out.result_bound.fields = body.result_bound.fields;
+    out.result_bound.choices = body.result_bound.choices;
+    out.result_bound.expression = body.result_bound.expression;
+    out.result_bound.present = body.result_bound.present;
+    out.result_bound.count = body.result_bound.count;
+    out.result_bound.range = body.result_bound.range;
+}
+
+// Write retained scalar metadata into a caller-owned `ScalarBodyResult`
+// without copying `FieldLayout` (117,856 B) by value. The caller restores
+// `out.layout` directly via `restore(tables, @body.layout, @mutable out.layout)`.
+public machine expand_body_into(
+    body: @Body,
+    requirements: |conditions|::Conditions,
+    exits: |conditions|::Conditions,
+    out: @mutable |scalar|::ScalarBodyResult
+) {
+    expand_body_meta_into(body, out);
+    out.requirements = requirements;
+    out.result_bound.exit_conditions = exits;
 }
 
 public machine expand_body(

@@ -167,7 +167,7 @@ public machine normal_clauses(
     transition {
         count == 0 -> true,
         body.record_result.reference -> false,
-        body.record_result.storage != 0 -> {
+        body.record_result.storage != 0 && !body.declared_must_crash -> {
             let start: u64 = cursor_position.offset;
             |range_evidence|::local_ranges(bytes, body, table, arguments, params, @ops[..], 0);
             structural_returns(bytes, cursor_position, locals, table, arguments, params, ops, body, start, 0, false)

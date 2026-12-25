@@ -48,6 +48,81 @@ public data DescriptorSpan [copy] {
     end: u64;
 }
 
+public data MachineSyncSummary [copy] {
+    rows: u64;
+    obligations: u64;
+    boundary_calls: u64;
+    boundary_exits: u64;
+    call_machine_count: u64;
+    has_slots: bool8;
+    has_external_completion: bool8;
+    populated: bool8;
+}
+
+public machine record_sync_op_tag(
+    sync: @mutable MachineSyncSummary,
+    op_tag: u8,
+    cross_present: bool8
+) {
+    sync.rows = sync.rows +| 1u64;
+    let is_boundary_call: bool8 = op_tag == 35u8;
+    let is_call_machine: bool8 = op_tag == 139u8;
+    let is_other_sync_op: bool8 = op_tag == 93u8 || op_tag == 131u8 || op_tag == 119u8 || op_tag == 127u8 || op_tag == 128u8 || op_tag == 129u8
+        || op_tag == 130u8 || op_tag == 36u8 || op_tag == 121u8 || op_tag == 126u8 || op_tag == 133u8 || op_tag == 134u8 || op_tag == 135u8 || op_tag == 136u8
+        || op_tag == 137u8 || op_tag == 154u8 || op_tag == 145u8 || op_tag == 158u8 || op_tag == 146u8;
+    match is_boundary_call {
+        true -> {
+            sync.obligations = sync.obligations +| 1u64;
+            sync.boundary_calls = sync.boundary_calls +| 1u64;
+            sync.has_slots = true;
+        },
+        false ->
+            match is_call_machine {
+                true -> {
+                    sync.obligations = sync.obligations +| 1u64;
+                    sync.call_machine_count = sync.call_machine_count +| 1u64;
+                },
+                false ->
+                    match is_other_sync_op {
+                        true -> {
+                            sync.obligations = sync.obligations +| 1u64;
+                        },
+                        false -> {}
+                    }
+            }
+    };
+    match cross_present {
+        true -> {
+            sync.rows = sync.rows +| 1u64;
+            sync.obligations = sync.obligations +| 1u64;
+        },
+        false -> {}
+    };
+}
+
+public machine record_sync_term_tag(
+    sync: @mutable MachineSyncSummary,
+    term_tag: u8
+) {
+    sync.populated = true;
+    sync.rows = sync.rows +| 1u64;
+    match term_tag == 17u8 {
+        true -> {
+            sync.obligations = sync.obligations +| 1u64;
+            sync.boundary_exits = sync.boundary_exits +| 1u64;
+            sync.has_slots = true;
+            sync.has_external_completion = true;
+        },
+        false ->
+            match term_tag == 21u8 {
+                true -> {
+                    sync.obligations = sync.obligations +| 1u64;
+                },
+                false -> {}
+            }
+    };
+}
+
 public data MachineBodyRow [copy] {
     selected: DescriptorSpan;
     start: u64;
@@ -63,6 +138,7 @@ public data MachineBodyRow [copy] {
     loan_completion_count: u64;
     block_count: u64;
     operation_count: u64;
+    sync: MachineSyncSummary;
 }
 
 public data MachineBodyPrefixResult [copy] {
@@ -87,7 +163,8 @@ public machine zero_machine_body_row(
         call_formation_count: 0u64,
         loan_completion_count: 0u64,
         block_count: 0u64,
-        operation_count: 0u64
+        operation_count: 0u64,
+        sync: MachineSyncSummary { .. }
     }
 }
 
@@ -202,6 +279,7 @@ public machine decode_body_with_sites(
             out_row.loan_completion_count = summary.loan_completion_count;
             out_row.block_count = summary.block_count;
             out_row.operation_count = summary.operation_count;
+            out_row.sync = summary.sync;
             |codec|::CODEC_OK
         },
         false -> {
@@ -218,6 +296,7 @@ public machine decode_body_with_sites(
             out_row.loan_completion_count = 0u64;
             out_row.block_count = 0u64;
             out_row.operation_count = 0u64;
+            out_row.sync = MachineSyncSummary { .. };
             status
         }
     }
@@ -665,21 +744,25 @@ machine sync_copy_bytes(
     )
         requires target.length == source.length && position <= source.length
         terminates by source.length - position {
-        transition {
-            source.length >= 16u64 && position <= source.length - 16u64 -> {
-                |byte_obs|::store_u64_le(target, position, |byte_obs|::load_u64_le(source, position));
-                |byte_obs|::store_u64_le(target, position + 8u64, |byte_obs|::load_u64_le(source, position + 8u64));
-                copy_words(target, source, position + 16u64)
-            },
-            source.length >= 8u64 && position <= source.length - 8u64 -> {
-                |byte_obs|::store_u64_le(target, position, |byte_obs|::load_u64_le(source, position));
-                copy_words(target, source, position + 8u64)
-            },
-            position < source.length -> {
-                target [position] = source[position];
-                copy_words(target, source, position + 1u64)
-            },
-            _ -> {}
+        transition position < source.length {
+            false -> {},
+            true -> {
+                transition {
+                    source.length >= 16u64 && position <= source.length - 16u64 -> {
+                        |byte_obs|::store_u64_le(target, position, |byte_obs|::load_u64_le(source, position));
+                        |byte_obs|::store_u64_le(target, position + 8u64, |byte_obs|::load_u64_le(source, position + 8u64));
+                        copy_words(target, source, position + 16u64)
+                    },
+                    source.length >= 8u64 && position <= source.length - 8u64 -> {
+                        |byte_obs|::store_u64_le(target, position, |byte_obs|::load_u64_le(source, position));
+                        copy_words(target, source, position + 8u64)
+                    },
+                    _ -> {
+                        target [position] = source[position];
+                        copy_words(target, source, position + 1u64)
+                    }
+                }
+            }
         }
     }
 }

@@ -616,6 +616,67 @@ machine classify_calls(
     classify_calls_with_exits(semantic, summary, tables, expected_calls, 0u64, false, review)
 }
 
+machine all_sync_populated(
+    machines: @[|catalog|::MachineEntryRow],
+    index: u64
+) -> bool8
+    requires index <= machines.length
+    terminates by machines.length - index {
+    transition index < machines.length {
+        false -> true,
+        true ->
+            match machines[index].body.sync.populated {
+                true -> all_sync_populated(machines, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine sum_machines_sync_stats(
+    machines: @[|catalog|::MachineEntryRow],
+    local_catalog: bool8,
+    state: @mutable |machine_body|::MachineSyncScanState,
+    index: u64
+)
+    requires index <= machines.length
+    terminates by machines.length - index {
+    transition index < machines.length {
+        false -> {},
+        true -> {
+            let row: |catalog|::MachineEntryRow = machines[index];
+            let sync: |machine_body|::MachineSyncSummary = row.body.sync;
+            state.rows = state.rows +| sync.rows;
+            state.obligations = state.obligations +| sync.obligations;
+            state.boundary_calls = state.boundary_calls +| sync.boundary_calls;
+            state.boundary_exits = state.boundary_exits +| sync.boundary_exits;
+            match local_catalog {
+                true -> {
+                    state.catalog_calls = state.catalog_calls +| sync.call_machine_count;
+                },
+                false -> {}
+            };
+            state.has_slots = state.has_slots || sync.has_slots;
+            state.has_external_completion = state.has_external_completion || sync.has_external_completion;
+            let has_trailing: bool8 = row.contract.published_may_suspend || row.contract.declared_must_block || row.contract.declared_must_suspend
+                || row.contract.published_may_block;
+            match has_trailing {
+                true -> {
+                    match row.contract.published_may_block && !row.contract.published_may_suspend && !row.contract.declared_must_block && !row.contract.declared_must_suspend {
+                        true -> {
+                            state.may_block_rows = state.may_block_rows +| 1u64;
+                        },
+                        false -> {}
+                    };
+                    state.rows = state.rows +| 1u64;
+                    state.obligations = state.obligations +| 1u64;
+                },
+                false -> {}
+            };
+            sum_machines_sync_stats(machines, local_catalog, state, index + 1u64)
+        }
+    }
+}
+
 machine classify_calls_with_exits(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
@@ -645,7 +706,10 @@ machine classify_calls_with_exits(
                 machines,
                 0
             );
-            |blk_w|::scan_machines_sync(semantic, machines, local, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64);
+            match all_sync_populated(machines, 0u64) {
+                true -> sum_machines_sync_stats(machines, local, @mutable stats, 0u64),
+                false -> |blk_w|::scan_machines_sync(semantic, machines, local, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64)
+            };
             let reviewed: u64 = match review {
                 CallReview::NoEffects -> 0,
                 CallReview::Direct -> stats.may_block_rows,

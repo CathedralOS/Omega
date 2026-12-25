@@ -4,6 +4,7 @@ use codecs/sections/structure/structural_catalog.omg as catalog;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/layout/place_set.omg as sets;
 use codecs/machines/scalar_machine_body.omg as body;
+use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use codecs/machines/records/field_sources.omg as sources;
 use {wire}/cursor.omg;
@@ -1012,6 +1013,216 @@ public machine test_replace_record_field_element_runtime_twins()
     |fixtures|::require_true(|homes|::replace_record_field_element_runtime(@mutable locals, 1, @path, @arg));
 }
 
+public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
+    satisfies ScalarArrayStoresTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.total = 10;
+    locals.member_count = 1;
+    locals.first_member[0] = 0;
+    locals.members[0] = |homes|::Member {
+        id: 7,
+        identity: 7,
+        storage: 20,
+        element_storage: 10,
+        first: 2,
+        width: 4,
+        next: 1,
+        array_rank: 1u8,
+        array_dims: [2u16, 0u16, 0u16, 0u16],
+        nested: true,
+        ..
+    };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 0,
+        count: 6,
+        storage: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        first: 6,
+        count: 2,
+        storage: 10,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[2] = |homes|::Place {
+        live: false,
+        producer: 32u64,
+        first: 8,
+        count: 2,
+        storage: 10,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.established = 2u64;
+    locals.roots = |sets|::set(|sets|::single(1), 2, true);
+    locals.readable_parameters = |sets|::single(1);
+    locals.writable_parameters = |sets|::single(1);
+    locals.addressed = |sets|::single(1);
+    mutable layout: |body|::FieldLayout;
+    layout.place_count = 3;
+    layout.field_count = 10;
+    layout.first[1] = 0u16;
+    layout.first[2] = 6u16;
+    layout.first[3] = 8u16;
+    layout.fields[6] = |body|::unsigned_type(64);
+    layout.fields[7] = |body|::unsigned_type(64);
+    layout.fields[8] = |body|::unsigned_type(64);
+    layout.fields[9] = |body|::unsigned_type(64);
+    mutable routes: |crash_routes|::RoutePool;
+    mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rr_pool: |body|::RecordResultPool;
+    mutable records: |inputs|::Table;
+    mutable scalar_args: [u64; 4];
+    let site: |body|::CallSite = |body|::CallSite { .. };
+    let empty_produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult { code: |results|::OK, .. };
+
+    // Wire (56B): tag(1B), dest(8B)=1, path_len(4B)=2, SEG_FIELD(1B), field(4B)=7, SEG_RUNTIME_INDEX(1B), idx(8B)=5, obl(8B)=9, field(8B)=0, src(8B)=2, ACCESS_OWNED(1B), src_path_len(4B)=0.
+    mutable replace_wire: [u8; 56];
+    replace_wire[0] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+    replace_wire[1] = 1u8;
+    replace_wire[9] = 2u8;
+    replace_wire[13] = |places|::SEG_FIELD;
+    replace_wire[14] = 7u8;
+    replace_wire[18] = |places|::SEG_RUNTIME_INDEX;
+    replace_wire[19] = 5u8;
+    replace_wire[27] = 9u8;
+    replace_wire[43] = 2u8;
+    replace_wire[51] = |tags|::ACCESS_OWNED;
+    // Positive 1: OP_STORE_STRUCTURAL_FIELD_REPLACE with [Field, RuntimeIndex] sets constant=elem_width(2), constant_high=0, rt_idx.field=first+1(3).
+    mutable cursor_pos: |cursor|::Cursor = |cursor|::Cursor { offset: 1u64 };
+    mutable replace_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 30u64,
+        kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        ..
+    };
+    |fixtures|::require_true(|body|::read_operands(
+        @replace_wire[..],
+        @mutable cursor_pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
+        @mutable replace_op,
+        site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @empty_produced,
+        @mutable layout,
+        true
+    ));
+    let replace_rt: |body|::RuntimeIndex = |body|::get_runtime_index(@rt_pool, replace_op.runtime_index_slot);
+    |fixtures|::require_true(cursor_pos.offset == replace_wire.length && replace_op.left == 1u64 && replace_op.right == 2u64);
+    |fixtures|::require_true(replace_op.constant == 2u64 && replace_op.constant_high == 0u64);
+    |fixtures|::require_true(replace_rt.field == 3u64 && replace_rt.extent == 2u64 && replace_rt.value == 5u64 && replace_rt.obligation == 9u64);
+
+    // Negative 1: mismatched element_storage on field runtime replace fails closed.
+    locals.slots[1].live = true;
+    locals.roots = |sets|::set(|sets|::single(1), 2, true);
+    locals.members[0].element_storage = 99u64;
+    cursor_pos.offset = 1u64;
+    mutable bad_replace: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 31u64,
+        kind: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        ..
+    };
+    |fixtures|::require_true(!|body|::read_operands(
+        @replace_wire[..],
+        @mutable cursor_pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
+        @mutable bad_replace,
+        site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @empty_produced,
+        @mutable layout,
+        true
+    ));
+
+    // Wire (34B) for StructuralLeafCopy: source(8B)=1, path_len(4B)=2, SEG_FIELD(1B), field(4B)=7, SEG_RUNTIME_INDEX(1B), idx(8B)=5, obl(8B)=9.
+    locals.members[0].element_storage = 10u64;
+    mutable copy_wire: [u8; 34];
+    copy_wire[0] = 1u8;
+    copy_wire[8] = 2u8;
+    copy_wire[12] = |places|::SEG_FIELD;
+    copy_wire[13] = 7u8;
+    copy_wire[17] = |places|::SEG_RUNTIME_INDEX;
+    copy_wire[18] = 5u8;
+    copy_wire[26] = 9u8;
+    let copy_produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 3u64,
+            structural_type: 10u64,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            ..
+        },
+        ..
+    };
+    // Positive 2: OP_STRUCTURAL_LEAF_COPY with [Field, RuntimeIndex] sets constant=2, constant_high=0, rt_idx.field=first+1(3).
+    cursor_pos.offset = 0u64;
+    mutable copy_op: |body|::ScalarOperation = |body|::ScalarOperation { id: 32u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
+    |fixtures|::require_true(|body|::read_operands(
+        @copy_wire[..],
+        @mutable cursor_pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
+        @mutable copy_op,
+        site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @copy_produced,
+        @mutable layout,
+        true
+    ));
+    let copy_rt: |body|::RuntimeIndex = |body|::get_runtime_index(@rt_pool, copy_op.runtime_index_slot);
+    |fixtures|::require_true(cursor_pos.offset == copy_wire.length && copy_op.left == 3u64 && copy_op.right == 1u64);
+    |fixtures|::require_true(copy_op.constant == 2u64 && copy_op.constant_high == 0u64);
+    |fixtures|::require_true(copy_rt.field == 3u64 && copy_rt.extent == 2u64 && copy_rt.value == 5u64 && copy_rt.obligation == 9u64);
+
+    // Negative 2: mismatched destination storage on field runtime copy fails closed.
+    locals.slots[2].live = false;
+    locals.slots[2].producer = 33u64;
+    locals.slots[2].storage = 77u64;
+    let bad_copy_produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 3u64,
+            structural_type: 77u64,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            ..
+        },
+        ..
+    };
+    cursor_pos.offset = 0u64;
+    mutable bad_copy: |body|::ScalarOperation = |body|::ScalarOperation { id: 33u64, kind: |structural|::OP_STRUCTURAL_LEAF_COPY, .. };
+    |fixtures|::require_true(!|body|::read_operands(
+        @copy_wire[..],
+        @mutable cursor_pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
+        @mutable bad_copy,
+        site,
+        @mutable records,
+        @mutable scalar_args[..],
+        @mutable locals,
+        @bad_copy_produced,
+        @mutable layout,
+        true
+    ));
+}
+
 public machine test_multi_segment_field_fixed_index_copy_member_twins()
     satisfies ScalarArrayStoresTests::run
     crashes? Trap {
@@ -1070,4 +1281,37 @@ public machine test_multi_segment_field_fixed_index_copy_member_twins()
     // Negative twin: out-of-bounds fixed index fails closed.
     path.segments[2].u64_a = 2;
     |fixtures|::require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+}
+
+public machine test_diverging_structural_result_flattening_twins()
+    satisfies ScalarArrayStoresTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.total = 2u64;
+    locals.scalars[0] = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
+    locals.scalars[1] = |body|::scalar_type_to_wire(|body|::unsigned_type(64));
+    mutable layout: |body|::FieldLayout;
+    layout.field_count = 0u64;
+
+    // Positive twin: diverging structural record result copies flattened fields into layout.
+    let home: |homes|::Place = |homes|::Place {
+        storage: 2u64,
+        first: 0u64,
+        count: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    let rec: |inputs|::RecordResult = |field_layout|::diverging_record_result(@locals, @mutable layout, 1u64, home);
+    |fixtures|::require_true(rec.storage == 2u64 && rec.place == 1u64 && rec.first == 0u64 && rec.count == 2u64 && !rec.reference);
+    |fixtures|::require_true(layout.field_count == 2u64 && layout.fields[0].width == 8u8 && layout.fields[1].width == 64u8);
+
+    // Negative twin 1: zero-count diverging result fails closed.
+    let empty_home: |homes|::Place = |homes|::Place { storage: 2u64, first: 0u64, count: 0u64, .. };
+    |fixtures|::require_true(|field_layout|::diverging_record_result(@locals, @mutable layout, 1u64, empty_home).storage == 0u64);
+
+    // Negative twin 2: unknown storage in describe_diverging_result fails closed.
+    mutable empty_records: [|catalog|::StructuralRow; 1];
+    mutable empty_bytes: [u8; 1];
+    mutable missing_place: |homes|::Place;
+    |fixtures|::require_true(!|homes|::describe_diverging_result(@empty_bytes[..], @empty_records[..0], 99u64, @mutable locals, @mutable missing_place));
 }

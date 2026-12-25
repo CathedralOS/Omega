@@ -818,6 +818,13 @@ machine decode_blocks_list(
         true -> block_count.status,
         false -> {
             summary.block_count = block_count.value;
+            match block_count.value == 0u64 {
+                true -> {
+                    summary.sync.rows = summary.sync.rows +| 1u64;
+                    summary.sync.obligations = summary.sync.obligations +| 1u64;
+                },
+                false -> {}
+            };
             decode_block_rows(
                 reader,
                 bytes,
@@ -956,6 +963,7 @@ machine decode_block_contents(
                         reader,
                         bytes,
                         @mutable summary.selected,
+                        @mutable summary.sync,
                         edges,
                         scope,
                         formals,
@@ -969,12 +977,20 @@ machine decode_block_contents(
                         values,
                         operation_count.value
                     );
+                    let term_offset: u64 = reader.offset;
+                    let term_tag: u8 = match term_offset < bytes.length {
+                        true -> bytes[term_offset],
+                        false -> 0u8
+                    };
                     let term_status: u8 = match ops_status == |codec|::CODEC_OK {
                         true -> |mb_term|::decode_terminator(reader, bytes, keys, sites),
                         false -> ops_status
                     };
                     match term_status == |codec|::CODEC_OK {
-                        true -> |mb_term|::decode_optional_assembly_exit(reader, bytes),
+                        true -> {
+                            |cat_root|::record_sync_term_tag(@mutable summary.sync, term_tag);
+                            |mb_term|::decode_optional_assembly_exit(reader, bytes)
+                        },
                         false -> term_status
                     }
                 }
@@ -1148,6 +1164,7 @@ machine decode_operation_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     selected: @mutable |cat_root|::DescriptorSpan,
+    sync: @mutable |cat_root|::MachineSyncSummary,
     edges: @mutable [u64],
     scope: |cat_root|::CallableScope,
     formals: @[|contracts|::CallableContractRow],
@@ -1169,6 +1186,7 @@ machine decode_operation_rows(
                 reader,
                 bytes,
                 selected,
+                sync,
                 edges,
                 scope,
                 formals,
@@ -1188,6 +1206,7 @@ machine decode_operation_rows(
                         reader,
                         bytes,
                         selected,
+                        sync,
                         edges,
                         scope,
                         formals,
@@ -1210,6 +1229,7 @@ machine decode_single_operation(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     selected: @mutable |cat_root|::DescriptorSpan,
+    sync: @mutable |cat_root|::MachineSyncSummary,
     edges: @mutable [u64],
     scope: |cat_root|::CallableScope,
     formals: @[|contracts|::CallableContractRow],
@@ -1237,6 +1257,11 @@ machine decode_single_operation(
         true -> decode_operation_result(reader, bytes, keys, sites, values, @mutable scalar_result),
         false -> contract_status
     };
+    let op_tag_offset: u64 = reader.offset;
+    let op_tag: u8 = match op_tag_offset < bytes.length {
+        true -> bytes[op_tag_offset],
+        false -> 0u8
+    };
     let kind_status: u8 = match result_status == |codec|::CODEC_OK {
         true ->
             |mb_ops|::decode_operation_kind(
@@ -1261,7 +1286,16 @@ machine decode_single_operation(
         false -> {}
     };
     match kind_status == |codec|::CODEC_OK {
-        true -> |mb_leaf|::skip_optional_id_flag(reader, bytes),
+        true -> {
+            let cross: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
+            match cross.status == |codec|::CODEC_OK {
+                true -> {
+                    |cat_root|::record_sync_op_tag(sync, op_tag, cross.present);
+                    |codec|::CODEC_OK
+                },
+                false -> cross.status
+            }
+        },
         false -> kind_status
     }
 }
