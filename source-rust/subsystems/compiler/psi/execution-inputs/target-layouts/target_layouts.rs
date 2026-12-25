@@ -349,15 +349,15 @@ fn find_unique_realization<'a>(
     }
     let strictly_sorted = realizations
         .windows(2)
-        .all(|pair| pair[0].target.as_str() < pair[1].target.as_str());
+        .all(|pair| pair[0].target.as_ref() < pair[1].target.as_ref());
     if strictly_sorted {
         return Ok(find_sorted_by(realizations, |row| {
-            row.target.as_str().cmp(target)
+            row.target.as_ref().cmp(target)
         }));
     }
     let mut matched = None;
     for row in realizations {
-        if row.target == target {
+        if row.target.as_ref() == target {
             if matched.is_some() {
                 return Err(());
             }
@@ -508,7 +508,7 @@ fn lifecycle_target_matches(
     input: &terminal_psi::TargetLayoutInput,
     target: &layout_plans::LayoutTargetFacts,
 ) -> Result<bool, &'static str> {
-    if input.target != target.profile {
+    if input.target.as_ref() != target.profile.as_str() {
         return Ok(false);
     }
     if input.pointer_size != target.pointer_size
@@ -542,7 +542,7 @@ mod tests {
             little_endian: true,
         };
         let valid = terminal_psi::TargetLayoutInput {
-            target: target.profile.clone(),
+            target: target.profile.as_str().into(),
             pointer_size: 8,
             pointer_alignment: 8,
             case_tag_size: 4,
@@ -610,7 +610,7 @@ mod tests {
         assert_eq!(
             find_unique_realization(&unsorted, "linux_arm64")
                 .unwrap()
-                .map(|r| r.target.as_str()),
+                .map(|r| r.target.as_ref()),
             Some("linux_arm64")
         );
         assert_eq!(find_unique_realization(&unsorted, "macos_arm64"), Ok(None));

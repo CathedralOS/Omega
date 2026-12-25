@@ -85,13 +85,13 @@ pub enum TerminalRootDeclaration {
     #[default]
     Missing,
     Available(CheckedMachineDeclaration),
-    Unavailable(String),
+    Unavailable(Arc<str>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TerminalRootRequest {
     pub declaration: TerminalRootDeclaration,
-    pub name: Option<String>,
+    pub name: Option<Arc<str>>,
     pub span: Option<SourceSpan>,
 }
 
@@ -150,7 +150,7 @@ impl PreparedTerminalRoots {
         self.roots.iter().map(|(_, root)| {
             let declaration = match &root.declaration {
                 TerminalRootDeclaration::Available(declaration) => declaration,
-                TerminalRootDeclaration::Unavailable(reason) => return Err(reason.clone()),
+                TerminalRootDeclaration::Unavailable(reason) => return Err(reason.to_string()),
                 TerminalRootDeclaration::Missing => {
                     return Err("selected root lost its checked declaration".into());
                 }

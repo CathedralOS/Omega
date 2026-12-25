@@ -1513,7 +1513,7 @@ mod tests {
         let inputs: Vec<_> = ["linux_x86_64", "macos_arm64"]
             .into_iter()
             .map(|target| TargetLayoutInput {
-                target: target.to_owned(),
+                target: target.into(),
                 pointer_size: 8,
                 pointer_alignment: 8,
                 case_tag_size: 8,

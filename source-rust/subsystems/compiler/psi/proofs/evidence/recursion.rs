@@ -57,7 +57,7 @@ pub struct TerminalProofRecursiveEdge {
     pub caller: ContractId,
     pub callee: ContractId,
     pub site: TerminalProofRecursiveCallSite,
-    pub strict_member_path: Vec<String>,
+    pub strict_member_path: Vec<std::sync::Arc<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

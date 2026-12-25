@@ -170,7 +170,7 @@ impl NativeLayoutCatalog {
             realization
                 .target
                 .as_ref()
-                .is_none_or(|facts| facts.target == target)
+                .is_none_or(|facts| facts.target.as_ref() == target)
         });
         let result = selected
             .next()
@@ -211,7 +211,7 @@ mod tests {
 
         let realization = NativeLayoutRealization {
             target: Some(TargetLayoutInput {
-                target: "linux_x86_64".to_owned(),
+                target: "linux_x86_64".into(),
                 pointer_size: 8,
                 pointer_alignment: 8,
                 case_tag_size: 4,

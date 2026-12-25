@@ -257,7 +257,7 @@ fn an_entryless_package_realizes_only_layouts_needed_by_the_recast() {
     let mut layouts = Vec::new();
     for application in &module.layouts.target_layout_applications {
         for plan in &application.realizations {
-            assert_eq!(plan.target, "windows_x86_64");
+            assert_eq!(plan.target.as_ref(), "windows_x86_64");
             let policy = module.identities.text(application.policy_identity).unwrap();
             let expected = match plan.storage.byte_size {
                 24 => "CAbiPolicy",

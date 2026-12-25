@@ -226,7 +226,7 @@ pub struct OutcomeSpecificEnsure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutcomeSpecificEvidence {
     pub term: EvidenceTermId,
-    pub output_field: String,
+    pub output_field: std::sync::Arc<str>,
     pub argument_subjects: Vec<OutcomeSpecificCallArgumentSubstitution>,
 }
 
@@ -236,7 +236,7 @@ pub struct OutcomeSpecificCallEvidence {
     pub position: u32,
     pub callee_obligation: ObligationId,
     pub callee_term: EvidenceTermId,
-    pub output_field: String,
+    pub output_field: std::sync::Arc<str>,
     pub callee_proposition: PropositionId,
     pub instantiated_proposition: PropositionId,
     pub output: EvidenceTermId,

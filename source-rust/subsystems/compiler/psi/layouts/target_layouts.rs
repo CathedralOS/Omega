@@ -137,7 +137,7 @@ pub struct TargetLayoutSchemaField {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetLayoutInput {
-    pub target: String,
+    pub target: std::sync::Arc<str>,
     pub pointer_size: u64,
     pub pointer_alignment: u64,
     pub case_tag_size: u64,
@@ -173,7 +173,7 @@ pub struct TargetOverlayMember {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetLayoutRealization {
     pub schema_argument: TargetLayoutSchemaArgument,
-    pub target: String,
+    pub target: std::sync::Arc<str>,
     pub pointer_size: u64,
     pub pointer_alignment: u64,
     pub case_tag_size: u64,

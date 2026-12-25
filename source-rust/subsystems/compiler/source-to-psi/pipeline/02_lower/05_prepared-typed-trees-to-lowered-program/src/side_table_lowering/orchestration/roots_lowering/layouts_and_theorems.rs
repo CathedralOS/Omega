@@ -435,8 +435,9 @@ pub(super) fn publish_layouts_and_theorems(
         let mut target_inputs = Vec::with_capacity(matching_entries.len());
         let mut realizations = Vec::with_capacity(matching_entries.len());
         for entry in &matching_entries {
+            let target: std::sync::Arc<str> = entry.target_name.as_str().into();
             target_inputs.push(terminal_psi::TargetLayoutInput {
-                target: entry.target_name.clone(),
+                target: std::sync::Arc::clone(&target),
                 pointer_size: entry.pointer_size,
                 pointer_alignment: entry.pointer_alignment,
                 case_tag_size: entry.case_tag_size,
@@ -600,7 +601,7 @@ pub(super) fn publish_layouts_and_theorems(
                     fields: schema_fields,
                     retired_field_identities: entry.retired_field_identities.clone(),
                 },
-                target: entry.target_name.clone(),
+                target,
                 pointer_size: entry.pointer_size,
                 pointer_alignment: entry.pointer_alignment,
                 case_tag_size: entry.case_tag_size,

@@ -330,7 +330,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
     let make_view_plan = |boundary, operation, execution| TerminalAccessLifecyclePlan {
         boundary,
         target: Some(terminal_psi::TargetLayoutInput {
-            target: profile.target_name().to_owned(),
+            target: profile.target_name().into(),
             pointer_size: 8,
             pointer_alignment: 8,
             case_tag_size: 4,

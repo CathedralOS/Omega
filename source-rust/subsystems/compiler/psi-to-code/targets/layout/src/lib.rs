@@ -164,7 +164,7 @@ pub fn terminal_layout_identity(
         .layout_target_facts()
         .ok_or("native layout requires a concrete target geometry")?;
     if let Some(facts) = &realization.target
-        && (facts.target != target.target_name()
+        && (facts.target.as_ref() != target.target_name()
             || facts.pointer_size != geometry.pointer_size as u64
             || facts.pointer_alignment != geometry.pointer_alignment as u64
             || facts.little_endian != target_facts.little_endian)
@@ -214,7 +214,7 @@ impl RecordStorageResolver for TerminalRecordStorage<'_> {
         let selected = application
             .realizations
             .iter()
-            .find(|row| row.target == self.target.target_name())
+            .find(|row| row.target.as_ref() == self.target.target_name())
             .ok_or(StorageGeometryError::UnresolvedLayout(record))?;
         let facts = self
             .target
