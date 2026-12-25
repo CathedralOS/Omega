@@ -3,6 +3,7 @@
 
 use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
 use access/access_fields.omg as af;
+use plan/executable_installation.omg as ei;
 use plan/plan.omg as pl;
 use plan/plan_policy.omg as pp;
 use access/resources.omg as res;
@@ -932,4 +933,119 @@ public machine test_auto_cleanup_and_dma_confinement()
     require_true(|vp|::vp_validate_dma_ordering_event(pub_ev, |pl|::DMA_ROLE_PUBLICATION, 11u64, 12u64, 5u64, false) == |pl|::DMA_OK);
     require_true(|vp|::vp_validate_dma_ordering_event(pub_ev, |pl|::DMA_ROLE_COMPLETION, 11u64, 12u64, 5u64, false) == |pl|::DMA_ERR_ROLE_MISMATCH);
     require_true(|vp|::vp_validate_dma_ordering_event(pub_ev, |pl|::DMA_ROLE_PUBLICATION, 11u64, 12u64, 5u64, true) == |pl|::DMA_ERR_PUBLICATION_INVALIDATED);
+}
+
+public machine test_ba1_14_executable_installation_lifecycle_and_wx()
+    satisfies PsiValidatedPlacementsTests::run
+    crashes? Trap {
+    let placement_fp: u64 = 1437209140u64;
+    let admitted: |ei|::AdmitExecutableResult = |vp|::vp_admit_executable_artifact(7u64, 1001u64, 2002u64, 4u32, 4096u64, placement_fp);
+    require_true(admitted.status == |ei|::INSTALL_OK);
+    require_true(!admitted.qualification.mutated);
+
+    // Zero-digest or zero-footprint admission rejects fail-closed.
+    require_true(|vp|::vp_admit_executable_artifact(0u64, 1001u64, 2002u64, 4u32, 4096u64, placement_fp).status == |ei|::INSTALL_ERR_ZERO_IDENTITY);
+    require_true(|vp|::vp_admit_executable_artifact(7u64, 0u64, 2002u64, 4u32, 4096u64, placement_fp).status == |ei|::INSTALL_ERR_ZERO_CONTENT_DIGEST);
+    require_true(|vp|::vp_admit_executable_artifact(7u64, 1001u64, 0u64, 4u32, 4096u64, placement_fp).status == |ei|::INSTALL_ERR_ZERO_EVIDENCE_DIGEST);
+    require_true(|vp|::vp_admit_executable_artifact(7u64, 1001u64, 2002u64, 4u32, 0u64, placement_fp).status == |ei|::INSTALL_ERR_ZERO_FOOTPRINT);
+
+    // Full positive lifecycle with HardwareEnforced and ConventionOnly W^X.
+    let writable: |ei|::CodePlacementTransition = |vp|::vp_new_writable_code_placement(placement_fp, 8192u64);
+    require_true(writable.status == |ei|::INSTALL_OK);
+    let materialized: |ei|::CodePlacementTransition = |vp|::vp_materialize_code_placement(writable.placement, admitted.qualification, 3003u64);
+    require_true(materialized.status == |ei|::INSTALL_OK);
+    let frozen: |ei|::CodePlacementTransition = |vp|::vp_freeze_code_placement(materialized.placement);
+    require_true(frozen.status == |ei|::INSTALL_OK);
+
+    // Tampered final bytes reject while keeping Frozen state intact.
+    let bad_val: |ei|::CodePlacementTransition = |vp|::vp_validate_code_placement_final_bytes(frozen.placement, 9999u64, 4096u64);
+    require_true(bad_val.status == |ei|::INSTALL_ERR_FINAL_BYTES_MISMATCH);
+    require_true(bad_val.placement.phase == |ei|::PLACEMENT_PHASE_FROZEN);
+
+    let validated: |ei|::CodePlacementTransition = |vp|::vp_validate_code_placement_final_bytes(bad_val.placement, 3003u64, 4096u64);
+    require_true(validated.status == |ei|::INSTALL_OK);
+
+    // Unsupported W^X rejects and preserves Validated placement.
+    let bad_wx: |ei|::CodePlacementTransition = |vp|::vp_install_code_placement(
+        validated.placement,
+        |ei|::InstallationProviderReport {
+            wx_mode: |ei|::WX_MODE_UNSUPPORTED,
+            audience: |ei|::AUDIENCE_DORMANT_OR_LOCAL,
+            local_installation_complete: true,
+            visibility_complete: true,
+            replacement_quiescence_proved: true
+        }
+    );
+    require_true(bad_wx.status == |ei|::INSTALL_ERR_WX_UNSUPPORTED);
+    require_true(bad_wx.placement.phase == |ei|::PLACEMENT_PHASE_VALIDATED);
+
+    // Active executor replacement without quiescence rejects.
+    let bad_quiesce: |ei|::CodePlacementTransition = |vp|::vp_install_code_placement(
+        bad_wx.placement,
+        |ei|::InstallationProviderReport {
+            wx_mode: |ei|::WX_MODE_HARDWARE_ENFORCED,
+            audience: |ei|::AUDIENCE_ACTIVE_EXECUTOR_REPLACEMENT,
+            local_installation_complete: true,
+            visibility_complete: true,
+            replacement_quiescence_proved: false
+        }
+    );
+    require_true(bad_quiesce.status == |ei|::INSTALL_ERR_AUDIENCE_GATE_UNMET);
+
+    // HardwareEnforced install succeeds; clean retirement restores Writable.
+    let installed_hw: |ei|::CodePlacementTransition = |vp|::vp_install_code_placement(
+        bad_quiesce.placement,
+        |ei|::InstallationProviderReport {
+            wx_mode: |ei|::WX_MODE_HARDWARE_ENFORCED,
+            audience: |ei|::AUDIENCE_ACTIVE_EXECUTOR_REPLACEMENT,
+            local_installation_complete: true,
+            visibility_complete: true,
+            replacement_quiescence_proved: true
+        }
+    );
+    require_true(installed_hw.status == |ei|::INSTALL_OK);
+    require_true(installed_hw.placement.phase == |ei|::PLACEMENT_PHASE_INSTALLED);
+    let retired_hw: |ei|::CodePlacementTransition = |vp|::vp_retire_code_placement(
+        installed_hw.placement,
+        |ei|::RetirementCompletionFacts {
+            quiescent: true,
+            execute_removed: true,
+            write_restored: true,
+            provider_completed: true
+        }
+    );
+    require_true(retired_hw.status == |ei|::INSTALL_OK);
+    require_true(retired_hw.placement.phase == |ei|::PLACEMENT_PHASE_WRITABLE);
+
+    // ConventionOnly install succeeds; incomplete drain quarantines without restoring Writable.
+    let remat: |ei|::CodePlacementTransition = |vp|::vp_materialize_code_placement(retired_hw.placement, admitted.qualification, 4004u64);
+    let refrozen: |ei|::CodePlacementTransition = |vp|::vp_freeze_code_placement(remat.placement);
+    let reval: |ei|::CodePlacementTransition = |vp|::vp_validate_code_placement_final_bytes(refrozen.placement, 4004u64, 4096u64);
+    let installed_conv: |ei|::CodePlacementTransition = |vp|::vp_install_code_placement(
+        reval.placement,
+        |ei|::InstallationProviderReport {
+            wx_mode: |ei|::WX_MODE_CONVENTION_ONLY,
+            audience: |ei|::AUDIENCE_FUTURE_REMOTE_FETCHER,
+            local_installation_complete: true,
+            visibility_complete: true,
+            replacement_quiescence_proved: false
+        }
+    );
+    require_true(installed_conv.status == |ei|::INSTALL_OK);
+    let quarantined: |ei|::CodePlacementTransition = |vp|::vp_retire_code_placement(
+        installed_conv.placement,
+        |ei|::RetirementCompletionFacts {
+            quiescent: false,
+            execute_removed: true,
+            write_restored: true,
+            provider_completed: true
+        }
+    );
+    require_true(quarantined.status == |ei|::INSTALL_ERR_RETIREMENT_QUARANTINED);
+    require_true(quarantined.placement.phase == |ei|::PLACEMENT_PHASE_QUARANTINED);
+
+    // Mutating the artifact destroys AdmittedExecutable and blocks materialization.
+    let mutated: |ei|::AdmittedExecutableQualification = |vp|::vp_invalidate_artifact_on_mutation(admitted.qualification);
+    let fresh_writable: |ei|::CodePlacementTransition = |vp|::vp_new_writable_code_placement(placement_fp, 8192u64);
+    require_true(|vp|::vp_materialize_code_placement(fresh_writable.placement, mutated, 5005u64).status == |ei|::INSTALL_ERR_MUTATED_ARTIFACT);
 }
