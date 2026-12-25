@@ -3538,3 +3538,111 @@ public machine test_edge_parameters_accept_any_order_and_refuse_repeats(
         )
     }
 }
+
+// `ADMIT_OP_BYTE_SEQUENCE_EQUAL` is not a call, yet it carries its two byte-count
+// operands in `arguments`; admission must preserve both operands and refuse bad arity.
+public machine test_byte_sequence_equal_admits_two_count_arguments(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    seed_valid_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
+    bufs.input_program.operation_count = 3u64;
+    bufs.input_program.arguments.count = 2u64;
+    bufs.ad_blks[0].operations_len = 3u32;
+    bufs.ad_blks[0].terminator_value_id = 3u32;
+    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    bufs.ad_args[0] = 1u32;
+    bufs.ad_args[1] = 2u32;
+    bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 2u32 },
+        ..
+    };
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    ) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.arguments.count == 2u64 && bufs.ab_operations[2].arguments.count == 2u32 && bufs.ab_arguments[0] == 1u32
+        && bufs.ab_arguments[1] == 2u32);
+
+    // Negative twin 1: wrong count-argument arity fails closed.
+    bufs.ad_ops[2].arguments.count = 1u32;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    ) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    // Negative twin 2: non-zero result_field_count still fails calling policy.
+    bufs.ad_ops[2].arguments.count = 2u32;
+    bufs.ad_ops[2].result_field_count = 1u32;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    ) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+}
