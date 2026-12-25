@@ -174,54 +174,38 @@ pub fn review_source_providers(
     Ok((selected, description))
 }
 
+/// Inputs for preparing a complete source cohort program, optionally reusing a
+/// verified [`PrecomputedProgramReach`] when its canonical identity, target,
+/// roots, numeric capabilities, and boundary coverage match exactly.
+pub struct SourceCohortProgramRequest<'a> {
+    pub authorization: psi_authorization::AuthorizedTerminalArtifact,
+    pub exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    pub native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
+    pub precomputed_reach: Option<PrecomputedProgramReach>,
+    pub target: SourceNativeTarget<'a>,
+    pub engine: ExecutionEngine,
+    pub test_entries: &'a [semantic_vocabulary::MachineId],
+}
+
 /// Prepare the complete source cohort, including a program with no additional roots.
-pub fn prepare_source_cohort_program_with_timings(
-    authorization: psi_authorization::AuthorizedTerminalArtifact,
-    exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
-    native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
+pub fn prepare_source_cohort_program(
+    request: SourceCohortProgramRequest<'_>,
     publish: impl FnMut(
         semantic_vocabulary::PackageKeyIdentity,
         target::TargetProfile,
     ) -> Result<super::components::ComponentSourcePublication, Vec<Diagnostic>>,
-    target: SourceNativeTarget<'_>,
-    engine: ExecutionEngine,
-    test_entries: &[semantic_vocabulary::MachineId],
     timings: &mut CompileTimings,
     receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
 ) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
-    prepare_source_cohort_program_with_reach_and_timings(
+    let SourceCohortProgramRequest {
         authorization,
         exclusions,
         native_bindings,
-        None,
-        publish,
+        precomputed_reach,
         target,
         engine,
         test_entries,
-        timings,
-        receive,
-    )
-}
-
-/// Prepare the complete source cohort, reusing a verified [`PrecomputedProgramReach`]
-/// when its canonical identity, target, roots, numeric capabilities, and boundary
-/// coverage match exactly.
-#[allow(clippy::too_many_arguments)]
-pub fn prepare_source_cohort_program_with_reach_and_timings(
-    authorization: psi_authorization::AuthorizedTerminalArtifact,
-    exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
-    native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
-    precomputed_reach: Option<PrecomputedProgramReach>,
-    publish: impl FnMut(
-        semantic_vocabulary::PackageKeyIdentity,
-        target::TargetProfile,
-    ) -> Result<super::components::ComponentSourcePublication, Vec<Diagnostic>>,
-    target: SourceNativeTarget<'_>,
-    engine: ExecutionEngine,
-    test_entries: &[semantic_vocabulary::MachineId],
-    timings: &mut CompileTimings,
-    receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
-) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
+    } = request;
     let (issued, packages) = timings.record_result(
         StageMeta::new("Native 00 demand", "PublishedPsi", "IssuedDemand"),
         || {
