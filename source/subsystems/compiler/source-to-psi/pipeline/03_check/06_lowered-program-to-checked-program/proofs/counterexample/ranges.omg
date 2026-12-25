@@ -152,6 +152,40 @@ machine init_intervals(
     }
 }
 
+machine apply_literal_constraint_to_interval(
+    current: UnsignedInterval,
+    count: RangeConstraint
+) -> UnsignedInterval {
+    match count.kind == CONS_LE_LIT {
+        true -> interval_intersect(current, UnsignedInterval { lo: 0u64, hi: count.literal, nonempty: true }),
+        false ->
+            match count.kind == CONS_LT_LIT {
+                true ->
+                    match count.literal == 0u64 {
+                        true -> UnsignedInterval { lo: 1u64, hi: 0u64, nonempty: false },
+                        false -> interval_intersect(current, UnsignedInterval { lo: 0u64, hi: count.literal - 1u64, nonempty: true })
+                    },
+                false ->
+                    match count.kind == CONS_GE_LIT {
+                        true -> interval_intersect(current, UnsignedInterval { lo: count.literal, hi: RANGE_MAX_U64, nonempty: true }),
+                        false ->
+                            match count.kind == CONS_GT_LIT {
+                                true ->
+                                    match count.literal == RANGE_MAX_U64 {
+                                        true -> UnsignedInterval { lo: 1u64, hi: 0u64, nonempty: false },
+                                        false -> interval_intersect(current, UnsignedInterval { lo: count.literal + 1u64, hi: RANGE_MAX_U64, nonempty: true })
+                                    },
+                                false ->
+                                    match count.kind == CONS_EQ_LIT {
+                                        true -> interval_intersect(current, UnsignedInterval { lo: count.literal, hi: count.literal, nonempty: true }),
+                                        false -> current
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 machine apply_literal_constraints(
     index: u64,
     cons_count: u64,
@@ -169,44 +203,7 @@ machine apply_literal_constraints(
             let count: RangeConstraint = constraints[index];
             match count.left_var < var_count {
                 true -> {
-                    let current: UnsignedInterval = intervals[count.left_var];
-                    let updated: UnsignedInterval = match count.kind == CONS_LE_LIT {
-                        true -> interval_intersect(current, UnsignedInterval { lo: 0u64, hi: count.literal, nonempty: true }),
-                        false ->
-                            match count.kind == CONS_LT_LIT {
-                                true ->
-                                    match count.literal == 0u64 {
-                                        true -> UnsignedInterval { lo: 1u64, hi: 0u64, nonempty: false },
-                                        false -> interval_intersect(current, UnsignedInterval { lo: 0u64, hi: count.literal - 1u64, nonempty: true })
-                                    },
-                                false ->
-                                    match count.kind == CONS_GE_LIT {
-                                        true -> interval_intersect(current, UnsignedInterval { lo: count.literal, hi: RANGE_MAX_U64, nonempty: true }),
-                                        false ->
-                                            match count.kind == CONS_GT_LIT {
-                                                true ->
-                                                    match count.literal == RANGE_MAX_U64 {
-                                                        true -> UnsignedInterval { lo: 1u64, hi: 0u64, nonempty: false },
-                                                        false ->
-                                                            interval_intersect(
-                                                                current,
-                                                                UnsignedInterval { lo: count.literal + 1u64, hi: RANGE_MAX_U64, nonempty: true }
-                                                            )
-                                                    },
-                                                false ->
-                                                    match count.kind == CONS_EQ_LIT {
-                                                        true ->
-                                                            interval_intersect(
-                                                                current,
-                                                                UnsignedInterval { lo: count.literal, hi: count.literal, nonempty: true }
-                                                            ),
-                                                        false -> current
-                                                    }
-                                            }
-                                    }
-                            }
-                    };
-                    intervals[count.left_var] = updated;
+                    intervals[count.left_var] = apply_literal_constraint_to_interval(intervals[count.left_var], count);
                 },
                 false -> {}
             };
@@ -1539,6 +1536,64 @@ public machine propagate_determined_equations_kahn(
         }
     }
 
+    machine relax_single_watched_rule(
+        v_count: u64,
+        eq_rules: @[DirectedEquationRule],
+        unreached_flags: @[bool8],
+        has_ovr: bool8,
+        ovr_slot: u64,
+        det_flags: @mutable [bool8],
+        rule_index: u64,
+        rem_inputs: @mutable [u64],
+        wl: @mutable [u64],
+        in_wl: @mutable [bool8],
+        tail: u64
+    ) -> u64
+        requires v_count <= MAX_COUNTEREXAMPLE_VARS && unreached_flags.length >= v_count && det_flags.length >= v_count
+        requires rem_inputs.length >= eq_rules.length && wl.length >= v_count && in_wl.length >= v_count
+        requires tail <= wl.length
+        ensures result <= wl.length {
+        match rule_index < eq_rules.length && rule_index < rem_inputs.length {
+            false -> tail,
+            true -> {
+                let remaining: u64 = rem_inputs[rule_index];
+                match remaining == 0u64 || remaining == 18446744073709551615u64 {
+                    true -> tail,
+                    false -> {
+                        let next_rem: u64 = remaining - 1u64;
+                        rem_inputs[rule_index] = next_rem;
+                        match next_rem == 0u64 {
+                            false -> tail,
+                            true -> {
+                                let subj: u64 = eq_rules[rule_index].subject_slot;
+                                match subj < v_count && subj < det_flags.length && subj < in_wl.length && is_slot_allowed(
+                                        subj,
+                                        v_count,
+                                        unreached_flags,
+                                        has_ovr,
+                                        ovr_slot
+                                    ) && !det_flags[subj] {
+                                    true -> {
+                                        det_flags[subj] = true;
+                                        match !in_wl[subj] && tail < wl.length {
+                                            true -> {
+                                                in_wl[subj] = true;
+                                                wl[tail] = subj;
+                                                tail + 1u64
+                                            },
+                                            false -> tail
+                                        }
+                                    },
+                                    false -> tail
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine relax_watched_rules(
         v_count: u64,
         eq_rules: @[DirectedEquationRule],
@@ -1562,46 +1617,19 @@ public machine propagate_determined_equations_kahn(
         transition position < end_pos {
             false -> tail,
             true -> {
-                let rule_index: u64 = watch_list[position];
-                let next_tail: u64 = match rule_index < eq_rules.length && rule_index < rem_inputs.length {
-                    false -> tail,
-                    true -> {
-                        let remaining: u64 = rem_inputs[rule_index];
-                        match remaining == 0u64 || remaining == 18446744073709551615u64 {
-                            true -> tail,
-                            false -> {
-                                let next_rem: u64 = remaining - 1u64;
-                                rem_inputs[rule_index] = next_rem;
-                                match next_rem == 0u64 {
-                                    false -> tail,
-                                    true -> {
-                                        let subj: u64 = eq_rules[rule_index].subject_slot;
-                                        match subj < v_count && subj < det_flags.length && subj < in_wl.length && is_slot_allowed(
-                                                subj,
-                                                v_count,
-                                                unreached_flags,
-                                                has_ovr,
-                                                ovr_slot
-                                            ) && !det_flags[subj] {
-                                            true -> {
-                                                det_flags[subj] = true;
-                                                match !in_wl[subj] && tail < wl.length {
-                                                    true -> {
-                                                        in_wl[subj] = true;
-                                                        wl[tail] = subj;
-                                                        tail + 1u64
-                                                    },
-                                                    false -> tail
-                                                }
-                                            },
-                                            false -> tail
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                };
+                let next_tail: u64 = relax_single_watched_rule(
+                    v_count,
+                    eq_rules,
+                    unreached_flags,
+                    has_ovr,
+                    ovr_slot,
+                    det_flags,
+                    watch_list[position],
+                    rem_inputs,
+                    wl,
+                    in_wl,
+                    tail
+                );
                 relax_watched_rules(
                     v_count,
                     eq_rules,

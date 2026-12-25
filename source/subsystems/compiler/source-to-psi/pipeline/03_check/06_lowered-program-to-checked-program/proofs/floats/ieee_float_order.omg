@@ -1350,6 +1350,22 @@ machine spill_inline_cycle_keys_loop(
     }
 }
 
+machine insert_open_cycle_and_count(
+    set: @mutable AttemptedCycleSet,
+    overflow_slots: @mutable [AttemptedCycleSlot],
+    key: AttemptedCycleKey
+) -> u8
+    requires overflow_slots.length > 0u64 {
+    let status: u8 = insert_open_cycle_slot(overflow_slots, key);
+    match status == CYCLE_SET_ADDED && set.occupied_count < 18446744073709551615u64 {
+        true -> {
+            set.occupied_count = set.occupied_count + 1u64;
+        },
+        false -> {}
+    };
+    status
+}
+
 public machine attempted_cycle_set_insert(
     set: @mutable AttemptedCycleSet,
     overflow_slots: @mutable [AttemptedCycleSlot],
@@ -1378,40 +1394,14 @@ public machine attempted_cycle_set_insert(
                                 false -> CYCLE_SET_FULL,
                                 true -> {
                                     set.spilled = true;
-                                    let status: u8 = insert_open_cycle_slot(overflow_slots, key);
-                                    match status == CYCLE_SET_ADDED {
-                                        true -> {
-                                            match set.occupied_count < 18446744073709551615u64 {
-                                                true -> {
-                                                    set.occupied_count = set.occupied_count + 1u64;
-                                                },
-                                                false -> {}
-                                            };
-                                        },
-                                        false -> {}
-                                    };
-                                    status
+                                    insert_open_cycle_and_count(set, overflow_slots, key)
                                 }
                             }
                         }
                     }
             }
         },
-        true -> {
-            let status: u8 = insert_open_cycle_slot(overflow_slots, key);
-            match status == CYCLE_SET_ADDED {
-                true -> {
-                    match set.occupied_count < 18446744073709551615u64 {
-                        true -> {
-                            set.occupied_count = set.occupied_count + 1u64;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            status
-        }
+        true -> insert_open_cycle_and_count(set, overflow_slots, key)
     }
 }
 

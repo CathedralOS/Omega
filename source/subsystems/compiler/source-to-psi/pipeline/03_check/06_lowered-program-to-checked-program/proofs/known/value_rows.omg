@@ -554,6 +554,53 @@ public machine value_rows_get(
     }
 }
 
+machine append_overflow_row(
+    meta: ValueRowsMeta,
+    overflow_keys: @mutable [u64],
+    overflow_vals: @mutable [u64],
+    overflow_slots: @mutable [u64],
+    value_id: u64,
+    new_val: u64
+) -> SetRowResult
+    requires meta.overflow_count <= overflow_keys.length
+    requires meta.overflow_count <= overflow_vals.length
+    ensures result.meta.family.member_count == meta.family.member_count
+    ensures result.meta.overflow_count <= overflow_keys.length
+    ensures result.meta.overflow_count <= overflow_vals.length {
+    match meta.overflow_count < overflow_keys.length && meta.overflow_count < overflow_vals.length {
+        false -> SetRowResult { ok: false, meta: meta },
+        true -> {
+            let entry_index: u64 = meta.overflow_count;
+            overflow_keys[entry_index] = value_id;
+            overflow_vals[entry_index] = new_val;
+            let next_count: u64 = entry_index + 1u64;
+            let next_using_open: bool8 = match next_count > OVERFLOW_INLINE_THRESHOLD && overflow_slots.length >= next_count {
+                false -> false,
+                true ->
+                    match meta.using_open_slots {
+                        true -> {
+                            let start_slot: u64 = overflow_key_hash(value_id) % overflow_slots.length;
+                            place_overflow_slot_step(0u64, start_slot, overflow_slots.length, entry_index, overflow_slots)
+                        },
+                        false -> {
+                            _ = clear_overflow_slots_step(0u64, overflow_slots.length, overflow_slots);
+                            rebuild_overflow_slots_step(0u64, next_count, overflow_slots.length, @overflow_keys[..], overflow_slots)
+                        }
+                    }
+            };
+            SetRowResult {
+                ok: true,
+                meta: ValueRowsMeta {
+                    family: meta.family,
+                    overflow_count: next_count,
+                    using_open_slots: next_using_open,
+                    default_value: meta.default_value
+                }
+            }
+        }
+    }
+}
+
 public machine value_rows_set(
     meta: ValueRowsMeta,
     members: @[u64],
@@ -587,39 +634,7 @@ public machine value_rows_set(
                             overflow_vals[existing_idx] = new_val;
                             SetRowResult { ok: true, meta: meta }
                         },
-                        false ->
-                            match meta.overflow_count < overflow_keys.length && meta.overflow_count < overflow_vals.length {
-                                false -> SetRowResult { ok: false, meta: meta },
-                                true -> {
-                                    let entry_index: u64 = meta.overflow_count;
-                                    overflow_keys[entry_index] = value_id;
-                                    overflow_vals[entry_index] = new_val;
-                                    let next_count: u64 = entry_index + 1u64;
-                                    let next_using_open: bool8 = match next_count > OVERFLOW_INLINE_THRESHOLD && overflow_slots.length >= next_count {
-                                        false -> false,
-                                        true ->
-                                            match meta.using_open_slots {
-                                                true -> {
-                                                    let start_slot: u64 = overflow_key_hash(value_id) % overflow_slots.length;
-                                                    place_overflow_slot_step(0u64, start_slot, overflow_slots.length, entry_index, overflow_slots)
-                                                },
-                                                false -> {
-                                                    _ = clear_overflow_slots_step(0u64, overflow_slots.length, overflow_slots);
-                                                    rebuild_overflow_slots_step(0u64, next_count, overflow_slots.length, @overflow_keys[..], overflow_slots)
-                                                }
-                                            }
-                                    };
-                                    SetRowResult {
-                                        ok: true,
-                                        meta: ValueRowsMeta {
-                                            family: meta.family,
-                                            overflow_count: next_count,
-                                            using_open_slots: next_using_open,
-                                            default_value: meta.default_value
-                                        }
-                                    }
-                                }
-                            }
+                        false -> append_overflow_row(meta, overflow_keys, overflow_vals, overflow_slots, value_id, new_val)
                     }
                 }
             }
