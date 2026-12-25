@@ -760,6 +760,52 @@ impl Selector<'_> {
         }
     }
 
+    // Multiplies unsigned 128-bit `(W0, W1) * (W2, W3)` into `(TEMP5=lo, TEMP6=hi)`,
+    // jumping to `overflow` iff the exact product is `>= 2^128`.
+    // Preserves `TEMP2` and `W0..W3`.
+    fn emit_mul_u128_checked(&mut self, overflow: super::Label) {
+        let check_w3 = self.label();
+        let w1_only = self.label();
+        let w1_hi_ok = self.label();
+        let w3_hi_ok = self.label();
+        let mul_ok = self.label();
+        self.emit_mul_hi_u64(TEMP6, W0, W2);
+        self.code.extend([
+            Instruction::Mov(TEMP5, W0),
+            Instruction::Mul(TEMP5, W2),
+            Instruction::JumpZero(W1, check_w3),
+            Instruction::JumpZero(W3, w1_only),
+            Instruction::Jump(overflow),
+            Instruction::Label(w1_only),
+        ]);
+        self.emit_mul_hi_u64(TEMP7, W1, W2);
+        self.code.extend([
+            Instruction::JumpZero(TEMP7, w1_hi_ok),
+            Instruction::Jump(overflow),
+            Instruction::Label(w1_hi_ok),
+            Instruction::Mov(TEMP7, W1),
+            Instruction::Mul(TEMP7, W2),
+            Instruction::Add(TEMP6, TEMP7),
+        ]);
+        self.emit_jump_u64_less(TEMP6, TEMP7, overflow);
+        self.code.extend([
+            Instruction::Jump(mul_ok),
+            Instruction::Label(check_w3),
+            Instruction::JumpZero(W3, mul_ok),
+        ]);
+        self.emit_mul_hi_u64(TEMP7, W0, W3);
+        self.code.extend([
+            Instruction::JumpZero(TEMP7, w3_hi_ok),
+            Instruction::Jump(overflow),
+            Instruction::Label(w3_hi_ok),
+            Instruction::Mov(TEMP7, W0),
+            Instruction::Mul(TEMP7, W3),
+            Instruction::Add(TEMP6, TEMP7),
+        ]);
+        self.emit_jump_u64_less(TEMP6, TEMP7, overflow);
+        self.code.push(Instruction::Label(mul_ok));
+    }
+
     pub(super) fn wide_saturating_binary(
         &mut self,
         operator: SaturatingOperator,
@@ -769,10 +815,10 @@ impl Selector<'_> {
         right: ValueId,
     ) -> Result<(), String> {
         let signed = integer.sign() == IntegerSign::Signed;
-        self.load_wide_pair(left, W0, W1)?;
-        self.load_wide_pair(right, W2, W3)?;
         match (operator, signed) {
             (SaturatingOperator::Add, false) => {
+                self.load_wide_pair(left, W0, W1)?;
+                self.load_wide_pair(right, W2, W3)?;
                 let has_carry = self.label();
                 let no_carry = self.label();
                 let overflow = self.label();
@@ -803,6 +849,8 @@ impl Selector<'_> {
                 self.store_wide_pair(result, W4, W5)
             }
             (SaturatingOperator::Subtract, false) => {
+                self.load_wide_pair(left, W0, W1)?;
+                self.load_wide_pair(right, W2, W3)?;
                 let underflow = self.label();
                 let hi_eq = self.label();
                 let do_sub = self.label();
@@ -839,9 +887,221 @@ impl Selector<'_> {
                 ]);
                 self.store_wide_pair(result, W4, W5)
             }
-            _ => Err(format!(
-                "unsupported Alpha 128-bit saturating binary {operator:?} on {integer:?}"
-            )),
+            (SaturatingOperator::Add, true) => {
+                self.load_wide_pair(left, W0, W1)?;
+                self.load_wide_pair(right, W2, W3)?;
+                let has_carry = self.label();
+                let no_carry = self.label();
+                let same_sign = self.label();
+                let clamp_max = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Mov(W4, W0),
+                    Instruction::Add(W4, W2),
+                    Instruction::Mov(W5, W1),
+                    Instruction::Add(W5, W3),
+                ]);
+                self.emit_jump_u64_less(W4, W0, has_carry);
+                self.code.extend([
+                    Instruction::Jump(no_carry),
+                    Instruction::Label(has_carry),
+                    Instruction::Imm(SCRATCH, 1),
+                    Instruction::Add(W5, SCRATCH),
+                    Instruction::Label(no_carry),
+                ]);
+                // Signed add overflows iff sign(a) == sign(b) && sign(res) != sign(a).
+                self.emit_high_bit(TEMP5, W1);
+                self.emit_high_bit(TEMP6, W3);
+                self.emit_high_bit(TEMP7, W5);
+                self.code.extend([
+                    Instruction::JumpEqual(TEMP5, TEMP6, same_sign),
+                    Instruction::Jump(done),
+                    Instruction::Label(same_sign),
+                    Instruction::JumpEqual(TEMP5, TEMP7, done),
+                    Instruction::JumpZero(TEMP5, clamp_max),
+                    Instruction::Imm(W4, 0),
+                    Instruction::Imm(W5, 1u64 << 63),
+                    Instruction::Jump(done),
+                    Instruction::Label(clamp_max),
+                    Instruction::Imm(W4, u64::MAX),
+                    Instruction::Imm(W5, (1u64 << 63) - 1),
+                    Instruction::Label(done),
+                ]);
+                self.store_wide_pair(result, W4, W5)
+            }
+            (SaturatingOperator::Subtract, true) => {
+                self.load_wide_pair(left, W0, W1)?;
+                self.load_wide_pair(right, W2, W3)?;
+                let has_borrow = self.label();
+                let no_borrow = self.label();
+                let clamp_max = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Mov(W4, W0),
+                    Instruction::Sub(W4, W2),
+                    Instruction::Mov(W5, W1),
+                    Instruction::Sub(W5, W3),
+                ]);
+                self.emit_jump_u64_less(W0, W2, has_borrow);
+                self.code.extend([
+                    Instruction::Jump(no_borrow),
+                    Instruction::Label(has_borrow),
+                    Instruction::Imm(SCRATCH, 1),
+                    Instruction::Sub(W5, SCRATCH),
+                    Instruction::Label(no_borrow),
+                ]);
+                // Signed sub overflows iff sign(a) != sign(b) && sign(res) != sign(a).
+                self.emit_high_bit(TEMP5, W1);
+                self.emit_high_bit(TEMP6, W3);
+                self.emit_high_bit(TEMP7, W5);
+                self.code.extend([
+                    Instruction::JumpEqual(TEMP5, TEMP6, done),
+                    Instruction::JumpEqual(TEMP5, TEMP7, done),
+                    Instruction::JumpZero(TEMP5, clamp_max),
+                    Instruction::Imm(W4, 0),
+                    Instruction::Imm(W5, 1u64 << 63),
+                    Instruction::Jump(done),
+                    Instruction::Label(clamp_max),
+                    Instruction::Imm(W4, u64::MAX),
+                    Instruction::Imm(W5, (1u64 << 63) - 1),
+                    Instruction::Label(done),
+                ]);
+                self.store_wide_pair(result, W4, W5)
+            }
+            (SaturatingOperator::Multiply, false) => {
+                self.load_wide_pair(left, W0, W1)?;
+                self.load_wide_pair(right, W2, W3)?;
+                let overflow = self.label();
+                let done = self.label();
+                self.emit_mul_u128_checked(overflow);
+                self.code.extend([
+                    Instruction::Jump(done),
+                    Instruction::Label(overflow),
+                    Instruction::Imm(TEMP5, u64::MAX),
+                    Instruction::Imm(TEMP6, u64::MAX),
+                    Instruction::Label(done),
+                ]);
+                self.store_wide_pair(result, TEMP5, TEMP6)
+            }
+            (SaturatingOperator::Multiply, true) => {
+                self.load_wide_pair(left, W0, W1)?;
+                self.load_wide_pair(right, W2, W3)?;
+                let a_pos = self.label();
+                let b_pos = self.label();
+                let same_sign = self.label();
+                let sign_ready = self.label();
+                let res_positive = self.label();
+                let check_neg_msb = self.label();
+                let check_neg_lo = self.label();
+                let overflow = self.label();
+                let clamp_pos_max = self.label();
+                let done = self.label();
+                self.emit_high_bit(TEMP2, W1);
+                self.code.push(Instruction::JumpZero(TEMP2, a_pos));
+                self.emit_negate_wide(W0, W1);
+                self.code.push(Instruction::Label(a_pos));
+                self.emit_high_bit(TEMP7, W3);
+                self.code.push(Instruction::JumpZero(TEMP7, b_pos));
+                self.emit_negate_wide(W2, W3);
+                self.code.extend([
+                    Instruction::Label(b_pos),
+                    Instruction::JumpEqual(TEMP2, TEMP7, same_sign),
+                    Instruction::Imm(TEMP2, 1),
+                    Instruction::Jump(sign_ready),
+                    Instruction::Label(same_sign),
+                    Instruction::Imm(TEMP2, 0),
+                    Instruction::Label(sign_ready),
+                ]);
+                self.emit_mul_u128_checked(overflow);
+                self.code.extend([
+                    Instruction::JumpZero(TEMP2, res_positive),
+                    // Negative result: magnitude <= 2^127 is valid (exact 2^127 is i128::MIN).
+                    Instruction::Imm(SCRATCH, 0),
+                    Instruction::JumpLess(TEMP6, SCRATCH, check_neg_msb),
+                ]);
+                self.emit_negate_wide(TEMP5, TEMP6);
+                self.code.extend([
+                    Instruction::Jump(done),
+                    Instruction::Label(check_neg_msb),
+                    Instruction::Imm(SCRATCH, 1u64 << 63),
+                    Instruction::JumpEqual(TEMP6, SCRATCH, check_neg_lo),
+                    Instruction::Jump(overflow),
+                    Instruction::Label(check_neg_lo),
+                    Instruction::JumpZero(TEMP5, done),
+                    Instruction::Jump(overflow),
+                    Instruction::Label(res_positive),
+                    // Positive result: magnitude must fit in 127 bits (bit 127 == 0).
+                    Instruction::Imm(SCRATCH, 0),
+                    Instruction::JumpLess(TEMP6, SCRATCH, overflow),
+                    Instruction::Jump(done),
+                    Instruction::Label(overflow),
+                    Instruction::JumpZero(TEMP2, clamp_pos_max),
+                    Instruction::Imm(TEMP5, 0),
+                    Instruction::Imm(TEMP6, 1u64 << 63),
+                    Instruction::Jump(done),
+                    Instruction::Label(clamp_pos_max),
+                    Instruction::Imm(TEMP5, u64::MAX),
+                    Instruction::Imm(TEMP6, (1u64 << 63) - 1),
+                    Instruction::Label(done),
+                ]);
+                self.store_wide_pair(result, TEMP5, TEMP6)
+            }
+            (SaturatingOperator::Divide { .. }, false) => {
+                self.wide_arithmetic(Operator::Divide, integer, result, left, right)
+            }
+            (SaturatingOperator::Remainder { .. }, _) => {
+                self.wide_arithmetic(Operator::Remainder, integer, result, left, right)
+            }
+            (SaturatingOperator::Divide { .. }, true) => {
+                // Signed 128-bit division only overflows on `i128::MIN / -1`, which saturates to `i128::MAX`.
+                self.load_wide_pair(left, W0, W1)?;
+                self.load_wide_pair(right, W2, W3)?;
+                let check_w1 = self.label();
+                let check_w2 = self.label();
+                let check_w3 = self.label();
+                let normal_div = self.label();
+                let is_min_div_neg1 = self.label();
+                let n_done = self.label();
+                let d_done = self.label();
+                let quot_done = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::JumpZero(W0, check_w1),
+                    Instruction::Jump(normal_div),
+                    Instruction::Label(check_w1),
+                    Instruction::Imm(SCRATCH, 1u64 << 63),
+                    Instruction::JumpEqual(W1, SCRATCH, check_w2),
+                    Instruction::Jump(normal_div),
+                    Instruction::Label(check_w2),
+                    Instruction::Imm(SCRATCH, u64::MAX),
+                    Instruction::JumpEqual(W2, SCRATCH, check_w3),
+                    Instruction::Jump(normal_div),
+                    Instruction::Label(check_w3),
+                    Instruction::JumpEqual(W3, SCRATCH, is_min_div_neg1),
+                    Instruction::Label(normal_div),
+                ]);
+                self.emit_high_bit(TEMP6, W1);
+                self.code.push(Instruction::JumpZero(TEMP6, n_done));
+                self.emit_negate_wide(W0, W1);
+                self.code.push(Instruction::Label(n_done));
+                self.emit_high_bit(TEMP7, W3);
+                self.code.push(Instruction::JumpZero(TEMP7, d_done));
+                self.emit_negate_wide(W2, W3);
+                self.code.push(Instruction::Label(d_done));
+                self.emit_div_rem_u128();
+                self.code
+                    .push(Instruction::JumpEqual(TEMP6, TEMP7, quot_done));
+                self.emit_negate_wide(W0, W1);
+                self.code.extend([
+                    Instruction::Label(quot_done),
+                    Instruction::Jump(done),
+                    Instruction::Label(is_min_div_neg1),
+                    Instruction::Imm(W0, u64::MAX),
+                    Instruction::Imm(W1, (1u64 << 63) - 1),
+                    Instruction::Label(done),
+                ]);
+                self.store_wide_pair(result, W0, W1)
+            }
         }
     }
 

@@ -9985,3 +9985,128 @@ fn alpha_o1_constant_shifts_and_bitwise_imm_fast_paths() {
         }
     }
 }
+
+#[test]
+fn wide_128_bit_saturating_arithmetic_executes_signed_and_unsigned() {
+    use legalized_operations::LegalizedSaturatingOperator as SatOp;
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    let v = |id: u64| ValueId::new(id).unwrap();
+    let u128_int = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
+    let i128_int = IntegerType::new(IntegerSign::Signed, 128).unwrap();
+    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(
+        b"wide-sat-nonzero",
+    );
+    let div_op = SatOp::Divide {
+        obligation,
+        accepted_fact,
+    };
+    let rem_op = SatOp::Remainder {
+        obligation,
+        accepted_fact,
+    };
+    let run_sat_u128 = |op: SatOp, a: u128, b: u128| -> u128 {
+        let mut sel = selector();
+        sel.wide_values = vec![(v(1), 0), (v(2), 2), (v(3), 4)];
+        sel.wide_constant(v(1), IntegerValue::Unsigned(a)).unwrap();
+        sel.wide_constant(v(2), IntegerValue::Unsigned(b)).unwrap();
+        sel.wide_saturating_binary(op, u128_int, v(3), v(1), v(2))
+            .unwrap();
+        sel.load_wide_pair(v(3), TEMP1, TEMP2).unwrap();
+        let mut lo_code = sel.code.clone();
+        lo_code.push(Instruction::Mov(Value(v(4)), TEMP1));
+        let mut hi_code = sel.code;
+        hi_code.push(Instruction::Mov(Value(v(4)), TEMP2));
+        let lo = eval_selected_with_locals(&lo_code, &[], v(4), 6).unwrap();
+        let hi = eval_selected_with_locals(&hi_code, &[], v(4), 6).unwrap();
+        u128::from(lo) | (u128::from(hi) << 64)
+    };
+    let run_sat_i128 = |op: SatOp, a: i128, b: i128| -> i128 {
+        let mut sel = selector();
+        sel.wide_values = vec![(v(1), 0), (v(2), 2), (v(3), 4)];
+        sel.wide_constant(v(1), IntegerValue::Signed(a)).unwrap();
+        sel.wide_constant(v(2), IntegerValue::Signed(b)).unwrap();
+        sel.wide_saturating_binary(op, i128_int, v(3), v(1), v(2))
+            .unwrap();
+        sel.load_wide_pair(v(3), TEMP1, TEMP2).unwrap();
+        let mut lo_code = sel.code.clone();
+        lo_code.push(Instruction::Mov(Value(v(4)), TEMP1));
+        let mut hi_code = sel.code;
+        hi_code.push(Instruction::Mov(Value(v(4)), TEMP2));
+        let lo = eval_selected_with_locals(&lo_code, &[], v(4), 6).unwrap();
+        let hi = eval_selected_with_locals(&hi_code, &[], v(4), 6).unwrap();
+        (u128::from(lo) | (u128::from(hi) << 64)) as i128
+    };
+
+    // i128 saturating add & sub.
+    for &(a, b) in &[
+        (i128::MAX, 1),
+        (i128::MAX, i128::MAX),
+        (i128::MIN, -1),
+        (i128::MIN, i128::MIN),
+        (i128::MAX, -1),
+        (i128::MIN, 1),
+        (1i128 << 63, 1i128 << 63),
+        (-42, 100),
+    ] {
+        assert_eq!(
+            run_sat_i128(SatOp::Add, a, b),
+            a.saturating_add(b),
+            "i128 sat add {a} + {b}"
+        );
+        assert_eq!(
+            run_sat_i128(SatOp::Subtract, a, b),
+            a.saturating_sub(b),
+            "i128 sat sub {a} - {b}"
+        );
+    }
+
+    // u128 saturating mul.
+    for &(a, b) in &[
+        (0u128, u128::MAX),
+        (1, u128::MAX),
+        (2, u128::MAX),
+        (1u128 << 64, 1u128 << 64),
+        (1u128 << 64, u128::from(u64::MAX)),
+        (1u128 << 65, (1u128 << 63) - 1),
+        (1u128 << 65, 1u128 << 63),
+        (u128::from(u64::MAX), u128::from(u64::MAX)),
+    ] {
+        assert_eq!(
+            run_sat_u128(SatOp::Multiply, a, b),
+            a.saturating_mul(b),
+            "u128 sat mul {a} * {b}"
+        );
+    }
+
+    // i128 saturating mul.
+    for &(a, b) in &[
+        (0i128, i128::MIN),
+        (1, i128::MIN),
+        (-1, i128::MIN),
+        (2, i128::MIN),
+        (-2, i128::MIN),
+        (2, i128::MAX),
+        (-2, i128::MAX),
+        (-3, 7),
+        (-3, -7),
+        (1i128 << 63, 1i128 << 64),
+        (-(1i128 << 63), 1i128 << 64),
+        ((1i128 << 63) - 1, 1i128 << 64),
+    ] {
+        assert_eq!(
+            run_sat_i128(SatOp::Multiply, a, b),
+            a.saturating_mul(b),
+            "i128 sat mul {a} * {b}"
+        );
+    }
+
+    // u128 & i128 saturating div & rem (including i128::MIN / -1 -> i128::MAX).
+    assert_eq!(run_sat_u128(div_op, u128::MAX, 3), u128::MAX / 3);
+    assert_eq!(run_sat_u128(rem_op, u128::MAX, 3), u128::MAX % 3);
+    assert_eq!(run_sat_i128(div_op, i128::MIN, -1), i128::MAX);
+    assert_eq!(run_sat_i128(rem_op, i128::MIN, -1), 0);
+    assert_eq!(run_sat_i128(div_op, -100, 7), -14);
+    assert_eq!(run_sat_i128(rem_op, -100, 7), -2);
+}
