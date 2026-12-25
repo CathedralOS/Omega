@@ -35,6 +35,12 @@ public machine mp_float_policy_can_trap(
 }
 
 // 3. register_access.omg
+public machine mp_register_kind_is_valid(
+    kind: u8
+) -> bool8 {
+    |ra|::register_kind_is_valid(kind)
+}
+
 public machine mp_register_input_count(
     kind: u8
 ) -> u64 {

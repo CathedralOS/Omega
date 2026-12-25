@@ -8,8 +8,9 @@ Uses flat dense tables, guarded sorts, single `partition_point` range slicing,
 and O(log P + deg) parameter-count verification with explicit ranking measures
 and zero termination escapes.
 */
-
-public const PROOF_SYSTEM_CURRENT: u64 = 1;
+// Must match `source/subsystems/compiler/psi/artifact/wire/verification/proof_system.omg` (`CURRENT = 12u16`)
+// and `source-rust/subsystems/compiler/psi/proofs/proof_evidence.rs` (`ProofSystemMarker::CURRENT == 12`).
+public const PROOF_SYSTEM_CURRENT: u64 = 12;
 
 public const SOURCE_FORMAL: u8 = 1;
 public const SOURCE_NAMED: u8 = 2;

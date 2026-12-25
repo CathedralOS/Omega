@@ -36,7 +36,9 @@ public const PLACE_OTHER: u8 = 2u8;
 public const ARG_FIXED_SCALAR: u8 = 0u8;
 public const ARG_OTHER: u8 = 1u8;
 
-public const PROOF_SYSTEM_CURRENT: u32 = 1u32;
+// Must match `source/subsystems/compiler/psi/artifact/wire/verification/proof_system.omg` (`CURRENT = 12u16`)
+// and `source-rust/subsystems/compiler/psi/proofs/proof_evidence.rs` (`ProofSystemMarker::CURRENT == 12`).
+public const PROOF_SYSTEM_CURRENT: u32 = 12u32;
 
 public const ERR_OK: u32 = 0u32;
 public const ERR_SCALAR_TELESCOPE: u32 = 1u32;

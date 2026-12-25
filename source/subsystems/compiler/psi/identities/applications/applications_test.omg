@@ -9,6 +9,7 @@ use opaque_representations.omg as orep;
 use conformance_identity.omg as ci;
 use callback_declarations.omg as cb;
 use applications.omg as aep;
+use system_boundary.omg as sb;
 use {psi_application_identity_display_and_package_apps}/callable_display.omg as cdisp;
 
 public data AppIdTestBufs {
@@ -412,4 +413,43 @@ public machine test_callable_display_unwraps_side_table_nominal_owners(
     let malformed: @[u8] = "side_table::nominal(toolchain-owner";
     let r5: |cdisp|::DisplayResult = |cdisp|::callable_display_path(malformed, @mutable output[..]);
     require_true(r5.ok && r5.length <= output.length && bytes_equal(@output[0..r5.length], malformed));
+}
+
+public machine test_system_boundary_entries(
+    _bufs: @mutable AppIdTestBufs
+)
+    satisfies PsiApplicationIdentityTests::run
+    crashes? Trap {
+    check_boundary(|sb|::SystemBoundary::LinuxX64Openat, "nominal(toolchain-owner,path(system::LinuxX64Openat::entry))");
+    check_boundary(|sb|::SystemBoundary::LinuxX64Read, "nominal(toolchain-owner,path(system::LinuxX64Read::entry))");
+    check_boundary(|sb|::SystemBoundary::LinuxX64Close, "nominal(toolchain-owner,path(system::LinuxX64Close::entry))");
+    check_boundary(|sb|::SystemBoundary::LinuxArm64Openat, "nominal(toolchain-owner,path(system::LinuxArm64Openat::entry))");
+    check_boundary(|sb|::SystemBoundary::LinuxArm64Read, "nominal(toolchain-owner,path(system::LinuxArm64Read::entry))");
+    check_boundary(|sb|::SystemBoundary::LinuxArm64Close, "nominal(toolchain-owner,path(system::LinuxArm64Close::entry))");
+    check_boundary(|sb|::SystemBoundary::MacosGetpid, "nominal(toolchain-owner,path(system::MacosGetpid::entry))");
+    check_boundary(|sb|::SystemBoundary::MacosSysctl, "nominal(toolchain-owner,path(system::MacosSysctl::entry))");
+    check_boundary(|sb|::SystemBoundary::TopologyOpen, "nominal(toolchain-owner,path(system::TopologyOpen::entry))");
+    check_boundary(|sb|::SystemBoundary::TopologyRead, "nominal(toolchain-owner,path(system::TopologyRead::entry))");
+    check_boundary(|sb|::SystemBoundary::TopologyClose, "nominal(toolchain-owner,path(system::TopologyClose::entry))");
+    check_boundary(|sb|::SystemBoundary::TopologySysconf, "nominal(toolchain-owner,path(system::TopologySysconf::entry))");
+
+    // Truncated buffer fails closed with `!writer.ok`.
+    mutable short_output: [u8; 8];
+    mutable short_writer: |encoding|::Writer = |encoding|::start();
+    |aep|::apps_system_boundary_entry(@mutable short_output[..], @mutable short_writer, |sb|::SystemBoundary::LinuxX64Openat);
+    require_true(!short_writer.ok && short_writer.length <= short_output.length);
+
+    machine check_boundary(
+        boundary: |sb|::SystemBoundary,
+        expected: @[u8]
+    )
+        crashes? Trap {
+        mutable output: [u8; 128];
+        mutable writer: |encoding|::Writer = |encoding|::start();
+        |aep|::apps_system_boundary_entry(@mutable output[..], @mutable writer, boundary);
+        match writer.ok && writer.length == expected.length && writer.length <= output.length {
+            true -> require_true(bytes_equal(@output[0..writer.length], expected)),
+            _ -> require_true(false)
+        }
+    }
 }
