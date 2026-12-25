@@ -1409,7 +1409,17 @@ public machine admits(
                     branches,
                     positive,
                     negative
-                )),
+                ) || (value.field == 0u32 && collection.field == 0u32 && |eg_ext|::eg_widened_length_bound_holds(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    positive,
+                    negative,
+                    actual(program, call, value),
+                    actual(program, call, collection),
+                    strict
+                ))),
             |ir|::ScalarGuard::Window { start, buffer, count } -> {
                 let index: u32 = actual(program, call, |ir|::GuardSubject { local: start,.. });
                 let receiver: u32 = actual(program, call, |ir|::GuardSubject { local: buffer,.. });
@@ -1693,7 +1703,17 @@ public machine admits(
                     branches,
                     positive,
                     negative
-                ),
+                ) || (value.field == 0u32 && upper.field == 0u32 && !value.is_length && !upper.is_length && |eg_ext|::eg_widened_sub_const_upper_holds(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    positive,
+                    negative,
+                    actual(program, call, value),
+                    actual(program, call, upper),
+                    delta
+                )),
             |ir|::ScalarGuard::NotEqual { subject, value } -> {
                 let passed: u32 = actual(program, call, subject);
                 let id: u64 = passed as u64;
