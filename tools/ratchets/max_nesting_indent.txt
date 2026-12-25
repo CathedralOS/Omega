@@ -1069,8 +1069,6 @@
 96 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower/lower_syntax.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower/machine_order_and_ranking/ranking.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower/place_overlap_and_waves/specialization_waves.omg
-64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/publication/qualifications/routes.omg
-56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/publication/selection_questions/capture.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/access_views/access_views.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/access_views/projections_and_identity/identity.omg
 100 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/access_views/result_lifetimes_and_views/result_lifetimes.omg

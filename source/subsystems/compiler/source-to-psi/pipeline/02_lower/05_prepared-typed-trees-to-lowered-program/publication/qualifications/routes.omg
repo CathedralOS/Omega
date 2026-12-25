@@ -256,6 +256,55 @@ machine remap_issuers_loop(
 
 // Canonicalizes domain establishment routes and remaps every authorized
 // issuer's route ordinal using an O(R) dense inverse remap table.
+machine finalize_multi_establishment_routes(
+    routes: @mutable [EstablishmentRouteRow],
+    route_count: u64,
+    issuers: @mutable [IssuerEntry],
+    issuer_count: u64,
+    remap_scratch: @mutable [u64]
+) -> EstablishmentRoutesOutcome
+    requires route_count <= routes.length
+    requires issuer_count <= issuers.length
+    requires route_count <= remap_scratch.length {
+    sort_routes_heapsort(routes, route_count);
+    match has_duplicate_route_loop(routes, route_count, 0u64) {
+        true -> EstablishmentRoutesOutcome {
+                status: ROUTE_ERR_DUPLICATE_ROUTE,
+                is_unrestricted: false,
+                route_count: 0u64,
+                issuer_count: 0u64
+            },
+        false -> {
+            let built: bool8 = build_inverse_remap_loop(routes, remap_scratch, route_count, 0u64);
+            match built {
+                false -> EstablishmentRoutesOutcome {
+                        status: ROUTE_ERR_LOST_ROUTE,
+                        is_unrestricted: false,
+                        route_count: 0u64,
+                        issuer_count: 0u64
+                    },
+                true -> {
+                    let mapped: bool8 = remap_issuers_loop(issuers, remap_scratch, issuer_count, route_count, 0u64);
+                    match mapped {
+                        false -> EstablishmentRoutesOutcome {
+                                status: ROUTE_ERR_LOST_ROUTE,
+                                is_unrestricted: false,
+                                route_count: 0u64,
+                                issuer_count: 0u64
+                            },
+                        true -> EstablishmentRoutesOutcome {
+                                status: ROUTE_OK,
+                                is_unrestricted: false,
+                                route_count: route_count,
+                                issuer_count: issuer_count
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine finalize_establishment_routes(
     issuance_kind: u64,
     routes: @mutable [EstablishmentRouteRow],
@@ -298,49 +347,7 @@ public machine finalize_establishment_routes(
                                         route_count: 0u64,
                                         issuer_count: 0u64
                                     },
-                                true -> {
-                                    sort_routes_heapsort(routes, route_count);
-                                    match has_duplicate_route_loop(routes, route_count, 0u64) {
-                                        true ->
-                                            EstablishmentRoutesOutcome {
-                                                status: ROUTE_ERR_DUPLICATE_ROUTE,
-                                                is_unrestricted: false,
-                                                route_count: 0u64,
-                                                issuer_count: 0u64
-                                            },
-                                        false -> {
-                                            let built: bool8 = build_inverse_remap_loop(routes, remap_scratch, route_count, 0u64);
-                                            match built {
-                                                false ->
-                                                    EstablishmentRoutesOutcome {
-                                                        status: ROUTE_ERR_LOST_ROUTE,
-                                                        is_unrestricted: false,
-                                                        route_count: 0u64,
-                                                        issuer_count: 0u64
-                                                    },
-                                                true -> {
-                                                    let mapped: bool8 = remap_issuers_loop(issuers, remap_scratch, issuer_count, route_count, 0u64);
-                                                    match mapped {
-                                                        false ->
-                                                            EstablishmentRoutesOutcome {
-                                                                status: ROUTE_ERR_LOST_ROUTE,
-                                                                is_unrestricted: false,
-                                                                route_count: 0u64,
-                                                                issuer_count: 0u64
-                                                            },
-                                                        true ->
-                                                            EstablishmentRoutesOutcome {
-                                                                status: ROUTE_OK,
-                                                                is_unrestricted: false,
-                                                                route_count: route_count,
-                                                                issuer_count: issuer_count
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                true -> finalize_multi_establishment_routes(routes, route_count, issuers, issuer_count, remap_scratch)
                             }
                     }
             }

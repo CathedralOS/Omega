@@ -3,6 +3,7 @@
 use super::*;
 
 pub(super) mod callbacks_and_closed_reach;
+#[path = "declaration_forms/declaration_forms.rs"]
 pub(super) mod declaration_forms;
 pub(super) mod entry_contracts;
 pub(super) mod provider_contracts;
