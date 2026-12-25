@@ -1,5 +1,5 @@
 use driver/source_batch/support/packed_syntax.omg as packed;
-use {lowered_program_names}/publication_facts.omg as publication_names;
+use {checked_program_to_psi}/production/root_bindings.omg;
 use driver/source_batch/stages/type_source_batch.omg as typing;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as canonical;
 use {checked_program_to_psi}/returned_reference_test.omg as reference;
@@ -103,8 +103,8 @@ machine verify_binding(
     check(sites.roots.rows[0].prepare.operation_id > 0 && sites.roots.rows[0].prepare.operation_id < sites.roots.rows[0].bind.operation_id);
     check(sites.roots.rows[0].prepare.boundary_id != 0 && sites.roots.rows[0].bind.boundary_id != 0);
     check(sites.roots.rows[0].prepare.boundary_id != sites.roots.rows[0].bind.boundary_id);
-    check(|publication_names|::matches_text(@sites.roots.names, sites.roots.rows[0].request.slot, "linux_x86_64::ProgramEntry"));
-    check(|publication_names|::matches_text(@sites.roots.names, sites.roots.rows[0].request.implementation, "main"));
+    check(|root_bindings|::matches_text(@sites.roots.names, sites.roots.rows[0].request.slot, "linux_x86_64::ProgramEntry"));
+    check(|root_bindings|::matches_text(@sites.roots.names, sites.roots.rows[0].request.implementation, "main"));
 }
 
 machine verify_site(
