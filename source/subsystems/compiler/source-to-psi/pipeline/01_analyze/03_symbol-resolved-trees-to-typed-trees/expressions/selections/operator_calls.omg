@@ -110,54 +110,17 @@ public machine narrow_shift_candidates_inline(
 public machine classify_operator_selection_outcome(
     counts: OperatorSelectionCounts
 ) -> u32 {
-    transition counts.all_operands_anonymous {
-        true -> OP_MEANING_NONE,
-        false -> {
-            transition counts.bound_meaning_count > 1u32 {
-                true -> OP_MEANING_ERR_AMBIGUOUS_BOUND,
-                false -> {
-                    transition counts.bound_meaning_count == 1u32 {
-                        true -> {
-                            transition counts.direct_candidate_count == 0u32 {
-                                true -> OP_MEANING_BOUND_MEMBER,
-                                false -> OP_MEANING_ERR_AMBIGUOUS_DIRECT_AND_BOUND
-                            }
-                        },
-                        false -> {
-                            transition counts.direct_candidate_count == 0u32 {
-                                true -> {
-                                    transition counts.is_indexed {
-                                        true -> OP_MEANING_NONE,
-                                        false -> {
-                                            transition counts.boundary_requirement_count == 0u32 {
-                                                true -> OP_MEANING_NONE,
-                                                false -> {
-                                                    transition counts.boundary_requirement_count == 1u32 {
-                                                        true -> OP_MEANING_BOUNDARY_TRAIT,
-                                                        false -> OP_MEANING_ERR_AMBIGUOUS_BOUNDARY
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    transition counts.direct_candidate_count > 1u32 {
-                                        true -> OP_MEANING_ERR_AMBIGUOUS_DIRECT,
-                                        false -> {
-                                            transition counts.direct_has_write_only_borrow {
-                                                true -> OP_MEANING_NONE,
-                                                false -> OP_MEANING_DIRECT
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    transition {
+        counts.all_operands_anonymous -> OP_MEANING_NONE,
+        counts.bound_meaning_count > 1u32 -> OP_MEANING_ERR_AMBIGUOUS_BOUND,
+        counts.bound_meaning_count == 1u32 && counts.direct_candidate_count == 0u32 -> OP_MEANING_BOUND_MEMBER,
+        counts.bound_meaning_count == 1u32 -> OP_MEANING_ERR_AMBIGUOUS_DIRECT_AND_BOUND,
+        counts.direct_candidate_count == 0u32 && (counts.is_indexed || counts.boundary_requirement_count == 0u32) -> OP_MEANING_NONE,
+        counts.direct_candidate_count == 0u32 && counts.boundary_requirement_count == 1u32 -> OP_MEANING_BOUNDARY_TRAIT,
+        counts.direct_candidate_count == 0u32 -> OP_MEANING_ERR_AMBIGUOUS_BOUNDARY,
+        counts.direct_candidate_count > 1u32 -> OP_MEANING_ERR_AMBIGUOUS_DIRECT,
+        counts.direct_has_write_only_borrow -> OP_MEANING_NONE,
+        _ -> OP_MEANING_DIRECT
     }
 }
 

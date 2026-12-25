@@ -105,32 +105,15 @@ machine scan_unreceived_carrier(
         false -> {
             let row: UnreceivedCarrierCandidate = candidates[cursor];
             let disallowed_owner: bool8 = row.has_type_parameters || row.has_data_owner || row.has_declaration_owner;
-            transition disallowed_owner {
-                true -> UnreceivedCarrierResult { status: CARRIER_STATUS_REJECT, return_type: CALL_SEL_ABSENT },
-                false -> {
-                    let eligible: bool8 = (row.parameter_count == argument_count) && (row.return_type != CALL_SEL_ABSENT);
-                    transition eligible {
-                        false -> scan_unreceived_carrier(candidates, argument_count, cursor + 1u64, has_selected, selected_return, selected_carrier),
-                        true -> {
-                            transition row.bare_carrier_identity == CALL_SEL_ABSENT {
-                                true -> UnreceivedCarrierResult { status: CARRIER_STATUS_REJECT, return_type: CALL_SEL_ABSENT },
-                                false -> {
-                                    transition has_selected {
-                                        false ->
-                                            scan_unreceived_carrier(candidates, argument_count, cursor + 1u64, true, row.return_type, row.bare_carrier_identity),
-                                        true -> {
-                                            transition selected_carrier == row.bare_carrier_identity {
-                                                true ->
-                                                    scan_unreceived_carrier(candidates, argument_count, cursor + 1u64, true, selected_return, selected_carrier),
-                                                false -> UnreceivedCarrierResult { status: CARRIER_STATUS_REJECT, return_type: CALL_SEL_ABSENT }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let eligible: bool8 = (row.parameter_count == argument_count) && (row.return_type != CALL_SEL_ABSENT);
+            transition {
+                disallowed_owner -> UnreceivedCarrierResult { status: CARRIER_STATUS_REJECT, return_type: CALL_SEL_ABSENT },
+                !eligible -> scan_unreceived_carrier(candidates, argument_count, cursor + 1u64, has_selected, selected_return, selected_carrier),
+                row.bare_carrier_identity == CALL_SEL_ABSENT -> UnreceivedCarrierResult { status: CARRIER_STATUS_REJECT, return_type: CALL_SEL_ABSENT },
+                !has_selected -> scan_unreceived_carrier(candidates, argument_count, cursor + 1u64, true, row.return_type, row.bare_carrier_identity),
+                selected_carrier == row.bare_carrier_identity ->
+                    scan_unreceived_carrier(candidates, argument_count, cursor + 1u64, true, selected_return, selected_carrier),
+                _ -> UnreceivedCarrierResult { status: CARRIER_STATUS_REJECT, return_type: CALL_SEL_ABSENT }
             }
         }
     }

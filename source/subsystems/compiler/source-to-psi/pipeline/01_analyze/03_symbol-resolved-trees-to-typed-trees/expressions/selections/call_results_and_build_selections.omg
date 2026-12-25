@@ -201,30 +201,24 @@ public machine probe_computed_receiver_chain(
                         },
                     _ -> {
                         let node: ReceiverExprNode = exprs[index];
-                        match node.kind == EXPR_CALL {
-                            true -> ReceiverProbeResult {
+                        match {
+                            node.kind == EXPR_CALL -> ReceiverProbeResult {
                                     rooted_at_call: true,
                                     call_target: node.call_target,
                                     projection_depth: depth
                                 },
-                            _ ->
-                                match node.kind == EXPR_MEMBER || node.kind == EXPR_INDEXED {
-                                    true -> {
-                                        let nd: u64 = match depth < 4294967295u64 {
-                                            true -> depth + 1u64,
-                                            _ -> depth
-                                        };
-                                        walk(exprs, node.child_expr, nd, steps + 1u64)
-                                    },
-                                    _ ->
-                                        match node.kind == EXPR_BORROW {
-                                            true -> walk(exprs, node.child_expr, depth, steps + 1u64),
-                                            _ -> ReceiverProbeResult {
-                                                    rooted_at_call: false,
-                                                    call_target: 0u32,
-                                                    projection_depth: 0u64
-                                                }
-                                        }
+                            node.kind == EXPR_MEMBER || node.kind == EXPR_INDEXED -> {
+                                let nd: u64 = match depth < 4294967295u64 {
+                                    true -> depth + 1u64,
+                                    _ -> depth
+                                };
+                                walk(exprs, node.child_expr, nd, steps + 1u64)
+                            },
+                            node.kind == EXPR_BORROW -> walk(exprs, node.child_expr, depth, steps + 1u64),
+                            _ -> ReceiverProbeResult {
+                                    rooted_at_call: false,
+                                    call_target: 0u32,
+                                    projection_depth: 0u64
                                 }
                         }
                     }

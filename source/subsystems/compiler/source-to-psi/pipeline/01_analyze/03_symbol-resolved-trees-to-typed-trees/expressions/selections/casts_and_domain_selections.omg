@@ -136,44 +136,38 @@ public machine finalize_domain_selections_in_place(
                                 },
                             _ -> {
                                 let row: SelectionRow = selections[oidx];
-                                match row.state == SEL_STATE_RESOLVED {
-                                    true ->
-                                        match row.resolved_symbol != unit_value.domain_symbol {
-                                            true ->
-                                                FinalizeDomainsResult {
-                                                    status: CUSTODY_ERR_CHANGED_TARGET,
-                                                    finalized_count: fin,
-                                                    verified_existing_count: existing
-                                                },
-                                            _ -> {
-                                                let ne: u64 = match existing < 4294967295u64 {
-                                                    true -> existing + 1u64,
-                                                    _ -> existing
-                                                };
-                                                walk(updates, selections, index + 1u64, fin, ne)
-                                            }
+                                match {
+                                    row.state == SEL_STATE_RESOLVED && row.resolved_symbol != unit_value.domain_symbol ->
+                                        FinalizeDomainsResult {
+                                            status: CUSTODY_ERR_CHANGED_TARGET,
+                                            finalized_count: fin,
+                                            verified_existing_count: existing
                                         },
+                                    row.state == SEL_STATE_RESOLVED -> {
+                                        let ne: u64 = match existing < 4294967295u64 {
+                                            true -> existing + 1u64,
+                                            _ -> existing
+                                        };
+                                        walk(updates, selections, index + 1u64, fin, ne)
+                                    },
+                                    row.state == SEL_STATE_LATE_BOUND_DOMAIN -> {
+                                        selections[oidx] = SelectionRow {
+                                            kind: row.kind,
+                                            state: SEL_STATE_RESOLVED,
+                                            resolved_symbol: unit_value.domain_symbol,
+                                            has_nonempty_span: row.has_nonempty_span
+                                        };
+                                        let nf: u64 = match fin < 4294967295u64 {
+                                            true -> fin + 1u64,
+                                            _ -> fin
+                                        };
+                                        walk(updates, selections, index + 1u64, nf, existing)
+                                    },
                                     _ ->
-                                        match row.state == SEL_STATE_LATE_BOUND_DOMAIN {
-                                            true -> {
-                                                selections[oidx] = SelectionRow {
-                                                    kind: row.kind,
-                                                    state: SEL_STATE_RESOLVED,
-                                                    resolved_symbol: unit_value.domain_symbol,
-                                                    has_nonempty_span: row.has_nonempty_span
-                                                };
-                                                let nf: u64 = match fin < 4294967295u64 {
-                                                    true -> fin + 1u64,
-                                                    _ -> fin
-                                                };
-                                                walk(updates, selections, index + 1u64, nf, existing)
-                                            },
-                                            _ ->
-                                                FinalizeDomainsResult {
-                                                    status: CUSTODY_ERR_INVALID_SPAN_OR_BINDING,
-                                                    finalized_count: fin,
-                                                    verified_existing_count: existing
-                                                }
+                                        FinalizeDomainsResult {
+                                            status: CUSTODY_ERR_INVALID_SPAN_OR_BINDING,
+                                            finalized_count: fin,
+                                            verified_existing_count: existing
                                         }
                                 }
                             }
