@@ -182,7 +182,9 @@ pub(super) fn prepare<'host, 'code>(
         // supplies against the completed scalar scope's primary targets/layouts.
         let supplies = runtime_supplies(&program, &admitted, &targets, &layouts)?;
         let requirements = program
-            .execution_requirements(Some(&supplies))
+            .execution_requirements(
+                terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&supplies),
+            )
             .map_err(|error| format!("Build helper demands: {error:?}"))?;
         let completed = prepare_scalar_applications(
             artifact,

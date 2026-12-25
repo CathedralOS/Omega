@@ -52,7 +52,7 @@ mod assembly_return_tests {
                 let artifact = artifact(register);
                 let program = TerminalProgram::borrow(artifact.view()).unwrap();
                 assert!(matches!(
-                    program.execution_requirements(None),
+                    program.execution_requirements(Default::default()),
                     Err(TerminalInterpretError::UnsupportedSemanticVariant(
                         "assembly catalog target requirement is not established by the target environment"
                     ))
@@ -71,7 +71,9 @@ mod assembly_return_tests {
                         x86_flags: None,
                     })
                     .unwrap();
-                let result = program.execution_requirements(Some(&supplies));
+                let result = program.execution_requirements(
+                    crate::TerminalExecutionRequirementsRequest::installed(&supplies),
+                );
                 if compatible {
                     result.unwrap();
                 } else {
@@ -565,7 +567,10 @@ mod private_entry_target_tests {
         let recipes = std::slice::from_ref(&recipe);
         assert!(
             program
-                .execution_requirements_with_private_entry_ram(None, recipes)
+                .execution_requirements(crate::TerminalExecutionRequirementsRequest {
+                    private_entry_ram: recipes,
+                    ..Default::default()
+                })
                 .is_err()
         );
         {
@@ -598,7 +603,11 @@ mod private_entry_target_tests {
                 })
                 .expect("genuine admitted other-target installation");
             assert!(matches!(
-            program.execution_requirements_with_private_entry_ram(Some(&installation), recipes),
+            program.execution_requirements(crate::TerminalExecutionRequirementsRequest {
+                installation: Some(&installation),
+                private_entry_ram: recipes,
+                ..Default::default()
+            }),
             Err(crate::boundary::errors::TerminalInterpretError::TargetLayoutSelectionIdentityMismatch)
         ));
         }

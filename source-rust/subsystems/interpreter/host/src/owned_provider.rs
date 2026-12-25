@@ -623,7 +623,9 @@ impl OwnedPsiProvider {
             return Err("provider installation selects a different machine".into());
         }
         let needs = program
-            .execution_requirements(Some(&supplies))
+            .execution_requirements(
+                terminal_interpreter::TerminalExecutionRequirementsRequest::installed(&supplies),
+            )
             .map_err(|error| format!("exported provider dependencies: {error:?}"))?;
         if !(needs.imports.is_empty()
             && needs.missing_providers.is_empty()

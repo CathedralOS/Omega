@@ -143,7 +143,11 @@ pub(super) fn discover<'artifact, R: super::TargetImportRealizations>(
                         })
                         .map_err(|error| format!("scalar evaluation supplies: {error:?}"))?;
                     let requirements = program
-                        .execution_requirements(Some(&installation))
+                        .execution_requirements(
+                            terminal_interpreter::TerminalExecutionRequirementsRequest::installed(
+                                &installation,
+                            ),
+                        )
                         .map_err(|error| format!("scalar evaluation dependencies: {error:?}"))?;
                     // A constant may reach an operation its target
                     // executes without a checked body, such as a

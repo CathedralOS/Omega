@@ -305,38 +305,41 @@ fn select_implementations<'values>(
         .map_err(|reason| TerminalInterpretError::ScalarApplicationEvaluation(reason.into()))
 }
 
+/// Options for computing a program's execution requirements.
+#[derive(Default)]
+pub struct TerminalExecutionRequirementsRequest<'a, 'analysis, 'artifact> {
+    pub installation: Option<&'a TerminalRuntimeSupplies>,
+    pub private_entry_ram: &'a [psi_entry_memory::CheckedPrivateEntryRamRecipe],
+    pub scalars: Option<&'a psi_scalar_applications::AdmittedScalarApplications>,
+    pub callable_analysis: Option<&'a TerminalCallableAnalysis<'analysis, 'artifact>>,
+    pub import_paths: Option<&'a mut TerminalImportPaths>,
+}
+
+impl<'a> TerminalExecutionRequirementsRequest<'a, '_, '_> {
+    pub fn installed(installation: &'a TerminalRuntimeSupplies) -> Self {
+        Self::for_installation(Some(installation))
+    }
+
+    pub fn for_installation(installation: Option<&'a TerminalRuntimeSupplies>) -> Self {
+        Self {
+            installation,
+            ..Self::default()
+        }
+    }
+}
+
 pub(crate) fn check(
     program: &AdmittedTerminalProgram,
-    installation: Option<&TerminalRuntimeSupplies>,
+    request: TerminalExecutionRequirementsRequest<'_, '_, '_>,
 ) -> Result<TerminalExecutionRequirements, TerminalInterpretError> {
-    check_with_private_entry_ram(program, installation, &[], None, None)
-}
-
-pub(crate) fn check_with_private_entry_ram(
-    program: &AdmittedTerminalProgram,
-    installation: Option<&TerminalRuntimeSupplies>,
-    private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
-    scalar_scope: Option<&psi_scalar_applications::ScalarScopeInputs>,
-    analysis: Option<&TerminalCallableAnalysis<'_, '_>>,
-) -> Result<TerminalExecutionRequirements, TerminalInterpretError> {
-    check_with_import_paths(
-        program,
+    let TerminalExecutionRequirementsRequest {
         installation,
         private_entry_ram,
-        scalar_scope,
-        analysis,
-        None,
-    )
-}
-
-pub(crate) fn check_with_import_paths(
-    program: &AdmittedTerminalProgram,
-    installation: Option<&TerminalRuntimeSupplies>,
-    private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
-    scalar_scope: Option<&psi_scalar_applications::ScalarScopeInputs>,
-    analysis: Option<&TerminalCallableAnalysis<'_, '_>>,
-    paths: Option<&mut TerminalImportPaths>,
-) -> Result<TerminalExecutionRequirements, TerminalInterpretError> {
+        scalars,
+        callable_analysis: analysis,
+        import_paths: paths,
+    } = request;
+    let scalar_scope = scalars.map(|admission| admission.primary());
     let entry = program.resolve_entry(installation)?;
     if private_entry_ram.iter().any(|recipe| {
         !installation
