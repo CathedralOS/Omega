@@ -428,6 +428,122 @@ machine insert_live_helper(
     }
 }
 
+machine float_vreg_err(
+    status: FloatStatus
+) -> FloatVregRes {
+    FloatVregRes { status: status, has_vreg: false, vreg: 0u64 }
+}
+
+machine ensure_vec_from_f64_def(
+    value_id: u32,
+    expected_format: FloatFormat,
+    fd: FloatF64Def,
+    rk: NativeFloatRegKeys,
+    st: @mutable FloatBuilderState,
+    insts: @mutable [FloatInst],
+    vregs: @mutable [FloatVreg],
+    live_entries: @mutable [|ifa|::LiveFloatEntry]
+) -> FloatVregRes {
+    match {
+        !float_format_eq(fd.format, expected_format) -> float_vreg_err(FloatStatus::ErrCustody),
+        rk.uses_float64 -> {
+            insert_live_helper(st, live_entries, value_id, fd.vreg, false, rk.max_live_gpr_shadows);
+            FloatVregRes { status: FloatStatus::Ok, has_vreg: true, vreg: fd.vreg }
+        },
+        !rk.has_f64_to_vec128 -> float_vreg_err(FloatStatus::ErrCustody),
+        _ -> {
+            let vec_r: FloatVregRes = alloc_vreg(st, vregs, value_id, FloatVregClass::Vec128, expected_format, false);
+            match float_status_is_ok(vec_r.status) {
+                false -> vec_r,
+                true -> {
+                    let br_st: FloatStatus = push_inst(
+                        st,
+                        insts,
+                        FloatInstKind::Float64ToVector128,
+                        rk.f64_to_vec128_key,
+                        expected_format,
+                        0u8,
+                        FloatCmpRel::Equal,
+                        FloatPolicyKind::Trapping,
+                        0u64,
+                        2u8,
+                        fd.vreg,
+                        vec_r.vreg,
+                        0u64
+                    );
+                    match float_status_is_ok(br_st) {
+                        false -> float_vreg_err(br_st),
+                        true -> {
+                            insert_live_helper(st, live_entries, value_id, vec_r.vreg, false, rk.max_live_gpr_shadows);
+                            vec_r
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ensure_vec_from_gpr_def(
+    value_id: u32,
+    expected_format: FloatFormat,
+    gd: FloatGprDef,
+    rk: NativeFloatRegKeys,
+    st: @mutable FloatBuilderState,
+    insts: @mutable [FloatInst],
+    vregs: @mutable [FloatVreg],
+    live_entries: @mutable [|ifa|::LiveFloatEntry]
+) -> FloatVregRes {
+    match !gd.is_bool && float_format_eq(gd.format, expected_format) {
+        false -> float_vreg_err(FloatStatus::ErrCustody),
+        true -> {
+            let dst_cls: FloatVregClass = match rk.uses_float64 {
+                true -> FloatVregClass::Float64,
+                false -> FloatVregClass::Vec128
+            };
+            let vec_r: FloatVregRes = alloc_vreg(st, vregs, value_id, dst_cls, expected_format, false);
+            match float_status_is_ok(vec_r.status) {
+                false -> vec_r,
+                true -> {
+                    let is_f32: bool8 = float_format_eq(expected_format, FloatFormat::Binary32);
+                    let mv_kind: FloatInstKind = match {
+                        rk.uses_float64 && is_f32 -> FloatInstKind::BitsToFloat32,
+                        rk.uses_float64 -> FloatInstKind::BitsToFloat64,
+                        is_f32 -> FloatInstKind::GprToVec32,
+                        _ -> FloatInstKind::GprToVec64
+                    };
+                    let mv_key: u32 = match is_f32 {
+                        true -> rk.from_gpr32_key,
+                        false -> rk.from_gpr64_key
+                    };
+                    let mv_st: FloatStatus = push_inst(
+                        st,
+                        insts,
+                        mv_kind,
+                        mv_key,
+                        expected_format,
+                        0u8,
+                        FloatCmpRel::Equal,
+                        FloatPolicyKind::Trapping,
+                        0u64,
+                        2u8,
+                        gd.vreg,
+                        vec_r.vreg,
+                        0u64
+                    );
+                    match float_status_is_ok(mv_st) {
+                        false -> float_vreg_err(mv_st),
+                        true -> {
+                            insert_live_helper(st, live_entries, value_id, vec_r.vreg, false, rk.max_live_gpr_shadows);
+                            vec_r
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine ensure_vec_operand(
     value_id: u32,
     expected_format: FloatFormat,
@@ -444,168 +560,30 @@ public machine ensure_vec_operand(
     let cur_f64: u64 = st.f64_def_len;
     let cur_gpr: u64 = st.gpr_def_len;
     match !st.has_reg_keys || cur_live > live_entries.length || cur_entry > entry_entries.length || cur_f64 > f64_defs.length || cur_gpr > gpr_defs.length {
-        true -> FloatVregRes { status: FloatStatus::ErrCustody, has_vreg: false, vreg: 0u64 },
+        true -> float_vreg_err(FloatStatus::ErrCustody),
         false -> {
-            // 1. Live segment register hit.
             let l_pos: u64 = find_live_entry_loop(live_entries, cur_live, value_id, 0u64);
-            match l_pos < cur_live {
-                true -> {
-                    let hit: |ifa|::LiveFloatEntry = live_entries[l_pos];
-                    FloatVregRes {
+            let e_hit: u64 = match !st.entry_clobbered_in_block {
+                true -> |ifa|::lookup_entry_float_sorted(entry_entries, cur_entry, value_id),
+                false -> cur_entry
+            };
+            let f_pos: u64 = find_f64_def_loop(f64_defs, cur_f64, value_id, 0u64);
+            let g_pos: u64 = find_gpr_def_loop(gpr_defs, cur_gpr, value_id, 0u64);
+            let rk: NativeFloatRegKeys = st.reg_keys;
+            match {
+                l_pos < cur_live -> FloatVregRes {
                         status: FloatStatus::Ok,
                         has_vreg: true,
-                        vreg: hit.register_id as u64
-                    }
-                },
-                false -> {
-                    // 2. Barrier-free entry float parameter hit.
-                    let e_hit: u64 = match !st.entry_clobbered_in_block {
-                        true -> |ifa|::lookup_entry_float_sorted(entry_entries, cur_entry, value_id),
-                        false -> cur_entry
-                    };
-                    match e_hit < cur_entry {
-                        true -> {
-                            let eh: |ifa|::LiveFloatEntry = entry_entries[e_hit];
-                            FloatVregRes {
-                                status: FloatStatus::Ok,
-                                has_vreg: true,
-                                vreg: eh.register_id as u64
-                            }
-                        },
-                        false -> {
-                            let rk: NativeFloatRegKeys = st.reg_keys;
-                            // 3. Callee-saved FLOAT64 definition lookup.
-                            let f_pos: u64 = find_f64_def_loop(f64_defs, cur_f64, value_id, 0u64);
-                            match f_pos < cur_f64 {
-                                true -> {
-                                    let fd: FloatF64Def = f64_defs[f_pos];
-                                    match float_format_eq(fd.format, expected_format) {
-                                        false -> FloatVregRes { status: FloatStatus::ErrCustody, has_vreg: false, vreg: 0u64 },
-                                        true ->
-                                            match rk.uses_float64 {
-                                                true -> {
-                                                    insert_live_helper(st, live_entries, value_id, fd.vreg, false, rk.max_live_gpr_shadows);
-                                                    FloatVregRes { status: FloatStatus::Ok, has_vreg: true, vreg: fd.vreg }
-                                                },
-                                                false ->
-                                                    match rk.has_f64_to_vec128 {
-                                                        false -> FloatVregRes { status: FloatStatus::ErrCustody, has_vreg: false, vreg: 0u64 },
-                                                        true -> {
-                                                            let vec_r: FloatVregRes = alloc_vreg(
-                                                                st,
-                                                                vregs,
-                                                                value_id,
-                                                                FloatVregClass::Vec128,
-                                                                expected_format,
-                                                                false
-                                                            );
-                                                            match float_status_is_ok(vec_r.status) {
-                                                                false -> vec_r,
-                                                                true -> {
-                                                                    let br_st: FloatStatus = push_inst(
-                                                                        st,
-                                                                        insts,
-                                                                        FloatInstKind::Float64ToVector128,
-                                                                        rk.f64_to_vec128_key,
-                                                                        expected_format,
-                                                                        0u8,
-                                                                        FloatCmpRel::Equal,
-                                                                        FloatPolicyKind::Trapping,
-                                                                        0u64,
-                                                                        2u8,
-                                                                        fd.vreg,
-                                                                        vec_r.vreg,
-                                                                        0u64
-                                                                    );
-                                                                    match float_status_is_ok(br_st) {
-                                                                        false -> FloatVregRes { status: br_st, has_vreg: false, vreg: 0u64 },
-                                                                        true -> {
-                                                                            insert_live_helper(
-                                                                                st,
-                                                                                live_entries,
-                                                                                value_id,
-                                                                                vec_r.vreg,
-                                                                                false,
-                                                                                rk.max_live_gpr_shadows
-                                                                            );
-                                                                            vec_r
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                                },
-                                false -> {
-                                    // 4. GPR fallback -> move bits into vector/float register and cache shadow.
-                                    let g_pos: u64 = find_gpr_def_loop(gpr_defs, cur_gpr, value_id, 0u64);
-                                    match g_pos < cur_gpr {
-                                        false -> FloatVregRes { status: FloatStatus::ErrCustody, has_vreg: false, vreg: 0u64 },
-                                        true -> {
-                                            let gd: FloatGprDef = gpr_defs[g_pos];
-                                            match !gd.is_bool && float_format_eq(gd.format, expected_format) {
-                                                false -> FloatVregRes { status: FloatStatus::ErrCustody, has_vreg: false, vreg: 0u64 },
-                                                true -> {
-                                                    let dst_cls: FloatVregClass = match rk.uses_float64 {
-                                                        true -> FloatVregClass::Float64,
-                                                        false -> FloatVregClass::Vec128
-                                                    };
-                                                    let vec_r: FloatVregRes = alloc_vreg(st, vregs, value_id, dst_cls, expected_format, false);
-                                                    match float_status_is_ok(vec_r.status) {
-                                                        false -> vec_r,
-                                                        true -> {
-                                                            let is_f32: bool8 = float_format_eq(expected_format, FloatFormat::Binary32);
-                                                            let mv_kind: FloatInstKind = match rk.uses_float64 {
-                                                                true ->
-                                                                    match is_f32 {
-                                                                        true -> FloatInstKind::BitsToFloat32,
-                                                                        false -> FloatInstKind::BitsToFloat64
-                                                                    },
-                                                                false ->
-                                                                    match is_f32 {
-                                                                        true -> FloatInstKind::GprToVec32,
-                                                                        false -> FloatInstKind::GprToVec64
-                                                                    }
-                                                            };
-                                                            let mv_key: u32 = match is_f32 {
-                                                                true -> rk.from_gpr32_key,
-                                                                false -> rk.from_gpr64_key
-                                                            };
-                                                            let mv_st: FloatStatus = push_inst(
-                                                                st,
-                                                                insts,
-                                                                mv_kind,
-                                                                mv_key,
-                                                                expected_format,
-                                                                0u8,
-                                                                FloatCmpRel::Equal,
-                                                                FloatPolicyKind::Trapping,
-                                                                0u64,
-                                                                2u8,
-                                                                gd.vreg,
-                                                                vec_r.vreg,
-                                                                0u64
-                                                            );
-                                                            match float_status_is_ok(mv_st) {
-                                                                false -> FloatVregRes { status: mv_st, has_vreg: false, vreg: 0u64 },
-                                                                true -> {
-                                                                    insert_live_helper(st, live_entries, value_id, vec_r.vreg, false, rk.max_live_gpr_shadows);
-                                                                    vec_r
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                        vreg: live_entries[l_pos].register_id as u64
+                    },
+                e_hit < cur_entry -> FloatVregRes {
+                        status: FloatStatus::Ok,
+                        has_vreg: true,
+                        vreg: entry_entries[e_hit].register_id as u64
+                    },
+                f_pos < cur_f64 -> ensure_vec_from_f64_def(value_id, expected_format, f64_defs[f_pos], rk, st, insts, vregs, live_entries),
+                g_pos < cur_gpr -> ensure_vec_from_gpr_def(value_id, expected_format, gpr_defs[g_pos], rk, st, insts, vregs, live_entries),
+                _ -> float_vreg_err(FloatStatus::ErrCustody)
             }
         }
     }
@@ -802,6 +780,344 @@ public data FloatArithRequest [copy] {
     is_float64: bool8;
 }
 
+machine push_float_arith_inst(
+    req: FloatArithRequest,
+    is_bin: bool8,
+    op_inst_kind: FloatInstKind,
+    op_inst_key: u32,
+    op_cnt: u8,
+    v0_vreg: u64,
+    v1_vreg: u64,
+    dst_vreg: u64,
+    st: @mutable FloatBuilderState,
+    insts: @mutable [FloatInst]
+) -> FloatStatus {
+    push_inst(
+        st,
+        insts,
+        op_inst_kind,
+        op_inst_key,
+        req.format,
+        req.op_kind,
+        req.cmp_rel,
+        FloatPolicyKind::Trapping,
+        0u64,
+        op_cnt,
+        v0_vreg,
+        match is_bin {
+            true -> v1_vreg,
+            false -> dst_vreg
+        },
+        match is_bin {
+            true -> dst_vreg,
+            false -> 0u64
+        }
+    )
+}
+
+machine emit_float_compare_op(
+    req: FloatArithRequest,
+    rk: NativeFloatRegKeys,
+    v0_vreg: u64,
+    v1_vreg: u64,
+    st: @mutable FloatBuilderState,
+    insts: @mutable [FloatInst],
+    vregs: @mutable [FloatVreg]
+) -> FloatVregRes {
+    let out_b: FloatVregRes = alloc_vreg(st, vregs, req.result_value_id, FloatVregClass::Gpr64, req.result_format, true);
+    match float_status_is_ok(out_b.status) {
+        false -> out_b,
+        true -> {
+            let c_st: FloatStatus = push_inst(
+                st,
+                insts,
+                FloatInstKind::ScalarFloatCompareReg,
+                rk.compare_key,
+                req.format,
+                req.op_kind,
+                req.cmp_rel,
+                FloatPolicyKind::Trapping,
+                0u64,
+                3u8,
+                v0_vreg,
+                v1_vreg,
+                out_b.vreg
+            );
+            match float_status_is_ok(c_st) {
+                true -> out_b,
+                false -> float_vreg_err(c_st)
+            }
+        }
+    }
+}
+
+machine emit_float_vec_only_arith(
+    req: FloatArithRequest,
+    rk: NativeFloatRegKeys,
+    is_bin: bool8,
+    op_inst_kind: FloatInstKind,
+    op_inst_key: u32,
+    op_cnt: u8,
+    arith_cls: FloatVregClass,
+    v0_vreg: u64,
+    v1_vreg: u64,
+    st: @mutable FloatBuilderState,
+    insts: @mutable [FloatInst],
+    vregs: @mutable [FloatVreg],
+    live_entries: @mutable [|ifa|::LiveFloatEntry]
+) -> FloatVregRes {
+    let dst_v: FloatVregRes = alloc_vreg(st, vregs, req.result_value_id, arith_cls, req.result_format, false);
+    match float_status_is_ok(dst_v.status) {
+        false -> dst_v,
+        true -> {
+            let p_st: FloatStatus = push_float_arith_inst(req, is_bin, op_inst_kind, op_inst_key, op_cnt, v0_vreg, v1_vreg, dst_v.vreg, st, insts);
+            match float_status_is_ok(p_st) {
+                false -> float_vreg_err(p_st),
+                true -> {
+                    insert_live_helper(st, live_entries, req.result_value_id, dst_v.vreg, true, rk.max_live_gpr_shadows);
+                    float_vreg_err(FloatStatus::Ok)
+                }
+            }
+        }
+    }
+}
+
+machine emit_float_f64_via_vec128(
+    req: FloatArithRequest,
+    rk: NativeFloatRegKeys,
+    is_bin: bool8,
+    op_inst_kind: FloatInstKind,
+    op_inst_key: u32,
+    op_cnt: u8,
+    v0_vreg: u64,
+    v1_vreg: u64,
+    f64_out_vreg: u64,
+    st: @mutable FloatBuilderState,
+    insts: @mutable [FloatInst],
+    vregs: @mutable [FloatVreg]
+) -> FloatVregRes {
+    match rk.has_vec128_to_f64 {
+        false -> float_vreg_err(FloatStatus::ErrCustody),
+        true -> {
+            let dst_vec: FloatVregRes = alloc_vreg(st, vregs, req.result_value_id, FloatVregClass::Vec128, req.result_format, false);
+            match float_status_is_ok(dst_vec.status) {
+                false -> dst_vec,
+                true -> {
+                    let a_st: FloatStatus = push_float_arith_inst(req, is_bin, op_inst_kind, op_inst_key, op_cnt, v0_vreg, v1_vreg, dst_vec.vreg, st, insts);
+                    match float_status_is_ok(a_st) {
+                        false -> float_vreg_err(a_st),
+                        true -> {
+                            let conv_st: FloatStatus = push_inst(
+                                st,
+                                insts,
+                                FloatInstKind::Vector128ToFloat64,
+                                rk.vec128_to_f64_key,
+                                req.result_format,
+                                0u8,
+                                FloatCmpRel::Equal,
+                                FloatPolicyKind::Trapping,
+                                0u64,
+                                2u8,
+                                dst_vec.vreg,
+                                f64_out_vreg,
+                                0u64
+                            );
+                            FloatVregRes { status: conv_st, has_vreg: true, vreg: dst_vec.vreg }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_float_f64_arith(
+    req: FloatArithRequest,
+    rk: NativeFloatRegKeys,
+    is_bin: bool8,
+    op_inst_kind: FloatInstKind,
+    op_inst_key: u32,
+    op_cnt: u8,
+    v0_vreg: u64,
+    v1_vreg: u64,
+    st: @mutable FloatBuilderState,
+    insts: @mutable [FloatInst],
+    vregs: @mutable [FloatVreg],
+    live_entries: @mutable [|ifa|::LiveFloatEntry],
+    f64_defs: @mutable [FloatF64Def]
+) -> FloatVregRes {
+    let f64_out: FloatVregRes = alloc_vreg(st, vregs, req.result_value_id, FloatVregClass::Float64, req.result_format, false);
+    match float_status_is_ok(f64_out.status) {
+        false -> f64_out,
+        true -> {
+            let emitted: FloatVregRes = match rk.uses_float64 {
+                true -> {
+                    let em_st: FloatStatus = push_float_arith_inst(req, is_bin, op_inst_kind, op_inst_key, op_cnt, v0_vreg, v1_vreg, f64_out.vreg, st, insts);
+                    FloatVregRes { status: em_st, has_vreg: true, vreg: f64_out.vreg }
+                },
+                false -> emit_float_f64_via_vec128(req, rk, is_bin, op_inst_kind, op_inst_key, op_cnt, v0_vreg, v1_vreg, f64_out.vreg, st, insts, vregs)
+            };
+            let dlen: u64 = st.f64_def_len;
+            match {
+                !float_status_is_ok(emitted.status) -> float_vreg_err(emitted.status),
+                !(dlen < f64_defs.length) -> float_vreg_err(FloatStatus::ErrCapacity),
+                _ -> {
+                    f64_defs[dlen] = FloatF64Def {
+                        value_id: req.result_value_id,
+                        vreg: f64_out.vreg,
+                        format: req.result_format
+                    };
+                    st.f64_def_len = dlen + 1u64;
+                    insert_live_helper(st, live_entries, req.result_value_id, emitted.vreg, false, rk.max_live_gpr_shadows);
+                    float_vreg_err(FloatStatus::Ok)
+                }
+            }
+        }
+    }
+}
+
+machine emit_float_gpr_arith(
+    req: FloatArithRequest,
+    rk: NativeFloatRegKeys,
+    is_bin: bool8,
+    op_inst_kind: FloatInstKind,
+    op_inst_key: u32,
+    op_cnt: u8,
+    arith_cls: FloatVregClass,
+    v0_vreg: u64,
+    v1_vreg: u64,
+    st: @mutable FloatBuilderState,
+    insts: @mutable [FloatInst],
+    vregs: @mutable [FloatVreg],
+    live_entries: @mutable [|ifa|::LiveFloatEntry]
+) -> FloatVregRes {
+    let dst_vec: FloatVregRes = alloc_vreg(st, vregs, req.result_value_id, arith_cls, req.result_format, false);
+    match float_status_is_ok(dst_vec.status) {
+        false -> dst_vec,
+        true -> {
+            let a_st: FloatStatus = push_float_arith_inst(req, is_bin, op_inst_kind, op_inst_key, op_cnt, v0_vreg, v1_vreg, dst_vec.vreg, st, insts);
+            match float_status_is_ok(a_st) {
+                false -> float_vreg_err(a_st),
+                true -> {
+                    let gpr_out: FloatVregRes = alloc_vreg(st, vregs, req.result_value_id, FloatVregClass::Gpr64, req.result_format, false);
+                    match float_status_is_ok(gpr_out.status) {
+                        false -> gpr_out,
+                        true -> {
+                            let is_f32: bool8 = float_format_eq(req.result_format, FloatFormat::Binary32);
+                            let to_kind: FloatInstKind = match {
+                                rk.uses_float64 && is_f32 -> FloatInstKind::Float32ToBits,
+                                rk.uses_float64 -> FloatInstKind::Float64ToBits,
+                                is_f32 -> FloatInstKind::Vec32ToGpr,
+                                _ -> FloatInstKind::Vec64ToGpr
+                            };
+                            let to_key: u32 = match is_f32 {
+                                true -> rk.to_gpr32_key,
+                                false -> rk.to_gpr64_key
+                            };
+                            let m_st: FloatStatus = push_inst(
+                                st,
+                                insts,
+                                to_kind,
+                                to_key,
+                                req.result_format,
+                                0u8,
+                                FloatCmpRel::Equal,
+                                FloatPolicyKind::Trapping,
+                                0u64,
+                                2u8,
+                                dst_vec.vreg,
+                                gpr_out.vreg,
+                                0u64
+                            );
+                            match float_status_is_ok(m_st) {
+                                false -> float_vreg_err(m_st),
+                                true -> {
+                                    insert_live_helper(st, live_entries, req.result_value_id, dst_vec.vreg, false, rk.max_live_gpr_shadows);
+                                    gpr_out
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_float_semantic_fallback(
+    req: FloatArithRequest,
+    st: @mutable FloatBuilderState,
+    insts: @mutable [FloatInst],
+    vregs: @mutable [FloatVreg],
+    gpr_defs: @mutable [FloatGprDef]
+) -> FloatVregRes {
+    let cur_gpr: u64 = st.gpr_def_len;
+    match !st.has_semantic_float_key || cur_gpr > gpr_defs.length {
+        true -> float_vreg_err(FloatStatus::ErrCustody),
+        false -> {
+            let p0: u64 = find_gpr_def_loop(gpr_defs, cur_gpr, req.arg0_value_id, 0u64);
+            match p0 < cur_gpr {
+                false -> float_vreg_err(FloatStatus::ErrCustody),
+                true -> {
+                    let d0: FloatGprDef = gpr_defs[p0];
+                    let p1: u64 = match req.arg_count == 2u64 {
+                        true -> find_gpr_def_loop(gpr_defs, cur_gpr, req.arg1_value_id, 0u64),
+                        false -> 0u64
+                    };
+                    let ok0: bool8 = !d0.is_bool && float_format_eq(d0.format, req.operand_format);
+                    let ok1: bool8 = match {
+                        req.arg_count != 2u64 -> true,
+                        !(p1 < cur_gpr) -> false,
+                        _ -> !gpr_defs[p1].is_bool && float_format_eq(gpr_defs[p1].format, req.operand_format)
+                    };
+                    match ok0 && ok1 {
+                        false -> float_vreg_err(FloatStatus::ErrCustody),
+                        true -> {
+                            let out_g: FloatVregRes = alloc_vreg(st, vregs, req.result_value_id, FloatVregClass::Gpr64, req.result_format, req.result_is_bool);
+                            match float_status_is_ok(out_g.status) {
+                                false -> out_g,
+                                true -> {
+                                    let r1: u64 = match req.arg_count == 2u64 && p1 < cur_gpr {
+                                        true -> gpr_defs[p1].vreg,
+                                        false -> out_g.vreg
+                                    };
+                                    let r2: u64 = match req.arg_count == 2u64 {
+                                        true -> out_g.vreg,
+                                        false -> 0u64
+                                    };
+                                    let op_cnt: u8 = match req.arg_count == 2u64 {
+                                        true -> 3u8,
+                                        false -> 2u8
+                                    };
+                                    let p_st: FloatStatus = push_inst(
+                                        st,
+                                        insts,
+                                        FloatInstKind::NearestIeeeFloatArithmetic,
+                                        st.semantic_float_key,
+                                        req.format,
+                                        req.op_kind,
+                                        req.cmp_rel,
+                                        FloatPolicyKind::Trapping,
+                                        0u64,
+                                        op_cnt,
+                                        d0.vreg,
+                                        r1,
+                                        r2
+                                    );
+                                    match float_status_is_ok(p_st) {
+                                        true -> out_g,
+                                        false -> float_vreg_err(p_st)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine emit_ieee_float_arithmetic(
     req: FloatArithRequest,
     st: @mutable FloatBuilderState,
@@ -813,10 +1129,11 @@ public machine emit_ieee_float_arithmetic(
     gpr_defs: @mutable [FloatGprDef]
 ) -> FloatVregRes {
     match !req.supports_target || req.arg_count == 0u64 || req.arg_count > 2u64 {
-        true -> FloatVregRes { status: FloatStatus::ErrCustody, has_vreg: false, vreg: 0u64 },
+        true -> float_vreg_err(FloatStatus::ErrCustody),
         false -> {
             let sup: u8 = |ifa|::classify_supported_float_op(req.supports_target, req.op_kind, req.arg_count);
             match st.has_reg_keys && sup != |ifa|::SUPPORTED_NONE {
+                false -> emit_float_semantic_fallback(req, st, insts, vregs, gpr_defs),
                 true -> {
                     let rk: NativeFloatRegKeys = st.reg_keys;
                     let v0: FloatVregRes = ensure_vec_operand(
@@ -830,440 +1147,65 @@ public machine emit_ieee_float_arithmetic(
                         f64_defs,
                         gpr_defs
                     );
-                    match float_status_is_ok(v0.status) {
-                        false -> v0,
-                        true -> {
-                            let v1: FloatVregRes = match req.arg_count == 2u64 {
-                                true ->
-                                    ensure_vec_operand(req.arg1_value_id, req.operand_format, st, insts, vregs, live_entries, entry_entries, f64_defs, gpr_defs),
-                                false -> FloatVregRes { status: FloatStatus::Ok, has_vreg: false, vreg: 0u64 }
-                            };
-                            match float_status_is_ok(v1.status) {
-                                false -> v1,
-                                true ->
-                                    match sup == |ifa|::SUPPORTED_COMPARE {
-                                        true -> {
-                                            let out_b: FloatVregRes = alloc_vreg(st, vregs, req.result_value_id, FloatVregClass::Gpr64, req.result_format, true);
-                                            match float_status_is_ok(out_b.status) {
-                                                false -> out_b,
-                                                true -> {
-                                                    let c_st: FloatStatus = push_inst(
-                                                        st,
-                                                        insts,
-                                                        FloatInstKind::ScalarFloatCompareReg,
-                                                        rk.compare_key,
-                                                        req.format,
-                                                        req.op_kind,
-                                                        req.cmp_rel,
-                                                        FloatPolicyKind::Trapping,
-                                                        0u64,
-                                                        3u8,
-                                                        v0.vreg,
-                                                        v1.vreg,
-                                                        out_b.vreg
-                                                    );
-                                                    match float_status_is_ok(c_st) {
-                                                        true -> out_b,
-                                                        false -> FloatVregRes { status: c_st, has_vreg: false, vreg: 0u64 }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            let is_bin: bool8 = sup == |ifa|::SUPPORTED_BINARY;
-                                            let op_inst_kind: FloatInstKind = match is_bin {
-                                                true -> FloatInstKind::ScalarFloatBinaryReg,
-                                                false -> FloatInstKind::ScalarFloatUnaryReg
-                                            };
-                                            let op_inst_key: u32 = match is_bin {
-                                                true -> rk.binary_key,
-                                                false -> rk.unary_key
-                                            };
-                                            let op_cnt: u8 = match is_bin {
-                                                true -> 3u8,
-                                                false -> 2u8
-                                            };
-                                            let arith_cls: FloatVregClass = match rk.uses_float64 {
-                                                true -> FloatVregClass::Float64,
-                                                false -> FloatVregClass::Vec128
-                                            };
-                                            match req.is_vec_only {
-                                                true -> {
-                                                    let dst_v: FloatVregRes = alloc_vreg(st, vregs, req.result_value_id, arith_cls, req.result_format, false);
-                                                    match float_status_is_ok(dst_v.status) {
-                                                        false -> dst_v,
-                                                        true -> {
-                                                            let p_st: FloatStatus = push_inst(
-                                                                st,
-                                                                insts,
-                                                                op_inst_kind,
-                                                                op_inst_key,
-                                                                req.format,
-                                                                req.op_kind,
-                                                                req.cmp_rel,
-                                                                FloatPolicyKind::Trapping,
-                                                                0u64,
-                                                                op_cnt,
-                                                                v0.vreg,
-                                                                match is_bin {
-                                                                    true -> v1.vreg,
-                                                                    false -> dst_v.vreg
-                                                                },
-                                                                match is_bin {
-                                                                    true -> dst_v.vreg,
-                                                                    false -> 0u64
-                                                                }
-                                                            );
-                                                            match float_status_is_ok(p_st) {
-                                                                false -> FloatVregRes { status: p_st, has_vreg: false, vreg: 0u64 },
-                                                                true -> {
-                                                                    insert_live_helper(
-                                                                        st,
-                                                                        live_entries,
-                                                                        req.result_value_id,
-                                                                        dst_v.vreg,
-                                                                        true,
-                                                                        rk.max_live_gpr_shadows
-                                                                    );
-                                                                    FloatVregRes { status: FloatStatus::Ok, has_vreg: false, vreg: 0u64 }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                false ->
-                                                    match req.is_float64 {
-                                                        true -> {
-                                                            let f64_out: FloatVregRes = alloc_vreg(
-                                                                st,
-                                                                vregs,
-                                                                req.result_value_id,
-                                                                FloatVregClass::Float64,
-                                                                req.result_format,
-                                                                false
-                                                            );
-                                                            match float_status_is_ok(f64_out.status) {
-                                                                false -> f64_out,
-                                                                true -> {
-                                                                    mutable live_reg: u64 = f64_out.vreg;
-                                                                    mutable em_st: FloatStatus = FloatStatus::Ok;
-                                                                    match rk.uses_float64 {
-                                                                        true -> {
-                                                                            em_st = push_inst(
-                                                                                st,
-                                                                                insts,
-                                                                                op_inst_kind,
-                                                                                op_inst_key,
-                                                                                req.format,
-                                                                                req.op_kind,
-                                                                                req.cmp_rel,
-                                                                                FloatPolicyKind::Trapping,
-                                                                                0u64,
-                                                                                op_cnt,
-                                                                                v0.vreg,
-                                                                                match is_bin {
-                                                                                    true -> v1.vreg,
-                                                                                    false -> f64_out.vreg
-                                                                                },
-                                                                                match is_bin {
-                                                                                    true -> f64_out.vreg,
-                                                                                    false -> 0u64
-                                                                                }
-                                                                            );
-                                                                        },
-                                                                        false ->
-                                                                            match rk.has_vec128_to_f64 {
-                                                                                false -> {
-                                                                                    em_st = FloatStatus::ErrCustody;
-                                                                                },
-                                                                                true -> {
-                                                                                    let dst_vec: FloatVregRes = alloc_vreg(
-                                                                                        st,
-                                                                                        vregs,
-                                                                                        req.result_value_id,
-                                                                                        FloatVregClass::Vec128,
-                                                                                        req.result_format,
-                                                                                        false
-                                                                                    );
-                                                                                    match float_status_is_ok(dst_vec.status) {
-                                                                                        false -> {
-                                                                                            em_st = dst_vec.status;
-                                                                                        },
-                                                                                        true -> {
-                                                                                            live_reg = dst_vec.vreg;
-                                                                                            let a_st: FloatStatus = push_inst(
-                                                                                                st,
-                                                                                                insts,
-                                                                                                op_inst_kind,
-                                                                                                op_inst_key,
-                                                                                                req.format,
-                                                                                                req.op_kind,
-                                                                                                req.cmp_rel,
-                                                                                                FloatPolicyKind::Trapping,
-                                                                                                0u64,
-                                                                                                op_cnt,
-                                                                                                v0.vreg,
-                                                                                                match is_bin {
-                                                                                                    true -> v1.vreg,
-                                                                                                    false -> dst_vec.vreg
-                                                                                                },
-                                                                                                match is_bin {
-                                                                                                    true -> dst_vec.vreg,
-                                                                                                    false -> 0u64
-                                                                                                }
-                                                                                            );
-                                                                                            match float_status_is_ok(a_st) {
-                                                                                                false -> {
-                                                                                                    em_st = a_st;
-                                                                                                },
-                                                                                                true -> {
-                                                                                                    em_st = push_inst(
-                                                                                                        st,
-                                                                                                        insts,
-                                                                                                        FloatInstKind::Vector128ToFloat64,
-                                                                                                        rk.vec128_to_f64_key,
-                                                                                                        req.result_format,
-                                                                                                        0u8,
-                                                                                                        FloatCmpRel::Equal,
-                                                                                                        FloatPolicyKind::Trapping,
-                                                                                                        0u64,
-                                                                                                        2u8,
-                                                                                                        dst_vec.vreg,
-                                                                                                        f64_out.vreg,
-                                                                                                        0u64
-                                                                                                    );
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                    };
-                                                                    let dlen: u64 = st.f64_def_len;
-                                                                    match float_status_is_ok(em_st) && dlen < f64_defs.length {
-                                                                        false ->
-                                                                            match float_status_is_ok(em_st) {
-                                                                                false -> FloatVregRes { status: em_st, has_vreg: false, vreg: 0u64 },
-                                                                                true ->
-                                                                                    FloatVregRes {
-                                                                                        status: FloatStatus::ErrCapacity,
-                                                                                        has_vreg: false,
-                                                                                        vreg: 0u64
-                                                                                    }
-                                                                            },
-                                                                        true -> {
-                                                                            f64_defs[dlen] = FloatF64Def {
-                                                                                value_id: req.result_value_id,
-                                                                                vreg: f64_out.vreg,
-                                                                                format: req.result_format
-                                                                            };
-                                                                            st.f64_def_len = dlen + 1u64;
-                                                                            insert_live_helper(
-                                                                                st,
-                                                                                live_entries,
-                                                                                req.result_value_id,
-                                                                                live_reg,
-                                                                                false,
-                                                                                rk.max_live_gpr_shadows
-                                                                            );
-                                                                            FloatVregRes { status: FloatStatus::Ok, has_vreg: false, vreg: 0u64 }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            // Escaping GPR sink: emit arith into scratch vec, then move to GPR + cache shadow.
-                                                            let dst_vec: FloatVregRes = alloc_vreg(
-                                                                st,
-                                                                vregs,
-                                                                req.result_value_id,
-                                                                arith_cls,
-                                                                req.result_format,
-                                                                false
-                                                            );
-                                                            match float_status_is_ok(dst_vec.status) {
-                                                                false -> dst_vec,
-                                                                true -> {
-                                                                    let a_st: FloatStatus = push_inst(
-                                                                        st,
-                                                                        insts,
-                                                                        op_inst_kind,
-                                                                        op_inst_key,
-                                                                        req.format,
-                                                                        req.op_kind,
-                                                                        req.cmp_rel,
-                                                                        FloatPolicyKind::Trapping,
-                                                                        0u64,
-                                                                        op_cnt,
-                                                                        v0.vreg,
-                                                                        match is_bin {
-                                                                            true -> v1.vreg,
-                                                                            false -> dst_vec.vreg
-                                                                        },
-                                                                        match is_bin {
-                                                                            true -> dst_vec.vreg,
-                                                                            false -> 0u64
-                                                                        }
-                                                                    );
-                                                                    match float_status_is_ok(a_st) {
-                                                                        false -> FloatVregRes { status: a_st, has_vreg: false, vreg: 0u64 },
-                                                                        true -> {
-                                                                            let gpr_out: FloatVregRes = alloc_vreg(
-                                                                                st,
-                                                                                vregs,
-                                                                                req.result_value_id,
-                                                                                FloatVregClass::Gpr64,
-                                                                                req.result_format,
-                                                                                false
-                                                                            );
-                                                                            match float_status_is_ok(gpr_out.status) {
-                                                                                false -> gpr_out,
-                                                                                true -> {
-                                                                                    let is_f32: bool8 = float_format_eq(
-                                                                                        req.result_format,
-                                                                                        FloatFormat::Binary32
-                                                                                    );
-                                                                                    let to_kind: FloatInstKind = match rk.uses_float64 {
-                                                                                        true ->
-                                                                                            match is_f32 {
-                                                                                                true -> FloatInstKind::Float32ToBits,
-                                                                                                false -> FloatInstKind::Float64ToBits
-                                                                                            },
-                                                                                        false ->
-                                                                                            match is_f32 {
-                                                                                                true -> FloatInstKind::Vec32ToGpr,
-                                                                                                false -> FloatInstKind::Vec64ToGpr
-                                                                                            }
-                                                                                    };
-                                                                                    let to_key: u32 = match is_f32 {
-                                                                                        true -> rk.to_gpr32_key,
-                                                                                        false -> rk.to_gpr64_key
-                                                                                    };
-                                                                                    let m_st: FloatStatus = push_inst(
-                                                                                        st,
-                                                                                        insts,
-                                                                                        to_kind,
-                                                                                        to_key,
-                                                                                        req.result_format,
-                                                                                        0u8,
-                                                                                        FloatCmpRel::Equal,
-                                                                                        FloatPolicyKind::Trapping,
-                                                                                        0u64,
-                                                                                        2u8,
-                                                                                        dst_vec.vreg,
-                                                                                        gpr_out.vreg,
-                                                                                        0u64
-                                                                                    );
-                                                                                    match float_status_is_ok(m_st) {
-                                                                                        false -> FloatVregRes { status: m_st, has_vreg: false, vreg: 0u64 },
-                                                                                        true -> {
-                                                                                            insert_live_helper(
-                                                                                                st,
-                                                                                                live_entries,
-                                                                                                req.result_value_id,
-                                                                                                dst_vec.vreg,
-                                                                                                false,
-                                                                                                rk.max_live_gpr_shadows
-                                                                                            );
-                                                                                            gpr_out
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    // Semantic GPR fallback: `NearestIeeeFloatArithmetic`.
-                    let cur_gpr: u64 = st.gpr_def_len;
-                    match !st.has_semantic_float_key || cur_gpr > gpr_defs.length {
-                        true -> FloatVregRes { status: FloatStatus::ErrCustody, has_vreg: false, vreg: 0u64 },
-                        false -> {
-                            let p0: u64 = find_gpr_def_loop(gpr_defs, cur_gpr, req.arg0_value_id, 0u64);
-                            match p0 < cur_gpr {
-                                false -> FloatVregRes { status: FloatStatus::ErrCustody, has_vreg: false, vreg: 0u64 },
-                                true -> {
-                                    let d0: FloatGprDef = gpr_defs[p0];
-                                    let p1: u64 = match req.arg_count == 2u64 {
-                                        true -> find_gpr_def_loop(gpr_defs, cur_gpr, req.arg1_value_id, 0u64),
-                                        false -> 0u64
-                                    };
-                                    let ok0: bool8 = !d0.is_bool && float_format_eq(d0.format, req.operand_format);
-                                    let ok1: bool8 = match req.arg_count == 2u64 {
-                                        false -> true,
-                                        true ->
-                                            match p1 < cur_gpr {
-                                                false -> false,
-                                                true -> {
-                                                    let d1: FloatGprDef = gpr_defs[p1];
-                                                    !d1.is_bool && float_format_eq(d1.format, req.operand_format)
-                                                }
-                                            }
-                                    };
-                                    match ok0 && ok1 {
-                                        false -> FloatVregRes { status: FloatStatus::ErrCustody, has_vreg: false, vreg: 0u64 },
-                                        true -> {
-                                            let out_g: FloatVregRes = alloc_vreg(
-                                                st,
-                                                vregs,
-                                                req.result_value_id,
-                                                FloatVregClass::Gpr64,
-                                                req.result_format,
-                                                req.result_is_bool
-                                            );
-                                            match float_status_is_ok(out_g.status) {
-                                                false -> out_g,
-                                                true -> {
-                                                    let k_sem: u32 = st.semantic_float_key;
-                                                    let r1: u64 = match req.arg_count == 2u64 && p1 < cur_gpr {
-                                                        true -> gpr_defs[p1].vreg,
-                                                        false -> out_g.vreg
-                                                    };
-                                                    let r2: u64 = match req.arg_count == 2u64 {
-                                                        true -> out_g.vreg,
-                                                        false -> 0u64
-                                                    };
-                                                    let op_cnt: u8 = match req.arg_count == 2u64 {
-                                                        true -> 3u8,
-                                                        false -> 2u8
-                                                    };
-                                                    let p_st: FloatStatus = push_inst(
-                                                        st,
-                                                        insts,
-                                                        FloatInstKind::NearestIeeeFloatArithmetic,
-                                                        k_sem,
-                                                        req.format,
-                                                        req.op_kind,
-                                                        req.cmp_rel,
-                                                        FloatPolicyKind::Trapping,
-                                                        0u64,
-                                                        op_cnt,
-                                                        d0.vreg,
-                                                        r1,
-                                                        r2
-                                                    );
-                                                    match float_status_is_ok(p_st) {
-                                                        true -> out_g,
-                                                        false -> FloatVregRes { status: p_st, has_vreg: false, vreg: 0u64 }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let v1: FloatVregRes = match float_status_is_ok(v0.status) && req.arg_count == 2u64 {
+                        true -> ensure_vec_operand(req.arg1_value_id, req.operand_format, st, insts, vregs, live_entries, entry_entries, f64_defs, gpr_defs),
+                        false -> FloatVregRes { status: FloatStatus::Ok, has_vreg: false, vreg: 0u64 }
+                    };
+                    let is_bin: bool8 = sup == |ifa|::SUPPORTED_BINARY;
+                    let op_inst_kind: FloatInstKind = match is_bin {
+                        true -> FloatInstKind::ScalarFloatBinaryReg,
+                        false -> FloatInstKind::ScalarFloatUnaryReg
+                    };
+                    let op_inst_key: u32 = match is_bin {
+                        true -> rk.binary_key,
+                        false -> rk.unary_key
+                    };
+                    let op_cnt: u8 = match is_bin {
+                        true -> 3u8,
+                        false -> 2u8
+                    };
+                    let arith_cls: FloatVregClass = match rk.uses_float64 {
+                        true -> FloatVregClass::Float64,
+                        false -> FloatVregClass::Vec128
+                    };
+                    match {
+                        !float_status_is_ok(v0.status) -> v0,
+                        !float_status_is_ok(v1.status) -> v1,
+                        sup == |ifa|::SUPPORTED_COMPARE -> emit_float_compare_op(req, rk, v0.vreg, v1.vreg, st, insts, vregs),
+                        req.is_vec_only ->
+                            emit_float_vec_only_arith(
+                                req,
+                                rk,
+                                is_bin,
+                                op_inst_kind,
+                                op_inst_key,
+                                op_cnt,
+                                arith_cls,
+                                v0.vreg,
+                                v1.vreg,
+                                st,
+                                insts,
+                                vregs,
+                                live_entries
+                            ),
+                        req.is_float64 ->
+                            emit_float_f64_arith(req, rk, is_bin, op_inst_kind, op_inst_key, op_cnt, v0.vreg, v1.vreg, st, insts, vregs, live_entries, f64_defs),
+                        _ ->
+                            emit_float_gpr_arith(
+                                req,
+                                rk,
+                                is_bin,
+                                op_inst_kind,
+                                op_inst_key,
+                                op_cnt,
+                                arith_cls,
+                                v0.vreg,
+                                v1.vreg,
+                                st,
+                                insts,
+                                vregs,
+                                live_entries
+                            )
                     }
                 }
             }
