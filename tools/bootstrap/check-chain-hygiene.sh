@@ -61,7 +61,6 @@ for required in \
   "$OMEGA_PATH_EPSILON_EVALUATOR" \
   "$OMEGA_PATH_EPSILON_COMPILER" \
   "$OMEGA_PATH_OMEGA" \
-  "$OMEGA_PATH_OMEGA_D" \
   "$OMEGA_PATH_OMEGA_COMPILER" \
   "$OMEGA_REPO_ROOT/source/library" \
   "$OMEGA_REPO_ROOT/source/subsystems/compiler/source-to-psi"
@@ -102,7 +101,7 @@ printf '%s\n' "$xtask_usage" | grep -q 'gamma-invoke' ||
 [ -f "$OMEGA_PATH_EPSILON_EVALUATOR_SOURCES" ] ||
   fail "Delta-written Epsilon evaluator source manifest is absent"
 [ -f "$OMEGA_PATH_OMEGA_COMPILER_SOURCES" ] ||
-  fail "Epsilon-written Omega D source manifest is absent"
+  fail "Epsilon-written Omega compiler source manifest is absent"
 
 # These ordered lists assemble source across directories within one language.
 # Check the physical parent as well as the suffix so a link cannot import a
@@ -236,36 +235,50 @@ require_epsilon_evaluator_identity
 require_epsilon_evaluator_entry_identity
 require_omega_compiler_identity
 
-# Gate-local prefix entries are bound subjects too: the staged-compiler
-# development driver on the Delta edge sits on top of the bound closure as a
-# raw-source prefix, so a substituted entry would otherwise pass the chain
-# gate without touching any canonical member.
-require_delta_compiler_development_entry_identity
-require_delta_lowering_plan_driver_identity
-require_delta_normalization_driver_identity
-require_delta_internal_boundary_controls_identity
-require_delta_emission_controls_identity
+# Gate tests own their observations. Check their input files and closures here.
+for input in \
+  "$OMEGA_PATH_DELTA_COMPILER_DEVELOPMENT_ENTRY" \
+  "$OMEGA_PATH_DELTA_LOWERING_PLAN_DRIVER" \
+  "$OMEGA_PATH_DELTA_NORMALIZATION_DRIVER" \
+  "$OMEGA_PATH_EPSILON_EXECUTION_DRIVER" \
+  "$OMEGA_PATH_EPSILON_CHECKING_DRIVER" \
+  "$OMEGA_PATH_EPSILON_ARRAY_STORAGE_DRIVER" \
+  "$OMEGA_PATH_OMEGA_PARSER_ENTRY" \
+  "$OMEGA_PATH_OMEGA_OUTCOME_ENTRY" \
+  "$OMEGA_PATH_OMEGA_REQUEST_ENTRY" \
+  "$OMEGA_PATH_OMEGA_REQUEST_FIXTURE" \
+  "$OMEGA_PATH_OMEGA_OCREQ_ENTRY"
+do
+  [ -f "$input" ] && [ -s "$input" ] && [ ! -L "$input" ] ||
+    fail "missing or misplaced test input: $input"
+done
+require_omega_executable_entries
 
-require_epsilon_execution_driver_identity
-require_epsilon_checking_driver_identity
-require_epsilon_array_storage_driver_identity
-require_epsilon_checking_invariants_controls_identity
-require_epsilon_runtime_invariants_controls_identity
-require_epsilon_runtime_references_controls_identity
-require_epsilon_source_views_controls_identity
+# The smoke program and the implicit-discard refusal must be distinct.
+refusal=$OMEGA_PATH_OMEGA_EXECUTABLE_ENTRIES/values/implicit_discard.omg
+[ -f "$refusal" ] && [ -s "$refusal" ] && [ ! -L "$refusal" ] ||
+  fail "missing or misplaced test input: $refusal"
+if cmp -s "$OMEGA_PATH_OMEGA_OCREQ_ENTRY" "$refusal"; then
+  fail "program.omg duplicates the implicit-discard refusal"
+else
+  [ "$?" -eq 1 ] || fail "cannot compare program.omg with the implicit-discard refusal"
+fi
 
-# Every gate-local subject bound in the manifest env — each omega-* gate's
-# customer entry and the request fixture — packs on top of the bound compiler
-# prefix and is a separate bound input, never part of the manifested members.
-# These checks bind the local subjects to the same size and digest records
-# each gate's run.sh verifies before packing, so a substituted or drifted
-# gate-local subject refuses here exactly as a substituted manifest does.
-require_omega_parser_entry_identity
-require_omega_outcome_entry_identity
-require_omega_request_entry_identity
-require_omega_request_fixture_identity
-require_omega_executable_entries_identity
-require_omega_ocreq_entry_identity
+check_control_sources() (
+  output=$(mktemp -d) || exit 1
+  trap 'rm -rf -- "$output"' EXIT
+  for manifest in \
+    "$OMEGA_PATH_DELTA_INTERNAL_BOUNDARY_CONTROLS_SOURCES" \
+    "$OMEGA_PATH_DELTA_EMISSION_CONTROLS_SOURCES" \
+    "$OMEGA_PATH_EPSILON_CHECKING_INVARIANTS_CONTROLS_SOURCES" \
+    "$OMEGA_PATH_EPSILON_RUNTIME_INVARIANTS_CONTROLS_SOURCES" \
+    "$OMEGA_PATH_EPSILON_RUNTIME_REFERENCES_CONTROLS_SOURCES" \
+    "$OMEGA_PATH_EPSILON_SOURCE_VIEWS_CONTROLS_SOURCES"
+  do
+    bootstrap_xtask source-closure "$manifest" "$output/controls" || fail "invalid controls: $manifest"
+  done
+)
+check_control_sources
 
 # Inventory every tape, including evaluator tapes and future compiler outputs.
 # Only regular files checked by the edge identities above belong here.

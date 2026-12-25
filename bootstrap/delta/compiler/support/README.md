@@ -16,7 +16,7 @@ In both forms `implementation/emission/support.gamma` binds each member's
 extent, frame offset, and byte sum. The canonical `DCREQ` entry admits only
 inputs whose support section is present and complete; compilation then
 checks the rolling sums and copies those members during publication. The
-construction packer checks each member's SHA-256 against the source manifest.
+construction packer checks the packed SHA-256 against the source manifest.
 The rolling sum alone does not authenticate a trailer supplied by another caller.
 
 The `$db*`/`$pb*` names are the private lowering/runtime boundary; generated
@@ -35,7 +35,7 @@ The board item asked to compare the two custody shapes before selecting:
   is that the compiler needs no sealed-input extension.
 - **Byte-only materialization** (selected) authors each runtime member once
   as ordinary Gamma, packs it through the generic `./target/release/xtask source-closure`
-  manifest mechanism - ordered identities, exact lengths, per-member digests,
+  manifest mechanism - ordered paths, exact lengths, one packed digest,
   inventory equality, atomic destination - and carries the packed section in
   the sealed input. The compiler validates member extents and byte sums
   against an embedded table before compiling and copies bytes verbatim during

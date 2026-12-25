@@ -131,7 +131,7 @@ tests/bootstrap/linux_x86_64/bootstrap --delta . "$out/host"
 omega build --build-dir "$out/composition" tests/bootstrap/independent/epsilon/composition_cli/build.omg
 parts="$out/composition/omega-program"
 support=bootstrap/delta/compiler/support
-awk '$1 == "member" {print $5}' "$support/support.gamma.sources" |
+awk '$1 == "member" {print $3}' "$support/support.gamma.sources" |
     while read -r name; do cat "$support/$name"; done > "$out/support.gamma"
 
 build_delta() {

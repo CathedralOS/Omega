@@ -2994,8 +2994,8 @@ machine build_selected_product_packet(
                         packet_buffer: open_empty_buffer()
                     }
                 },
-                |buffer_lib|::BufferGrowOutcome::Ok { buffer as seen_buffer } -> {
-                    let marked_outcome: SelectedBuildState = mark_selected_units(frozen_tsv, packet, view, digests, 0u64, move seen_buffer);
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as unmarked } -> {
+                    let marked_outcome: SelectedBuildState = mark_selected_units(frozen_tsv, packet, view, digests, 0u64, move unmarked);
                     let { ok as marks_ok, seen_buffer } = move marked_outcome;
                     let encoded: SelectedProductOutcome = encode_if_entry_selected(marks_ok, packet, view, @seen_buffer);
                     |buffer_lib|::buffer_close(move seen_buffer);
@@ -3786,10 +3786,10 @@ machine pack_manifest_under_root(
                     false -> blocks? append_lines(source_root, manifest_dir, manifest_bytes, next_cursor, move accumulated),
                     true -> {
                         let trimmed: @[u8] = @line_slice[start_pos..end_pos];
-                        let skip_header: bool8 = trimmed[0] == 35u8 || |buffer_lib|::bytes_equal(trimmed, "EpsilonSourceClosureV1") || |buffer_lib|::bytes_equal(
+                        let skip_header: bool8 = trimmed[0] == 35u8 || |buffer_lib|::bytes_equal(trimmed, "EpsilonSourceClosureV2") || |buffer_lib|::bytes_equal(
                             trimmed,
-                            "DeltaSourceClosureV1"
-                        ) || |buffer_lib|::bytes_equal(trimmed, "GammaSourceClosureV1");
+                            "DeltaSourceClosureV2"
+                        ) || |buffer_lib|::bytes_equal(trimmed, "GammaSourceClosureV2");
                         match skip_header {
                             true -> blocks? append_lines(source_root, manifest_dir, manifest_bytes, next_cursor, move accumulated),
                             false -> {

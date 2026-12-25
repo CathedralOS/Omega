@@ -272,25 +272,19 @@ static int source_byte(unsigned char c) {
     return c == 9 || c == 10 || c == 13 || (c >= 32 && c <= 126);
 }
 
-static void append_source(int fd, int out, uint64_t expected, const char *digest) {
-    struct sha256 hash = {.words = {
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
-    }};
-    if (digest && expected > UINT64_MAX / 8) fail("member exceeds SHA-256 length");
+static void append_source(int fd, int out, uint64_t expected, struct sha256 *hash) {
     long n;
     while ((n = read_some(fd, chunk, sizeof chunk)) != 0) {
-        if (digest) {
+        if (hash) {
             if ((uint64_t)n > expected) fail("member length mismatch");
             expected -= n;
-            sha256_update(&hash, chunk, n);
+            sha256_update(hash, chunk, n);
         }
         for (long i = 0; i < n; ++i)
             if (!source_byte(chunk[i])) fail("invalid Gamma source byte");
         write_all(out, chunk, n);
     }
-    if (digest && expected) fail("member length mismatch");
-    if (digest && !sha256_matches(&hash, digest)) fail("member SHA-256 mismatch");
+    if (hash && expected) fail("member length mismatch");
     close_file(fd);
 }
 
@@ -318,7 +312,7 @@ static char *field(char **cursor) {
 static void check_hex(const char *s) {
     size_t i = 0;
     for (; (s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'); ++i) {}
-    if (s[i] || i != 64) fail("invalid member identity or digest");
+    if (s[i] || i != 64) fail("invalid packed digest");
 }
 
 static uint64_t decimal(const char *s) {
@@ -342,9 +336,10 @@ static void pack_delta(void) {
     size_t size = seek(manifest, 0, 2);
     seek(manifest, 0, 0);
 
-    /* A valid row has at least 64 bytes of identity. Keep the input and one
-       pointer per possible row in a single allocation until exit. */
-    size_t slots = size / 64 + 1;
+    /* Each valid row starts with "member " and a length. Bound the pointer
+       table even for malformed input before indexing it. */
+    size_t slots = size / 8;
+    if (size > (SIZE_MAX - 1) / 2) fail("manifest too large");
     uintptr_t base = kernel(__NR_brk, 0);
     uintptr_t end = base + slots * sizeof(char *) + size + 1;
     if (end <= base || (uintptr_t)kernel(__NR_brk, end) != end) fail("manifest too large");
@@ -360,27 +355,35 @@ static void pack_delta(void) {
     for (size_t i = 0; i < size; ++i)
         if (!source_byte(text[i])) fail("invalid manifest byte");
     text[size] = 0;
-    if (compare(line(&text), "GammaSourceClosureV1") || !*text) fail("invalid Gamma manifest");
+    if (compare(line(&text), "GammaSourceClosureV2") || !*text) fail("invalid Gamma manifest");
 
+    char *pin = line(&text);
+    if (compare(field(&pin), "#") || compare(field(&pin), "packed") || !*text)
+        fail("missing packed identity or members");
+    uint64_t remaining = decimal(field(&pin));
+    if (remaining > UINT64_MAX / 8) fail("packed source exceeds SHA-256 length");
+    check_hex(pin);
+    struct sha256 hash = {.words = {
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    }};
     int output = create(partial);
     append_source(regular_file(dir, "delta_compiler.gamma"), output, 0, NULL);
     size_t count = 0;
-    const char *previous = "";
     while (*text) {
         char *row = line(&text);
         if (compare(field(&row), "member")) fail("invalid member row");
-        char *identity = field(&row);
-        check_hex(identity);
-        if (compare(previous, identity) >= 0) fail("member identities out of order");
-        previous = identity;
         uint64_t length = decimal(field(&row));
-        char *digest = field(&row);
-        check_hex(digest);
+        if (length > remaining) fail("packed length mismatch");
+        remaining -= length;
+        if (count == slots) fail("too many members");
         for (size_t i = 0; i < count; ++i)
             if (!compare(paths[i], row)) fail("duplicate member path");
         paths[count++] = row;
-        append_source(member_file(members, row), output, length, digest);
+        append_source(member_file(members, row), output, length, &hash);
     }
+    if (remaining) fail("packed length mismatch");
+    if (!sha256_matches(&hash, pin)) fail("packed SHA-256 mismatch");
     close_file(members);
     close_file(dir);
     finish(output, "program.gamma", 0);

@@ -1,5 +1,5 @@
 // Strict bootstrap source closure validator & concatenator (`source-closure` subcommand).
-// Mirrors `tools/xtask/src/source_closure.rs`.
+// V2 lists members in assembly order. Verify each length and the combined bytes.
 
 use foundation/bytes.omg;
 use foundation/execution.omg;
@@ -24,7 +24,6 @@ public data HeaderKind [copy] {
 }
 
 data PackedPin [copy] {
-    present: bool8;
     length_start: u64;
     length_end: u64;
     digest_start: u64;
@@ -58,13 +57,13 @@ machine classify_header(
     line: @[u8]
 ) -> HeaderKind
     reaches none {
-    transition |bytes|::slice_equal(line, "GammaSourceClosureV1") {
+    transition |bytes|::slice_equal(line, "GammaSourceClosureV2") {
         true -> HeaderKind::Gamma,
         false ->
-            match |bytes|::slice_equal(line, "DeltaSourceClosureV1") {
+            match |bytes|::slice_equal(line, "DeltaSourceClosureV2") {
                 true -> HeaderKind::Delta,
                 false ->
-                    match |bytes|::slice_equal(line, "EpsilonSourceClosureV1") {
+                    match |bytes|::slice_equal(line, "EpsilonSourceClosureV2") {
                         true -> HeaderKind::Epsilon,
                         false -> HeaderKind::Invalid
                     }
@@ -1387,7 +1386,7 @@ machine collect_and_check_inventory(
 
 data MemberFieldsOutcome<'a> {
     case Malformed;
-    case Parsed(identity: @'a [u8], length_text: @'a [u8], expected_digest: @'a [u8], spelling: @'a [u8]);
+    case Parsed(length_text: @'a [u8], spelling: @'a [u8]);
 }
 
 public machine materialize_manifest(
@@ -1416,7 +1415,7 @@ public machine materialize_manifest(
                 |bytes|::FindOutcome::NotFound ->
                     match manifest_bytes.length == 0 {
                         true -> {
-                            refuse_write("manifest header must be one of: GammaSourceClosureV1, DeltaSourceClosureV1, EpsilonSourceClosureV1");
+                            refuse_write("manifest header must be one of: GammaSourceClosureV2, DeltaSourceClosureV2, EpsilonSourceClosureV2");
                             ClosureVerifyOutcome::Error { packed: move cleared_out }
                         },
                         false -> {
@@ -1425,7 +1424,7 @@ public machine materialize_manifest(
                             let header_kind: HeaderKind = classify_header(header_line);
                             match header_kind {
                                 HeaderKind::Invalid -> {
-                                    refuse_write("manifest header must be one of: GammaSourceClosureV1, DeltaSourceClosureV1, EpsilonSourceClosureV1");
+                                    refuse_write("manifest header must be one of: GammaSourceClosureV2, DeltaSourceClosureV2, EpsilonSourceClosureV2");
                                     ClosureVerifyOutcome::Error { packed: move cleared_out }
                                 },
                                 _ -> blocks? materialize_with_header(manifest_path, manifest_bytes, header_split.next_offset, header_kind, move cleared_out)
@@ -1448,11 +1447,6 @@ public machine materialize_manifest(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let span_src_2: @[u8] = manifest_path;
-        let span_bounds_2: |bytes|::ByteSpan = |bytes|::path_file_name_span(span_src_2);
-        let span_slice_2: @[u8] = @span_src_2[span_bounds_2.start..span_bounds_2.end];
-        let manifest_name: @[u8] = span_slice_2;
-        let requires_pin: bool8 = |bytes|::slice_equal(manifest_name, "omega_compiler.epsilon.sources");
         let has_second_line: bool8 = after_header < manifest_bytes.length;
         let second_split: LineSplit = match has_second_line {
             true -> next_line(manifest_bytes, after_header),
@@ -1463,78 +1457,46 @@ public machine materialize_manifest(
                 }
         };
         let second_line: @[u8] = @manifest_bytes[second_split.line_start..second_split.line_end];
-        let starts_packed: bool8 = has_second_line && |bytes|::starts_with(second_line, "# packed");
-        transition requires_pin || starts_packed {
-            false ->
-                blocks? parse_and_pack(
-                    manifest_path,
-                    manifest_bytes,
-                    after_header,
-                    header_kind,
-                    PackedPin {
-                        present: false,
-                        length_start: 0,
-                        length_end: 0,
-                        digest_start: 0,
-                        digest_end: 0
-                    },
-                    move packed_out
-                ),
+        transition has_second_line && |bytes|::starts_with(second_line, "# packed ") && second_line.length >= 9 {
+            false -> {
+                refuse_write("missing or malformed packed identity");
+                ClosureVerifyOutcome::Error { packed: move packed_out }
+            },
             true -> {
-                let is_epsilon: bool8 = match header_kind {
-                    HeaderKind::Epsilon -> true,
-                    _ -> false
-                };
-                match is_epsilon {
-                    false -> {
-                        refuse_write("packed identity requires an Epsilon manifest");
+                let fields_start: u64 = second_split.line_start + 9;
+                match |bytes|::find_byte_from(@manifest_bytes[0..second_split.line_end], 32, fields_start) {
+                    |bytes|::FindOutcome::NotFound -> {
+                        refuse_write("missing or malformed packed identity");
                         ClosureVerifyOutcome::Error { packed: move packed_out }
                     },
-                    true ->
-                        match has_second_line && |bytes|::starts_with(second_line, "# packed ") && second_line.length >= 9 {
+                    |bytes|::FindOutcome::Found { index as space_pos } ->
+                        match space_pos >= fields_start && space_pos < second_split.line_end {
                             false -> {
                                 refuse_write("missing or malformed packed identity");
                                 ClosureVerifyOutcome::Error { packed: move packed_out }
                             },
                             true -> {
-                                let fields_start: u64 = second_split.line_start + 9;
-                                match |bytes|::find_byte_from(@manifest_bytes[0..second_split.line_end], 32, fields_start) {
-                                    |bytes|::FindOutcome::NotFound -> {
-                                        refuse_write("missing or malformed packed identity");
+                                let len_text: @[u8] = @manifest_bytes[fields_start..space_pos];
+                                let digest_text: @[u8] = @manifest_bytes[(space_pos + 1)..second_split.line_end];
+                                match !is_canonical_decimal(len_text) || |bytes|::slice_equal(len_text, "0") || !is_identity_hex(digest_text) {
+                                    true -> {
+                                        refuse_write("invalid packed length or digest");
                                         ClosureVerifyOutcome::Error { packed: move packed_out }
                                     },
-                                    |bytes|::FindOutcome::Found { index as space_pos } ->
-                                        match space_pos >= fields_start && space_pos < second_split.line_end {
-                                            false -> {
-                                                refuse_write("missing or malformed packed identity");
-                                                ClosureVerifyOutcome::Error { packed: move packed_out }
+                                    false ->
+                                        blocks? parse_and_pack(
+                                            manifest_path,
+                                            manifest_bytes,
+                                            second_split.next_offset,
+                                            header_kind,
+                                            PackedPin {
+                                                length_start: fields_start,
+                                                length_end: space_pos,
+                                                digest_start: space_pos + 1,
+                                                digest_end: second_split.line_end
                                             },
-                                            true -> {
-                                                let len_text: @[u8] = @manifest_bytes[fields_start..space_pos];
-                                                let digest_text: @[u8] = @manifest_bytes[(space_pos + 1)..second_split.line_end];
-                                                match !is_canonical_decimal(len_text) || |bytes|::slice_equal(len_text, "0") || !is_identity_hex(digest_text) {
-                                                    true -> {
-                                                        refuse_write("invalid packed length or digest");
-                                                        ClosureVerifyOutcome::Error { packed: move packed_out }
-                                                    },
-                                                    false ->
-                                                        blocks? parse_and_pack(
-                                                            manifest_path,
-                                                            manifest_bytes,
-                                                            second_split.next_offset,
-                                                            header_kind,
-                                                            PackedPin {
-                                                                present: true,
-                                                                length_start: fields_start,
-                                                                length_end: space_pos,
-                                                                digest_start: space_pos + 1,
-                                                                digest_end: second_split.line_end
-                                                            },
-                                                            move packed_out
-                                                        )
-                                                }
-                                            }
-                                        }
+                                            move packed_out
+                                        )
                                 }
                             }
                         }
@@ -1574,10 +1536,7 @@ public machine materialize_manifest(
                             true -> raw_parent,
                             false -> "."
                         };
-                        let first_line_number: u64 = match pin.present {
-                            true -> 3,
-                            false -> 2
-                        };
+                        let first_line_number: u64 = 3;
                         blocks? process_members_and_verify(
                             manifest_dir,
                             manifest_bytes,
@@ -1611,15 +1570,12 @@ public machine materialize_manifest(
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
         let suffix: @[u8] = header_suffix(header_kind);
-        mutable prior_id: [u8; 64];
         let member_pass: MemberPassOutcome = blocks? member_loop(
             manifest_dir,
             manifest_bytes,
             members_offset,
             first_line_number,
             suffix,
-            @mutable prior_id,
-            false,
             is_win,
             move members,
             move packed_out,
@@ -1635,39 +1591,32 @@ public machine materialize_manifest(
                 let inv_ok: bool8 = blocks? collect_and_check_inventory(manifest_dir, move filled_members, is_win);
                 match inv_ok {
                     false -> ClosureVerifyOutcome::Error { packed: move body_buffer },
-                    true ->
-                        match pin.present {
-                            false -> ClosureVerifyOutcome::Ok { packed: move body_buffer, suffix_kind: verified_kind },
+                    true -> {
+                        let raw_body: @[u8] = |pages|::as_slice::<u8>(@body_buffer.run);
+                        let body_slice: @[u8] = @raw_body[0..|bytes|::min_u64(body_buffer.length, raw_body.length)];
+                        mutable digest_hex: [u8; 64];
+                        |execution|::digest_bytes(body_slice, @mutable digest_hex[..]);
+                        mutable len_digits: [u8; 24];
+                        let len_count: u64 = |bytes|::format_u64(body_slice.length, @mutable len_digits[..]);
+                        match pin.length_start <= pin.length_end && pin.length_end <= manifest_bytes.length && pin.digest_start <= pin.digest_end
+                                && pin.digest_end <= manifest_bytes.length {
+                            false -> ClosureVerifyOutcome::Error { packed: move body_buffer },
                             true -> {
-                                let raw_body: @[u8] = |pages|::as_slice::<u8>(@body_buffer.run);
-                                let body_slice: @[u8] = @raw_body[0..|bytes|::min_u64(body_buffer.length, raw_body.length)];
-                                mutable digest_hex: [u8; 64];
-                                |execution|::digest_bytes(body_slice, @mutable digest_hex[..]);
-                                mutable len_digits: [u8; 24];
-                                let len_count: u64 = |bytes|::format_u64(body_slice.length, @mutable len_digits[..]);
-                                match pin.length_start <= pin.length_end && pin.length_end <= manifest_bytes.length && pin.digest_start <= pin.digest_end
-                                        && pin.digest_end <= manifest_bytes.length {
-                                    false -> ClosureVerifyOutcome::Error { packed: move body_buffer },
-                                    true -> {
-                                        let expected_len: @[u8] = @manifest_bytes[pin.length_start..pin.length_end];
-                                        let expected_digest: @[u8] = @manifest_bytes[pin.digest_start..pin.digest_end];
-                                        match |bytes|::slice_equal(@len_digits[0..len_count], expected_len) && |bytes|::slice_equal(
-                                                @digest_hex[..],
-                                                expected_digest
-                                            ) {
-                                            true -> ClosureVerifyOutcome::Ok { packed: move body_buffer, suffix_kind: verified_kind },
-                                            false -> {
-                                                |stderr|::ErrorConsole::write("source closure: packed identity changed: ");
-                                                |stderr|::ErrorConsole::write(@len_digits[0..len_count]);
-                                                |stderr|::ErrorConsole::write(" bytes, SHA-256 ");
-                                                |stderr|::ErrorConsole::write_line(@digest_hex[..]);
-                                                ClosureVerifyOutcome::Error { packed: move body_buffer }
-                                            }
-                                        }
+                                let expected_len: @[u8] = @manifest_bytes[pin.length_start..pin.length_end];
+                                let expected_digest: @[u8] = @manifest_bytes[pin.digest_start..pin.digest_end];
+                                match |bytes|::slice_equal(@len_digits[0..len_count], expected_len) && |bytes|::slice_equal(@digest_hex[..], expected_digest) {
+                                    true -> ClosureVerifyOutcome::Ok { packed: move body_buffer, suffix_kind: verified_kind },
+                                    false -> {
+                                        |stderr|::ErrorConsole::write("source closure: packed identity changed: ");
+                                        |stderr|::ErrorConsole::write(@len_digits[0..len_count]);
+                                        |stderr|::ErrorConsole::write(" bytes, SHA-256 ");
+                                        |stderr|::ErrorConsole::write_line(@digest_hex[..]);
+                                        ClosureVerifyOutcome::Error { packed: move body_buffer }
                                     }
                                 }
                             }
                         }
+                    }
                 }
             }
         }
@@ -1679,8 +1628,6 @@ public machine materialize_manifest(
         offset: u64,
         line_number: u64,
         suffix: @[u8],
-        prior_id: @mutable [u8; 64],
-        has_prior: bool8,
         is_win: bool8,
         members: |slist|::DynamicStringList,
         packed_out: |bytes|::DynamicBytes,
@@ -1700,21 +1647,20 @@ public machine materialize_manifest(
             true -> {
                 let split: LineSplit = next_line(manifest_bytes, offset);
                 let line: @[u8] = @manifest_bytes[split.line_start..split.line_end];
-                // Parse exact `member <id> <len> <sha256> <path>` with single ASCII space separators.
+                // Parse exact `member <len> <path>` with single ASCII space separators.
                 match parse_member_fields(line, line_number) {
                     MemberFieldsOutcome::Malformed ->
                         MemberPassOutcome {
                             verify: ClosureVerifyOutcome::Error { packed: move packed_out },
                             members: move members
                         },
-                    MemberFieldsOutcome::Parsed { identity, length_text, expected_digest, spelling } ->
-                        match check_member_row_fields(identity, length_text, expected_digest, spelling, line_number, prior_id, has_prior, @members) {
+                    MemberFieldsOutcome::Parsed { length_text, spelling } ->
+                        match check_member_row_fields(length_text, spelling, line_number, @members) {
                             false -> MemberPassOutcome {
                                     verify: ClosureVerifyOutcome::Error { packed: move packed_out },
                                     members: move members
                                 },
                             true -> {
-                                _ = |bytes|::copy_bytes(@mutable prior_id[..], identity);
                                 match |slist|::list_push(move members, spelling) {
                                     |slist|::StringListAppendOutcome::Failed { list as failed_members } -> {
                                         refuse_write("member list exceeds capacity");
@@ -1731,14 +1677,7 @@ public machine materialize_manifest(
                                                     members: move next_members
                                                 },
                                             true ->
-                                                match blocks? load_and_verify_member(
-                                                        manifest_dir,
-                                                        spelling,
-                                                        length_text,
-                                                        expected_digest,
-                                                        is_win,
-                                                        move packed_out
-                                                    ) {
+                                                match blocks? load_and_verify_member(manifest_dir, spelling, length_text, is_win, move packed_out) {
                                                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
                                                         MemberPassOutcome {
                                                             verify: ClosureVerifyOutcome::Error { packed: move failed },
@@ -1751,8 +1690,6 @@ public machine materialize_manifest(
                                                             split.next_offset,
                                                             line_number +| 1,
                                                             suffix,
-                                                            prior_id,
-                                                            true,
                                                             is_win,
                                                             move next_members,
                                                             move next_packed,
@@ -1778,34 +1715,16 @@ public machine materialize_manifest(
             true ->
                 match |bytes|::find_byte_from(line, 32, 7) {
                     |bytes|::FindOutcome::NotFound -> fail_malformed(line_number),
-                    |bytes|::FindOutcome::Found { index as identity_end } ->
-                        match identity_end > 7 && identity_end < line.length - 1 {
+                    |bytes|::FindOutcome::Found { index as split } ->
+                        match split > 7 && split < line.length - 1 {
                             false -> fail_malformed(line_number),
                             true ->
-                                match |bytes|::find_byte_from(line, 32, identity_end + 1) {
-                                    |bytes|::FindOutcome::NotFound -> fail_malformed(line_number),
-                                    |bytes|::FindOutcome::Found { index as length_end } ->
-                                        match length_end >(identity_end + 1) && length_end < line.length - 1 {
-                                            false -> fail_malformed(line_number),
-                                            true ->
-                                                match |bytes|::find_byte_from(line, 32, length_end + 1) {
-                                                    |bytes|::FindOutcome::NotFound -> fail_malformed(line_number),
-                                                    |bytes|::FindOutcome::Found { index as digest_end } ->
-                                                        match digest_end >(length_end + 1) && digest_end < line.length - 1 {
-                                                            false -> fail_malformed(line_number),
-                                                            true ->
-                                                                match |bytes|::find_byte_from(line, 32, digest_end + 1) {
-                                                                    |bytes|::FindOutcome::Found { index as _ } -> fail_malformed(line_number),
-                                                                    |bytes|::FindOutcome::NotFound ->
-                                                                        MemberFieldsOutcome::Parsed {
-                                                                            identity: @line[7..identity_end],
-                                                                            length_text: @line[(identity_end + 1)..length_end],
-                                                                            expected_digest: @line[(length_end + 1)..digest_end],
-                                                                            spelling: @line[(digest_end + 1)..line.length]
-                                                                        }
-                                                                }
-                                                        }
-                                                }
+                                match |bytes|::find_byte_from(line, 32, split + 1) {
+                                    |bytes|::FindOutcome::Found { index as _ } -> fail_malformed(line_number),
+                                    |bytes|::FindOutcome::NotFound ->
+                                        MemberFieldsOutcome::Parsed {
+                                            length_text: @line[7..split],
+                                            spelling: @line[(split + 1)..line.length]
                                         }
                                 }
                         }
@@ -1824,52 +1743,27 @@ public machine materialize_manifest(
     }
 
     machine check_member_row_fields(
-        identity: @[u8],
         length_text: @[u8],
-        expected_digest: @[u8],
         spelling: @[u8],
         line_number: u64,
-        prior_id: @[u8; 64],
-        has_prior: bool8,
         members: @|slist|::DynamicStringList
     ) -> bool8
         reaches |proc_auth|::StandardError {
         mutable digits: [u8; 24];
         let count: u64 = |bytes|::format_u64(line_number, @mutable digits[..]);
         let line_str: @[u8] = @digits[0..count];
-        transition is_identity_hex(identity) {
+        transition is_canonical_decimal(length_text) {
             false -> {
-                refuse_write_with("invalid member identity at line ", line_str);
+                refuse_write_with("noncanonical member length at line ", line_str);
                 false
             },
             true ->
-                match has_prior && |bytes|::slice_compare_lex(identity, @prior_id[..]) <= 0 {
+                match |slist|::list_contains(members, spelling) {
                     true -> {
-                        refuse_write_with("member identities are not in strict order at line ", line_str);
+                        refuse_write_with("duplicate member path at line ", line_str);
                         false
                     },
-                    false ->
-                        match is_canonical_decimal(length_text) {
-                            false -> {
-                                refuse_write_with("noncanonical member length at line ", line_str);
-                                false
-                            },
-                            true ->
-                                match is_identity_hex(expected_digest) {
-                                    false -> {
-                                        refuse_write_with("invalid member digest at line ", line_str);
-                                        false
-                                    },
-                                    true ->
-                                        match |slist|::list_contains(members, spelling) {
-                                            true -> {
-                                                refuse_write_with("duplicate member path at line ", line_str);
-                                                false
-                                            },
-                                            false -> true
-                                        }
-                                }
-                        }
+                    false -> true
                 }
         }
     }
@@ -1878,7 +1772,6 @@ public machine materialize_manifest(
         manifest_dir: @[u8],
         spelling: @[u8],
         length_text: @[u8],
-        expected_digest: @[u8],
         is_win: bool8,
         packed_out: |bytes|::DynamicBytes
     ) -> |bytes|::BufferAppendOutcome
@@ -1925,13 +1818,7 @@ public machine materialize_manifest(
                                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_src } -> {
                                         let raw_src: @[u8] = |pages|::as_slice::<u8>(@loaded_src.run);
                                         let src_slice: @[u8] = @raw_src[0..|bytes|::min_u64(loaded_src.length, raw_src.length)];
-                                        let appended: |bytes|::BufferAppendOutcome = verify_and_append(
-                                            src_slice,
-                                            spelling,
-                                            length_text,
-                                            expected_digest,
-                                            move packed_out
-                                        );
+                                        let appended: |bytes|::BufferAppendOutcome = verify_and_append(src_slice, spelling, length_text, move packed_out);
                                         |bytes|::buffer_release(move loaded_src);
                                         appended
                                     }
@@ -1947,7 +1834,6 @@ public machine materialize_manifest(
         source_bytes: @[u8],
         spelling: @[u8],
         length_text: @[u8],
-        expected_digest: @[u8],
         packed_out: |bytes|::DynamicBytes
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
@@ -1976,22 +1862,7 @@ public machine materialize_manifest(
                         |stderr|::ErrorConsole::write_line(@len_digits[0..len_count]);
                         |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out }
                     },
-                    true -> {
-                        mutable digest_hex: [u8; 64];
-                        |execution|::digest_bytes(source_bytes, @mutable digest_hex[..]);
-                        match |bytes|::slice_equal(@digest_hex[..], expected_digest) {
-                            false -> {
-                                |stderr|::ErrorConsole::write("source closure: member digest changed for ");
-                                |stderr|::ErrorConsole::write(spelling);
-                                |stderr|::ErrorConsole::write(": expected ");
-                                |stderr|::ErrorConsole::write(expected_digest);
-                                |stderr|::ErrorConsole::write(", found ");
-                                |stderr|::ErrorConsole::write_line(@digest_hex[..]);
-                                |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out }
-                            },
-                            true -> |bytes|::buffer_append_bytes(move packed_out, source_bytes)
-                        }
-                    }
+                    true -> |bytes|::buffer_append_bytes(move packed_out, source_bytes)
                 }
             }
         }

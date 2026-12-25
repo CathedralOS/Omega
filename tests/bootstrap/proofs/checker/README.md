@@ -25,8 +25,8 @@ bytes.
 lists the canonical source order: packing it produces 1,365 lines / 62,357
 bytes, SHA-256
 `382531b910429c7111c2bc9e7dcce7e96394c45fa0a89b624debd061b69422b2`. The manifest
-itself is 9,046 bytes, SHA-256
-`21ba1a712dd68e3492abb46d435a906fab8bbc49b67557d13910512e2c975f5b`;
+itself is 2,106 bytes, SHA-256
+`f1063726fda630b63c0a28b3e460e3a3864eec5bbae3654a571f1d7000230218`;
 `tests/bootstrap/proofs/sources_env.sh` verifies both digests on every assembly.
 The [archived identity tests](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/proofs-identity.sh)
 record the refusal cases. A digest verifies member bytes, not the checker or any

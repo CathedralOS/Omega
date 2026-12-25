@@ -37,8 +37,8 @@ export OMEGA_PATH_DERIVATION_SUBSTITUTION_ENTRIES OMEGA_PATH_DERIVATION_COMPARIS
 . "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
 
 # Bound proof-source subjects. These are ordinary Gamma member closures, not
-# tapes or entries: each GammaSourceClosureV1 manifest is the ordered source
-# authority whose rows bind every member length, digest, and path, and
+# tapes or entries: each GammaSourceClosureV2 manifest is the ordered source
+# authority whose rows bind every member length and path, and
 # repacking it reproduces the packed member bytes pinned in the owning proof
 # README. The bound closure carries members only; the derivation gates'
 # diagnostic prefix entries packed on top of them bind below. A digest here
@@ -46,12 +46,12 @@ export OMEGA_PATH_DERIVATION_SUBSTITUTION_ENTRIES OMEGA_PATH_DERIVATION_COMPARIS
 # the bytes being materialized are the bound ones; it is not a proof of the
 # checker, the theory, or any derived certificate. Changing a member or a
 # manifest invalidates the dependent evidence and must update every record.
-DERIVATION_CHECKER_MANIFEST_SIZE=9046
-DERIVATION_CHECKER_MANIFEST_SHA256=21ba1a712dd68e3492abb46d435a906fab8bbc49b67557d13910512e2c975f5b
+DERIVATION_CHECKER_MANIFEST_SIZE=2106
+DERIVATION_CHECKER_MANIFEST_SHA256=f1063726fda630b63c0a28b3e460e3a3864eec5bbae3654a571f1d7000230218
 DERIVATION_CHECKER_PACKED_SIZE=62357
 DERIVATION_CHECKER_PACKED_SHA256=382531b910429c7111c2bc9e7dcce7e96394c45fa0a89b624debd061b69422b2
-BETA_ENCODING_MANIFEST_SIZE=5536
-BETA_ENCODING_MANIFEST_SHA256=f93d98315b2197d81babcc8b3345a1df0e4eb219bf7e5c3288132ec2d3fe2e5d
+BETA_ENCODING_MANIFEST_SIZE=1457
+BETA_ENCODING_MANIFEST_SHA256=43a31b73b0a722546ef87059a75929fb91c4d29b555756004d1131dbe8c51e69
 BETA_ENCODING_PACKED_SIZE=130363
 BETA_ENCODING_PACKED_SHA256=632871b5c22c22a0ba397ad4dc6054af797a364f789570e6b25be08840b41ddf
 BETA_ENCODING_DEFINITION_PACKAGE_SIZE=116900

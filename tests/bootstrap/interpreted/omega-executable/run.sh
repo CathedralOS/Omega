@@ -30,14 +30,12 @@ materialize_delta_compiler "$OUTPUT_DIR/delta_compiler.gamma"
 materialize_delta_support "$OUTPUT_DIR/support.bin"
 materialize_epsilon_evaluator "$OUTPUT_DIR/epsilon_compiler.delta"
 materialize_omega_compiler "$OUTPUT_DIR/omega_compiler.epsilon"
-require_omega_executable_entries_identity
+require_omega_executable_entries
 require_beta_compiler_identity
 if [ "$IDENTITY_ONLY" = 1 ]; then
     require_gamma_evaluator_identity
-    # The executing path delegates its remaining pins to the Omega gate binary; this leg
-    # covers the execution-adapter record through its shared env-file
-    # identity instead.
-    require_epsilon_execution_driver_identity
+    [ -f "$OMEGA_PATH_EPSILON_EXECUTION_DRIVER" ] && [ -s "$OMEGA_PATH_EPSILON_EXECUTION_DRIVER" ] &&
+      [ ! -L "$OMEGA_PATH_EPSILON_EXECUTION_DRIVER" ] || exit 1
     echo "Omega executable: identity legs green; execution legs need a seed host"
     exit 0
 fi

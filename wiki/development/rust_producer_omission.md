@@ -7,8 +7,8 @@ outside the audit. See [Rust compiler and trust boundary](../../source-rust/READ
 ## Inputs
 
 - `--manifest PATH` (repeatable) — one member path per line. Files starting with
-  a `*SourceClosureV1` header are parsed as `*.sources` closure manifests using
-  the fifth field of each `member` row; other files list one relative path per
+  a `*SourceClosureV2` header are parsed as `*.sources` closure manifests using
+  the third field of each `member` row; other files list one relative path per
   line, skipping blank and `#` lines. Paths are relative to the manifest's
   directory, matching `./target/release/xtask source-closure`.
 - `--steps PATH` (repeatable) — declared build and run commands, one per line

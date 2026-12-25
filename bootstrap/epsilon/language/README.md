@@ -148,10 +148,9 @@ needs no Epsilon AST or evaluator dispatch.
 ## Exact source closure
 
 [`epsilon_compiler.delta.sources`](epsilon_compiler.delta.sources) defines the
-exact file order. Its `DeltaSourceClosureV1` rows list each file's stable ID,
-byte length, SHA-256 hash, and relative path. Declaration order is explicit,
-never taken from directory listing; forward references share the same
-translation unit.
+exact file order. Its `DeltaSourceClosureV2` rows give each file's byte
+length and path. Replay uses those lengths to slice the packed evaluator.
+The header binds the complete translation unit by length and SHA-256.
 
 `./target/release/xtask source-closure` verifies each row, checks ASCII-only bytes and
 non-symlink paths, checks there are no unlisted files, and concatenates the
@@ -161,8 +160,8 @@ treating the entry file as the whole program.
 
 The packed library is 12,786 lines / 649,197 bytes (SHA-256
 `402b74d5694ff8557f178772642fec04993506191dfea7c3ec539fb71fff1e6e`). The manifest
-is 17,239 bytes (SHA-256
-`0f2244b402a0a4bba0fc0aa628cb6194557da3dd0eb39c56d95670f4f228e8cd`).
+is 4,840 bytes (SHA-256
+`db8e48aedd8f93ee0d54b3314717fba74f9f9dcfa1eac4eda247e91947755f0a`).
 `tools/bootstrap/epsilon/evaluator_env.sh` verifies both hashes on every build.
 The [portable envelope profile](../../../tests/bootstrap/interpreted/epsilon/README.md)
 checks mismatch refusals for every byte of the closure hash. A hash verifies
@@ -174,9 +173,9 @@ the [entry contract](EVALUATOR_ENTRY.md) for its hash and request format. One
 [executable test](../../../tests/bootstrap/interpreted/omega-executable/README.md)
 appends its own diagnostic driver for private-frame tests instead.
 
-When editing a file, update its length and SHA-256 in the manifest; add or
-remove rows explicitly when changing files. Update test hashes only after
-reviewing the semantic change and rebuilt receipt.
+When editing a file, update its byte length, add or remove rows as needed,
+and recalculate the packed identity in assembly order. Review the new
+inventory and receipt before updating the corresponding pins.
 
 Compiler source is a bounded window over existing Delta `Bytes`, not a copied
 byte tree. `epsilon_source_view` validates the start offset and length against

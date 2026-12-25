@@ -34,39 +34,23 @@ source manifest, ordered support manifest, `GammaComposedV2` record,
 packed source bundle, and packed support section against
 `bootstrap/delta/compiler/README.md` and `delta_compiler.composed`. It verifies
 that the record names the chosen evaluator tape, source bundle, and support
-section, and also pins the staged-compiler test's `development_driver.gamma`
-diagnostic entry on top of those members. The archived
-[_Delta identity test_](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/delta-identity.sh)
-lists its refusal cases.
+section.
 
 `tools/bootstrap/epsilon/evaluator_env.sh` pins
 `epsilon_compiler.delta.sources` and the packed evaluator bundle against
 `bootstrap/epsilon/language/README.md`. Both helpers abort before writing if
-any byte, manifest, or member differs. The Epsilon helper also pins the
-interpreted Omega executable test's private `execution_driver.delta` adapter
-and the profile 1 receipt described in [EVALUATOR_PROFILE.md](../../bootstrap/epsilon/language/EVALUATOR_PROFILE.md).
+any bound input differs. The Epsilon helper checks the profile 1 receipt in
+[EVALUATOR_PROFILE.md](../../bootstrap/epsilon/language/EVALUATOR_PROFILE.md).
 Use `require_epsilon_evaluator_receipt_identity FILE` for that reconstruction.
 The executable gate checks its larger profile 2 receipt in
 [`gate_lib/`](../../tests/bootstrap/interpreted/gate_lib/) before execution,
 including on cache hits. [`epsilon/portable/`](../../tests/bootstrap/interpreted/epsilon/portable/)
-checks the separate [canonical entry and receipt](../../bootstrap/epsilon/language/EVALUATOR_ENTRY.md). The archived
-[Epsilon identity test](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap/epsilon-identity.sh)
-records those driver and output refusals and every consuming test's record.
+checks the separate [canonical entry and receipt](../../bootstrap/epsilon/language/EVALUATOR_ENTRY.md).
 
-`tools/bootstrap/omega/compiler_env.sh` checks the packed D bundle against
-the `# packed <byte-count> <sha256>` line immediately after the header in
-`omega_compiler.epsilon.sources`. It also pins the entry files appended by
-the omega-parser, omega-outcome, omega-request, and omega-executable tests, plus
-the omega-request test's canonical sealed request fixture. The same script pins D's OCREQ input file, `program.omg`
-(184 bytes, SHA-256 `94630b5a9c95a026561ccf6e990039238e00edda5ef6946cf66f799ee8e8a2b9`),
-which is passed as sealed stdin rather than listed in the manifest.
-
-The archived
-[identity gates](https://github.com/CathedralOS/Omega/tree/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/bootstrap)
-verified exact output bytes and rejected corrupted or truncated inputs against
-these pins. They checked records produced by the programs that consume the
-bytes, never by grepping docs for copied hashes or sizes. The linked audit and
-profile docs describe each artifact and its requirements.
+`tools/bootstrap/omega/compiler_env.sh` checks the Omega compiler against
+the packed identity in `omega_compiler.epsilon.sources`. The shell checks
+that the gate inputs exist. Each gate owns the checks on its test drivers,
+requests and execution results.
 
 `check-chain-hygiene.sh` checks the selected Alpha seed, Beta compiler,
 Gamma evaluator, compiler source bundles, gate drivers, control manifests
@@ -83,17 +67,22 @@ checkout, or all files in a source archive, ignoring empty directories left by
 moves. `sh tests/bootstrap/interpreted/chain-hygiene.sh` tests both modes and
 confirms that a new implementation can coexist with existing routes.
 
-`./target/release/xtask source-closure MANIFEST OUTPUT` validates source files in manifest
-order and concatenates them. `GammaSourceClosureV1` packs `.gamma` files for
-the Delta compiler and runtime support; `DeltaSourceClosureV1` packs `.delta`
-files for the Epsilon evaluator; `EpsilonSourceClosureV1` packs `.epsilon`
-files for Omega D. Each member row lists an ID, byte length, digest, and relative
-path. The manifest must list every source file in its directory; missing,
-extra, wrong-language, stale, or symlinked files fail before overwriting the
-output. `--prefix ENTRY` prepends one non-member entry file (a marked entry or
-diagnostic header) that must be a regular file with the matching suffix and no
-forbidden bytes. Directory scanning only verifies completeness—it never chooses
-or orders inputs.
+`xtask source-closure MANIFEST OUTPUT` reads an ordered list. The first line
+is `GammaSourceClosureV2`, `DeltaSourceClosureV2` or `EpsilonSourceClosureV2`,
+matching the language of the input files.
+
+```text
+# packed <total bytes> <SHA-256 of concatenated members>
+member <bytes> <relative path>
+```
+
+Rows after the packed identity give assembly order and byte boundaries for
+replay. There are no separators between files. The packer checks each length,
+source bytes, path containment, suffix and exact inventory. It refuses duplicate
+paths, symlinks and a changed packed identity before publishing any output.
+`--prefix ENTRY` validates and prepends a separate entry of the same language.
+The packed identity covers the members alone. The Delta composed record
+also binds the prefixed compiler.
 
 `paths.sh` exports canonical paths for each directory. Add a tape path only when its
 consumer and identity check land together. The [proof test helper](../../tests/bootstrap/proofs/sources_env.sh)

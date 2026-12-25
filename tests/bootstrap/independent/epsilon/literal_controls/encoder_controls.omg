@@ -951,12 +951,16 @@ public machine run_encoder_and_report(
                     false -> remaining.length
                 };
                 let line_slice: @[u8] = |composition_mod|::strip_trailing_cr(@remaining[0..line_end]);
-                let field4: @[u8] = extract_field_four(line_slice);
-                let is_rep: bool8 = |byte_buffer|::bytes_starts_with(field4, "representations/");
+                let row: |composition_mod|::ManifestRow = |composition_mod|::parse_manifest_row(line_slice);
+                let member_path: @[u8] = match row.valid && row.name_start < line_slice.length {
+                    true -> @line_slice[row.name_start..line_slice.length],
+                    false -> ""
+                };
+                let is_rep: bool8 = |byte_buffer|::bytes_starts_with(member_path, "representations/");
                 match is_rep {
                     false -> blocks? scan_rep_lines(repo_root, @remaining[next_start..remaining.length], is_first_rep, move output),
                     true ->
-                        match blocks? append_representation_member(repo_root, field4, !is_first_rep, move output) {
+                        match blocks? append_representation_member(repo_root, member_path, !is_first_rep, move output) {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
                                 blocks? scan_rep_lines(repo_root, @remaining[next_start..remaining.length], false, move next_out)
@@ -1054,82 +1058,6 @@ public machine run_encoder_and_report(
                             |byte_buffer|::buffer_close(move part_buf);
                             pushed
                         }
-                    }
-            }
-        }
-    }
-
-    machine extract_field_four(
-        line_slice: @[u8]
-    ) -> @[u8]
-        terminates?
-        reaches none {
-        find_field(line_slice, 0u64, 0u64)
-
-        machine is_ws(
-            byte_value: u8
-        ) -> bool8
-            reaches none {
-            byte_value == 32u8 || byte_value == 9u8
-        }
-
-        machine find_field(
-            bytes: @[u8],
-            cursor: u64,
-            field_index: u64
-        ) -> @[u8]
-            requires cursor <= bytes.length
-            terminates by bytes.length - cursor
-            reaches none {
-            let skipped: u64 = skip_ws(bytes, cursor);
-            transition skipped >= bytes.length {
-                true -> "",
-                false -> {
-                    let token_end: u64 = scan_non_ws(bytes, skipped);
-                    match field_index == 4u64 {
-                        true -> @bytes[skipped..token_end],
-                        false ->
-                            match token_end > cursor && field_index < 4u64 {
-                                true -> find_field(bytes, token_end, field_index + 1u64),
-                                false -> ""
-                            }
-                    }
-                }
-            }
-        }
-
-        machine skip_ws(
-            bytes: @[u8],
-            cursor: u64
-        ) -> u64
-            requires cursor <= bytes.length
-            ensures result >= cursor && result <= bytes.length
-            terminates by bytes.length - cursor
-            reaches none {
-            transition cursor >= bytes.length {
-                true -> bytes.length,
-                false ->
-                    match is_ws(bytes[cursor]) {
-                        true -> skip_ws(bytes, cursor + 1u64),
-                        false -> cursor
-                    }
-            }
-        }
-
-        machine scan_non_ws(
-            bytes: @[u8],
-            cursor: u64
-        ) -> u64
-            requires cursor <= bytes.length
-            ensures result >= cursor && result <= bytes.length
-            terminates by bytes.length - cursor
-            reaches none {
-            transition cursor >= bytes.length {
-                true -> bytes.length,
-                false ->
-                    match is_ws(bytes[cursor]) {
-                        false -> scan_non_ws(bytes, cursor + 1u64),
-                        true -> cursor
                     }
             }
         }

@@ -117,7 +117,9 @@ public machine test_identity_manifest()
     terminates?
     crashes? Trap
     crashes? Abort {
-    let sample_manifest: @[u8] = "EpsilonSourceClosureV1\n# packed 12345 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nmember a.omg\nmember b.omg\n";
+    let sample_manifest: @[u8] = "EpsilonSourceClosureV2\n# packed 12345 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nmember 12340 a.epsilon\nmember 5 b.epsilon\n";
+    let bad_row: @[u8] = "EpsilonSourceClosureV2\n# packed 1 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nmember a.epsilon\n";
+    require_true(!|ident|::parse_omega_compiler_manifest(bad_row).ok);
     let pin: |ident|::CompilerPin = |ident|::parse_omega_compiler_manifest(sample_manifest);
     require_true(pin.ok && pin.expected_length == 12345u64);
 }
