@@ -5,7 +5,7 @@
 // pipeline stages never import each other (`check-boundary`).
 // Each one-based lowered instruction ID has a verdict row. The Stage 06
 // capacity tests check the final ID across both representation packages.
-public const MAX_CHECKED_VALUES: u64 = 1572864u64;
+public const MAX_CHECKED_VALUES: u64 = 3145728u64;
 public const MAX_CHECKED_MACHINES: u64 = 65536u64;
 
 // Compact bitmask constants matching `core_vocabulary::UnsafeAtomSet` bit layout.
