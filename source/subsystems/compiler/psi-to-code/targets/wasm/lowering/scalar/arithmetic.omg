@@ -5,16 +5,16 @@
 
 use lowering/atomics_and_memory64.omg as am;
 use integer_arithmetic.omg as ia;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public const MAX_ARITH_HELPER_BODY_OPS: u64 = 36u64;
-public const MAX_ARITH_HELPER_LOCALS: u64 = 32u64;
 public const MAX_ARITH_SUMMARY_OPS: u64 = 4u64;
 
 const NODE_NONE: u8 = 255u8;
 const NODE_LEAF: u8 = 1u8;
 const NODE_BINARY: u8 = 2u8;
-const MAX_NODES: u64 = 40u64;
-const MAX_LOCAL_SLOTS: u64 = 34u64;
+// Node identifiers are stored as u8 with 255 reserved for NODE_NONE (0..254).
+const ARITH_NODE_INDEX_LIMIT: u64 = 254u64;
 
 public data ArithmeticSummaryOutcome [copy] {
     ok: bool8;
@@ -199,7 +199,7 @@ machine sim_body_loop(
 ) -> SimResult
     requires body_len <= ops.length && index <= body_len
     requires local_total <= locals.length && sp <= stack.length
-    requires node_count <= nodes.length && nodes.length <= MAX_NODES
+    requires node_count <= nodes.length && nodes.length <= ARITH_NODE_INDEX_LIMIT
     requires pool_len <= pool.length
     ensures result.node_count <= nodes.length
     terminates by body_len - index {
@@ -554,13 +554,14 @@ public machine summarize_arithmetic_helper(
     out_expr: @mutable [|am|::WasmOp]
 ) -> ArithmeticSummaryOutcome
     requires op_count <= ops.length && pool_len <= pool.length
+    reaches |vm|::OsPageMemory
     ensures result.len <= out_expr.length {
     let sig_ok: bool8 = result_count == 1u64 && result_ty == |am|::VALTYPE_I64 && ((param_count == 1u64 && param0_ty == |am|::VALTYPE_I64) || (param_count == 2u64
         && param0_ty == |am|::VALTYPE_I64 && param1_ty == |am|::VALTYPE_I64));
     transition param_count == 1u64 || param_count == 2u64 {
         false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
         true -> {
-            transition sig_ok && op_count >= 1u64 && op_count <= MAX_ARITH_HELPER_BODY_OPS && declared_locals <= MAX_ARITH_HELPER_LOCALS {
+            transition sig_ok && op_count >= 1u64 && op_count <= 250u64 && declared_locals <= 0x0FFFFFFFu64 {
                 false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
                 true -> {
                     let body_len: u64 = op_count - 1u64;
@@ -568,62 +569,111 @@ public machine summarize_arithmetic_helper(
                         false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
                         true -> {
                             let local_total: u64 = param_count + declared_locals;
-                            mutable locals: [u8; 34] = zero_value::<[u8; 34]>();
-                            mutable stack: [u8; 40] = zero_value::<[u8; 40]>();
-                            mutable nodes: [ExprNode; 40] = zero_value::<[ExprNode; 40]>();
-                            init_locals_none(@mutable locals[..], 0u64, MAX_LOCAL_SLOTS);
-                            nodes[0u64] = ExprNode {
-                                kind: NODE_LEAF,
-                                op: |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32),
-                                left_node: NODE_NONE,
-                                right_node: NODE_NONE,
-                                op_count: 1u8
-                            };
-                            locals[0u64] = 0u8;
-                            let init_nodes: u64 = match param_count == 2u64 {
-                                true -> {
-                                    nodes[1u64] = ExprNode {
-                                        kind: NODE_LEAF,
-                                        op: |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32),
-                                        left_node: NODE_NONE,
-                                        right_node: NODE_NONE,
-                                        op_count: 1u8
-                                    };
-                                    locals[1u64] = 1u8;
-                                    2u64
-                                },
-                                false -> 1u64
-                            };
-                            let sim: SimResult = sim_body_loop(
-                                ops,
-                                0u64,
-                                body_len,
-                                local_total,
-                                ranges,
-                                func_count,
-                                imported,
-                                pool,
-                                pool_len,
-                                @mutable locals[..],
-                                @mutable stack[..],
-                                0u64,
-                                @mutable nodes[..],
-                                init_nodes
-                            );
-                            transition sim.ok && sim.node_count <= MAX_NODES {
-                                false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
-                                true -> {
-                                    mutable flat: [|am|::WasmOp; 6] = zero_value::<[|am|::WasmOp; 6]>();
-                                    let flattened: FlattenResult = flatten_expr(@nodes[..], sim.node_count, sim.root_node, @mutable flat[..]);
-                                    transition flattened.ok {
-                                        false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
-                                        true -> verify_and_copy_summary(@flat[..], flattened.len, param_count, out_expr)
+                            let node_cap: u64 = op_count + 4u64;
+                            match |dyn|::allocate_zeroed::<u8>(local_total) {
+                                |dyn|::CreateOutcome::Failed -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                                |dyn|::CreateOutcome::Ok { buffer as locals_init } ->
+                                    match |dyn|::allocate_zeroed::<u8>(node_cap) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u8>(move locals_init);
+                                            ArithmeticSummaryOutcome { ok: false, len: 0u64 }
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as stack_init } ->
+                                            match |dyn|::allocate_zeroed::<ExprNode>(node_cap) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<u8>(move locals_init);
+                                                    |dyn|::release::<u8>(move stack_init);
+                                                    ArithmeticSummaryOutcome { ok: false, len: 0u64 }
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as nodes_init } -> {
+                                                    mutable locals_buf: |dyn|::DynamicBuffer<u8> = move locals_init;
+                                                    mutable stack_buf: |dyn|::DynamicBuffer<u8> = move stack_init;
+                                                    mutable nodes_buf: |dyn|::DynamicBuffer<ExprNode> = move nodes_init;
+                                                    let locals: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable locals_buf);
+                                                    let stack: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable stack_buf);
+                                                    let nodes: @mutable [ExprNode] = |dyn|::as_mut_slice::<ExprNode>(@mutable nodes_buf);
+                                                    let outcome: ArithmeticSummaryOutcome = summarize_arithmetic_in(
+                                                        ops,
+                                                        body_len,
+                                                        param_count,
+                                                        local_total,
+                                                        ranges,
+                                                        func_count,
+                                                        imported,
+                                                        pool,
+                                                        pool_len,
+                                                        locals,
+                                                        stack,
+                                                        nodes,
+                                                        out_expr
+                                                    );
+                                                    |dyn|::release::<ExprNode>(move nodes_buf);
+                                                    |dyn|::release::<u8>(move stack_buf);
+                                                    |dyn|::release::<u8>(move locals_buf);
+                                                    outcome
+                                                }
+                                            }
                                     }
-                                }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine summarize_arithmetic_in(
+    ops: @[|am|::WasmOp],
+    body_len: u64,
+    param_count: u64,
+    local_total: u64,
+    ranges: @[|ia|::WasmHelperRange],
+    func_count: u64,
+    imported: u32,
+    pool: @[|am|::WasmOp],
+    pool_len: u64,
+    locals: @mutable [u8],
+    stack: @mutable [u8],
+    nodes: @mutable [ExprNode],
+    out_expr: @mutable [|am|::WasmOp]
+) -> ArithmeticSummaryOutcome
+    requires body_len <= ops.length && pool_len <= pool.length
+    requires (param_count == 1u64 || param_count == 2u64) && local_total >= param_count && local_total <= locals.length
+    requires nodes.length >= 2u64 && nodes.length <= ARITH_NODE_INDEX_LIMIT && stack.length >= 2u64
+    ensures result.len <= out_expr.length {
+    init_locals_none(locals, 0u64, local_total);
+    nodes[0u64] = ExprNode {
+        kind: NODE_LEAF,
+        op: |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32),
+        left_node: NODE_NONE,
+        right_node: NODE_NONE,
+        op_count: 1u8
+    };
+    locals[0u64] = 0u8;
+    let init_nodes: u64 = match param_count == 2u64 {
+        true -> {
+            nodes[1u64] = ExprNode {
+                kind: NODE_LEAF,
+                op: |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32),
+                left_node: NODE_NONE,
+                right_node: NODE_NONE,
+                op_count: 1u8
+            };
+            locals[1u64] = 1u8;
+            2u64
+        },
+        false -> 1u64
+    };
+    let sim: SimResult = sim_body_loop(ops, 0u64, body_len, local_total, ranges, func_count, imported, pool, pool_len, locals, stack, 0u64, nodes, init_nodes);
+    transition sim.ok && sim.node_count <= nodes.length {
+        false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+        true -> {
+            mutable flat: [|am|::WasmOp; 6] = zero_value::<[|am|::WasmOp; 6]>();
+            let flattened: FlattenResult = flatten_expr(@nodes[..], sim.node_count, sim.root_node, @mutable flat[..]);
+            transition flattened.ok {
+                false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
+                true -> verify_and_copy_summary(@flat[..], flattened.len, param_count, out_expr)
             }
         }
     }

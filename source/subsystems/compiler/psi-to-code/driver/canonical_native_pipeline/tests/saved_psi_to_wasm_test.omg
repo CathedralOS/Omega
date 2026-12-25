@@ -1255,7 +1255,7 @@ public machine test_freestanding_entry_wraps_the_selected_function(
     mutable test_ops: [|atomics|::WasmOp; 2048];
     test_ops[0] = |atomics|::wasm_op_u32(|atomics|::OP_CALL, 0);
     test_ops[1] = |atomics|::wasm_op_simple(|atomics|::OP_I64_ADD);
-    mutable test_stack_vals: [u8; |wasm_compiler|::MAX_ARGUMENTS];
+    mutable test_stack_vals: [u8; 256];
     mutable test_ctrl_frames: [|validator|::ControlFrame; 2049];
     let bad_stack: u8 = |wasm_compiler|::validate_function_wasm_ops(
         signature,
@@ -1626,7 +1626,7 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
     test_ops[1] = |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 2);
     test_ops[2] = |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0);
     test_ops[3] = |atomics|::wasm_op_simple(|atomics|::OP_SELECT_I64);
-    mutable test_stack_vals: [u8; |wasm_compiler|::MAX_ARGUMENTS];
+    mutable test_stack_vals: [u8; 256];
     mutable test_ctrl_frames: [|validator|::ControlFrame; 2049];
     require_true(|wasm_compiler|::validate_function_wasm_ops(
         signature,

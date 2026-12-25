@@ -10,6 +10,8 @@ use lowering/atomics_and_memory64.omg as am;
 use lowering/vectorize/vectorize_schedule.omg as vs;
 use simd/simd_stream.omg;
 use simd/simd_v128.omg as simd;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const VALTYPE_I32: u8 = 0x7Fu8;
 public const VALTYPE_I64: u8 = 0x7Eu8;
@@ -1556,6 +1558,227 @@ machine setup_prologue_and_locals(
     }
 }
 
+data VectorEmitScratch [linear] {
+    load_bases: |dyn|::DynamicBuffer<u32>;
+    splat_locals: |dyn|::DynamicBuffer<u32>;
+    pair_has: |dyn|::DynamicBuffer<bool8>;
+    pair_locals: |dyn|::DynamicBuffer<u32>;
+    saved_has: |dyn|::DynamicBuffer<bool8>;
+    saved_locals: |dyn|::DynamicBuffer<u32>;
+}
+
+data VectorEmitScratchOutcome {
+    case Failed;
+    case Ok(scratch: VectorEmitScratch);
+}
+
+machine alloc_vector_emit_scratch_tail(
+    node_cap: u64,
+    bcast_cap: u64,
+    load_bases: |dyn|::DynamicBuffer<u32>,
+    splat_locals: |dyn|::DynamicBuffer<u32>,
+    pair_has: |dyn|::DynamicBuffer<bool8>
+) -> VectorEmitScratchOutcome
+    requires load_bases.length == node_cap && splat_locals.length == bcast_cap && pair_has.length == node_cap
+    reaches |vm|::OsPageMemory
+    ensures (result in VectorEmitScratchOutcome::Failed)
+        || (result.scratch.load_bases.length == node_cap && result.scratch.splat_locals.length == bcast_cap && result.scratch.pair_has.length == node_cap && result.scratch.pair_locals.length == node_cap && result.scratch.saved_has.length == node_cap && result.scratch.saved_locals.length == node_cap) {
+    match |dyn|::allocate_zeroed::<u32>(node_cap) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move load_bases);
+            |dyn|::release::<u32>(move splat_locals);
+            |dyn|::release::<bool8>(move pair_has);
+            VectorEmitScratchOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as pair_locals } ->
+            match |dyn|::allocate_zeroed::<bool8>(node_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move load_bases);
+                    |dyn|::release::<u32>(move splat_locals);
+                    |dyn|::release::<bool8>(move pair_has);
+                    |dyn|::release::<u32>(move pair_locals);
+                    VectorEmitScratchOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as saved_has } ->
+                    match |dyn|::allocate_zeroed::<u32>(node_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move load_bases);
+                            |dyn|::release::<u32>(move splat_locals);
+                            |dyn|::release::<bool8>(move pair_has);
+                            |dyn|::release::<u32>(move pair_locals);
+                            |dyn|::release::<bool8>(move saved_has);
+                            VectorEmitScratchOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as saved_locals } ->
+                            VectorEmitScratchOutcome::Ok {
+                                scratch: VectorEmitScratch {
+                                    load_bases: move load_bases,
+                                    splat_locals: move splat_locals,
+                                    pair_has: move pair_has,
+                                    pair_locals: move pair_locals,
+                                    saved_has: move saved_has,
+                                    saved_locals: move saved_locals
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_vector_emit_scratch(
+    node_cap: u64,
+    bcast_cap: u64
+) -> VectorEmitScratchOutcome
+    reaches |vm|::OsPageMemory
+    ensures (result in VectorEmitScratchOutcome::Failed)
+        || (result.scratch.load_bases.length == node_cap && result.scratch.splat_locals.length == bcast_cap && result.scratch.pair_has.length == node_cap && result.scratch.pair_locals.length == node_cap && result.scratch.saved_has.length == node_cap && result.scratch.saved_locals.length == node_cap) {
+    match |dyn|::allocate_zeroed::<u32>(node_cap) {
+        |dyn|::CreateOutcome::Failed -> VectorEmitScratchOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as load_bases } ->
+            match |dyn|::allocate_zeroed::<u32>(bcast_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move load_bases);
+                    VectorEmitScratchOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as splat_locals } ->
+                    match |dyn|::allocate_zeroed::<bool8>(node_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move load_bases);
+                            |dyn|::release::<u32>(move splat_locals);
+                            VectorEmitScratchOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as pair_has } ->
+                            alloc_vector_emit_scratch_tail(node_cap, bcast_cap, move load_bases, move splat_locals, move pair_has)
+                    }
+            }
+    }
+}
+
+machine release_vector_emit_scratch(
+    scratch: VectorEmitScratch
+)
+    reaches |vm|::OsPageMemory {
+    |dyn|::release::<u32>(move scratch.load_bases);
+    |dyn|::release::<u32>(move scratch.splat_locals);
+    |dyn|::release::<bool8>(move scratch.pair_has);
+    |dyn|::release::<u32>(move scratch.pair_locals);
+    |dyn|::release::<bool8>(move scratch.saved_has);
+    |dyn|::release::<u32>(move scratch.saved_locals);
+}
+
+machine emit_counted_loop_in(
+    cfg: VectorEmitConfig,
+    sched: @|vs|::VectorScheduleResult,
+    nodes: @[|vs|::VectorNode],
+    node_count: u64,
+    steps: @[|vs|::VectorScheduleStep],
+    reused: @[bool8],
+    broadcasts: @[|vs|::VectorUniform],
+    start_local: u32,
+    out_ops: @mutable [|am|::WasmOp],
+    start_op_cursor: u64,
+    out_local_types: @mutable [u8],
+    load_bases: @mutable [u32],
+    splat_locals: @mutable [u32],
+    pair_has: @mutable [bool8],
+    pair_locals: @mutable [u32],
+    saved_has: @mutable [bool8],
+    saved_locals: @mutable [u32]
+) -> VectorEmitResult
+    requires node_count <= nodes.length && node_count <= reused.length
+    requires sched.step_count <= steps.length && sched.broadcast_count <= broadcasts.length
+    requires node_count <= load_bases.length && node_count <= pair_has.length && node_count <= pair_locals.length
+    requires node_count <= saved_has.length && node_count <= saved_locals.length && sched.broadcast_count <= splat_locals.length
+    requires start_op_cursor <= out_ops.length
+    requires sched.width > 0u32 && sched.width <= 4u32 && sched.lanes > 0u32 && sched.lanes <= 16u32
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length {
+    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_op_cursor };
+    let al0: LocalAlloc = LocalAlloc { ok: true, next_local: start_local, allocated: 0u64 };
+    let setup: SetupOutcome = setup_prologue_and_locals(
+        cfg,
+        sched,
+        nodes,
+        node_count,
+        reused,
+        broadcasts,
+        load_bases,
+        splat_locals,
+        pair_has,
+        pair_locals,
+        saved_has,
+        saved_locals,
+        out_ops,
+        out_local_types,
+        s0,
+        al0
+    );
+    let is_red: bool8 = cfg.target.kind == |vs|::TARGET_REDUCTION;
+    let s_main: |am|::EmitStreamResult = match sched.width > 1u32 {
+        true -> {
+            let g1: |am|::EmitStreamResult = emit_group(
+                out_ops,
+                cfg,
+                setup.gl,
+                nodes,
+                node_count,
+                steps,
+                sched.step_count,
+                @load_bases[..],
+                @pair_has[..],
+                @pair_locals[..],
+                @saved_has[..],
+                @saved_locals[..],
+                @splat_locals[..],
+                sched.broadcast_count,
+                sched.lanes,
+                sched.width,
+                setup.stream
+            );
+            match is_red {
+                true -> emit_fold_accumulators(out_ops, setup.gl, sched.width, g1),
+                false -> g1
+            }
+        },
+        false -> setup.stream
+    };
+    let s_clean: |am|::EmitStreamResult = emit_group(
+        out_ops,
+        cfg,
+        setup.gl,
+        nodes,
+        node_count,
+        steps,
+        sched.step_count,
+        @load_bases[..],
+        @pair_has[..],
+        @pair_locals[..],
+        @saved_has[..],
+        @saved_locals[..],
+        @splat_locals[..],
+        sched.broadcast_count,
+        sched.lanes,
+        1u32,
+        s_main
+    );
+    let s_hsum: |am|::EmitStreamResult = match is_red {
+        true -> emit_horizontal_sum(out_ops, setup.gl.acc0, cfg.target.acc_local, s_clean),
+        false -> s_clean
+    };
+    let s_wb1: |am|::EmitStreamResult = push_op(out_ops, s_hsum, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, setup.gl.elem_index));
+    let s_wb2: |am|::EmitStreamResult = match cfg.index_val_type == VALTYPE_I64 {
+        true -> push_op(out_ops, s_wb1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U)),
+        false -> s_wb1
+    };
+    let s_wb3: |am|::EmitStreamResult = push_op(out_ops, s_wb2, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, cfg.index_local));
+    let s_end: |am|::EmitStreamResult = push_op(out_ops, s_wb3, |am|::wasm_op_simple(|am|::OP_END));
+    VectorEmitResult {
+        ok: s_end.ok && setup.alloc.ok,
+        op_count: s_end.count,
+        next_local: setup.alloc.next_local,
+        allocated_locals: setup.alloc.allocated
+    }
+}
+
 public machine emit_counted_loop(
     cfg: VectorEmitConfig,
     sched: @|vs|::VectorScheduleResult,
@@ -1572,6 +1795,7 @@ public machine emit_counted_loop(
     requires node_count <= nodes.length && node_count <= reused.length
     requires sched.step_count <= steps.length && sched.broadcast_count <= broadcasts.length
     requires start_op_cursor <= out_ops.length
+    reaches |vm|::OsPageMemory
     ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length {
     let invalid: VectorEmitResult = VectorEmitResult {
         ok: false,
@@ -1579,102 +1803,52 @@ public machine emit_counted_loop(
         next_local: start_local,
         allocated_locals: 0u64
     };
-    transition !sched.valid || node_count > |vs|::MAX_VECTOR_NODES || sched.broadcast_count > |vs|::MAX_VECTOR_NODES {
+    transition !sched.valid || node_count > |vs|::VECTOR_NODE_INDEX_LIMIT || sched.broadcast_count > |vs|::VECTOR_NODE_INDEX_LIMIT {
         true -> invalid,
         false -> {
             transition sched.width == 0u32 || sched.width > 4u32 || sched.lanes == 0u32 || sched.lanes > 16u32 {
                 true -> invalid,
                 false -> {
-                    mutable load_bases: [u32; 64] = zero_value::<[u32; 64]>();
-                    mutable splat_locals: [u32; 64] = zero_value::<[u32; 64]>();
-                    mutable pair_has: [bool8; 64] = zero_value::<[bool8; 64]>();
-                    mutable pair_locals: [u32; 64] = zero_value::<[u32; 64]>();
-                    mutable saved_has: [bool8; 64] = zero_value::<[bool8; 64]>();
-                    mutable saved_locals: [u32; 64] = zero_value::<[u32; 64]>();
-                    let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_op_cursor };
-                    let al0: LocalAlloc = LocalAlloc { ok: true, next_local: start_local, allocated: 0u64 };
-                    let setup: SetupOutcome = setup_prologue_and_locals(
-                        cfg,
-                        sched,
-                        nodes,
-                        node_count,
-                        reused,
-                        broadcasts,
-                        @mutable load_bases[..],
-                        @mutable splat_locals[..],
-                        @mutable pair_has[..],
-                        @mutable pair_locals[..],
-                        @mutable saved_has[..],
-                        @mutable saved_locals[..],
-                        out_ops,
-                        out_local_types,
-                        s0,
-                        al0
-                    );
-                    let is_red: bool8 = cfg.target.kind == |vs|::TARGET_REDUCTION;
-                    let s_main: |am|::EmitStreamResult = match sched.width > 1u32 {
-                        true -> {
-                            let g1: |am|::EmitStreamResult = emit_group(
-                                out_ops,
+                    let node_cap: u64 = match node_count > 0u64 {
+                        true -> node_count,
+                        false -> 1u64
+                    };
+                    let bcast_cap: u64 = match sched.broadcast_count > 0u64 {
+                        true -> sched.broadcast_count,
+                        false -> 1u64
+                    };
+                    match alloc_vector_emit_scratch(node_cap, bcast_cap) {
+                        VectorEmitScratchOutcome::Failed -> invalid,
+                        VectorEmitScratchOutcome::Ok { scratch as scratch_init } -> {
+                            mutable scratch: VectorEmitScratch = move scratch_init;
+                            let load_bases: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable scratch.load_bases);
+                            let splat_locals: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable scratch.splat_locals);
+                            let pair_has: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable scratch.pair_has);
+                            let pair_locals: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable scratch.pair_locals);
+                            let saved_has: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable scratch.saved_has);
+                            let saved_locals: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable scratch.saved_locals);
+                            let outcome: VectorEmitResult = emit_counted_loop_in(
                                 cfg,
-                                setup.gl,
+                                sched,
                                 nodes,
                                 node_count,
                                 steps,
-                                sched.step_count,
-                                @load_bases[..],
-                                @pair_has[..],
-                                @pair_locals[..],
-                                @saved_has[..],
-                                @saved_locals[..],
-                                @splat_locals[..],
-                                sched.broadcast_count,
-                                sched.lanes,
-                                sched.width,
-                                setup.stream
+                                reused,
+                                broadcasts,
+                                start_local,
+                                out_ops,
+                                start_op_cursor,
+                                out_local_types,
+                                load_bases,
+                                splat_locals,
+                                pair_has,
+                                pair_locals,
+                                saved_has,
+                                saved_locals
                             );
-                            match is_red {
-                                true -> emit_fold_accumulators(out_ops, setup.gl, sched.width, g1),
-                                false -> g1
-                            }
-                        },
-                        false -> setup.stream
-                    };
-                    let s_clean: |am|::EmitStreamResult = emit_group(
-                        out_ops,
-                        cfg,
-                        setup.gl,
-                        nodes,
-                        node_count,
-                        steps,
-                        sched.step_count,
-                        @load_bases[..],
-                        @pair_has[..],
-                        @pair_locals[..],
-                        @saved_has[..],
-                        @saved_locals[..],
-                        @splat_locals[..],
-                        sched.broadcast_count,
-                        sched.lanes,
-                        1u32,
-                        s_main
-                    );
-                    let s_hsum: |am|::EmitStreamResult = match is_red {
-                        true -> emit_horizontal_sum(out_ops, setup.gl.acc0, cfg.target.acc_local, s_clean),
-                        false -> s_clean
-                    };
-                    let s_wb1: |am|::EmitStreamResult = push_op(out_ops, s_hsum, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, setup.gl.elem_index));
-                    let s_wb2: |am|::EmitStreamResult = match cfg.index_val_type == VALTYPE_I64 {
-                        true -> push_op(out_ops, s_wb1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U)),
-                        false -> s_wb1
-                    };
-                    let s_wb3: |am|::EmitStreamResult = push_op(out_ops, s_wb2, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, cfg.index_local));
-                    let s_end: |am|::EmitStreamResult = push_op(out_ops, s_wb3, |am|::wasm_op_simple(|am|::OP_END));
-                    VectorEmitResult {
-                        ok: s_end.ok && setup.alloc.ok,
-                        op_count: s_end.count,
-                        next_local: setup.alloc.next_local,
-                        allocated_locals: setup.alloc.allocated
+                            release_vector_emit_scratch(move scratch);
+                            outcome
+                        }
                     }
                 }
             }

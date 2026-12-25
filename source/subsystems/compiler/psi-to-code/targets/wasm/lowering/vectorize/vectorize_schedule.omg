@@ -11,9 +11,11 @@
 
 use {selected_analyses_dataflow}/simd_cost.omg as sc;
 use simd/simd_stream.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public const MAX_VECTOR_NODES: u64 = 64u64;
-const MAX_DFS_STACK: u64 = 128u64;
+// Overflow-safe upper bound so `node_count * 8 + 16` and `pending.length` stay strictly below u64::MAX.
+public const VECTOR_NODE_INDEX_LIMIT: u64 = 0x0FFFFFFFu64;
 
 public const UNIFORM_CONSTANT: u8 = 0u8;
 public const UNIFORM_F32_CONSTANT: u8 = 1u8;
@@ -110,7 +112,7 @@ data ScheduleFlags [copy] {
     has_widening_load: bool8;
 }
 
-data PendingFrame {
+data PendingFrame [copy] {
     index: u64;
     ready: bool8;
 }
@@ -692,9 +694,9 @@ machine schedule_dfs_step(
     out_broadcasts: @mutable [VectorUniform],
     rem_steps: u64
 ) -> VectorScheduleResult
-    requires node_count <= nodes.length && node_count <= MAX_VECTOR_NODES
+    requires node_count <= nodes.length && node_count <= VECTOR_NODE_INDEX_LIMIT
     requires node_count <= scheduled.length && node_count <= out_reused.length
-    requires pending_len <= pending.length && pending.length == MAX_DFS_STACK
+    requires pending_len <= pending.length && pending.length <= VECTOR_NODE_INDEX_LIMIT * 4u64
     requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
     ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
     terminates by rem_steps {
@@ -791,9 +793,9 @@ machine schedule_visit_unready(
     out_broadcasts: @mutable [VectorUniform],
     rem_steps: u64
 ) -> VectorScheduleResult
-    requires node_count <= nodes.length && node_count <= MAX_VECTOR_NODES && entry_index < node_count
+    requires node_count <= nodes.length && node_count <= VECTOR_NODE_INDEX_LIMIT && entry_index < node_count
     requires node_count <= scheduled.length && node_count <= out_reused.length
-    requires base_len < pending.length && pending.length == MAX_DFS_STACK
+    requires base_len < pending.length && pending.length <= VECTOR_NODE_INDEX_LIMIT * 4u64
     requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
     ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
     terminates by rem_steps {
@@ -915,7 +917,7 @@ machine schedule_visit_unready(
                             let is_binary: bool8 = node_kind == NODE_BINARY || node_kind == NODE_ABS_DIFF;
                             transition is_binary {
                                 true -> {
-                                    transition node_left < entry_index && node_right < entry_index && base_len + 3u64 <= MAX_DFS_STACK {
+                                    transition node_left < entry_index && node_right < entry_index && base_len + 3u64 <= pending.length {
                                         false -> invalid_schedule(),
                                         true -> {
                                             pending[base_len + 1u64] = PendingFrame { index: node_right, ready: false };
@@ -950,7 +952,7 @@ machine schedule_visit_unready(
                                         || node_kind == NODE_PAIRWISE_SUM;
                                     transition is_unary {
                                         true -> {
-                                            transition node_left < entry_index && base_len + 2u64 <= MAX_DFS_STACK {
+                                            transition node_left < entry_index && base_len + 2u64 <= pending.length {
                                                 false -> invalid_schedule(),
                                                 true -> {
                                                     pending[base_len + 1u64] = PendingFrame { index: node_left, ready: false };
@@ -1036,9 +1038,9 @@ machine schedule_visit_ready(
     out_broadcasts: @mutable [VectorUniform],
     rem_steps: u64
 ) -> VectorScheduleResult
-    requires node_count <= nodes.length && node_count <= MAX_VECTOR_NODES && entry_index < node_count
+    requires node_count <= nodes.length && node_count <= VECTOR_NODE_INDEX_LIMIT && entry_index < node_count
     requires node_count <= scheduled.length && node_count <= out_reused.length
-    requires base_len < pending.length && pending.length == MAX_DFS_STACK
+    requires base_len < pending.length && pending.length <= VECTOR_NODE_INDEX_LIMIT * 4u64
     requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
     ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
     terminates by rem_steps {
@@ -1214,48 +1216,67 @@ public machine schedule_counted_loop(
     out_broadcasts: @mutable [VectorUniform]
 ) -> VectorScheduleResult
     requires node_count <= nodes.length && node_count <= out_reused.length
+    reaches |vm|::OsPageMemory
     ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length {
     let lanes: u32 = lanes_for_bytes(lane_bytes);
-    transition lanes == 0u32 || node_count == 0u64 || node_count > MAX_VECTOR_NODES || root >= node_count {
+    transition lanes == 0u32 || node_count == 0u64 || node_count > VECTOR_NODE_INDEX_LIMIT || root >= node_count {
         true -> invalid_schedule(),
         false -> {
-            clear_reused_loop(out_reused, node_count, 0u64);
-            mutable scheduled: [bool8; 64] = zero_value::<[bool8; 64]>();
-            mutable pending: [PendingFrame; 128] = zero_value::<[PendingFrame; 128]>();
-            pending[0u64] = PendingFrame { index: root, ready: false };
-            let init_capacity: u64 = match target.kind == TARGET_MAP {
-                true -> target.output.count,
-                false -> 0xFFFFFFFFFFFFFFFFu64
-            };
-            let max_steps: u64 = node_count * 8u64 + 16u64;
-            let init_flags: ScheduleFlags = ScheduleFlags {
-                needs_s2: target.kind == TARGET_MAP && target.output.stride == 2u64,
-                needs_s4: target.kind == TARGET_MAP && target.output.stride == 4u64,
-                has_abs_diff: false,
-                has_widening_load: false
-            };
-            schedule_dfs_step(
-                target,
-                bound,
-                lane_bytes,
-                nodes,
-                node_count,
-                @mutable scheduled[..],
-                @mutable pending[..],
-                1u64,
-                0u64,
-                0u16,
-                0u64,
-                0u64,
-                init_capacity,
-                empty_demand(),
-                0u16,
-                init_flags,
-                out_steps,
-                out_reused,
-                out_broadcasts,
-                max_steps
-            )
+            let pending_cap: u64 = node_count * 3u64 + 4u64;
+            match |dyn|::allocate_zeroed::<bool8>(node_count) {
+                |dyn|::CreateOutcome::Failed -> invalid_schedule(),
+                |dyn|::CreateOutcome::Ok { buffer as sched_init } ->
+                    match |dyn|::allocate_zeroed::<PendingFrame>(pending_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<bool8>(move sched_init);
+                            invalid_schedule()
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as pend_init } -> {
+                            mutable sched_buf: |dyn|::DynamicBuffer<bool8> = move sched_init;
+                            mutable pend_buf: |dyn|::DynamicBuffer<PendingFrame> = move pend_init;
+                            let scheduled: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable sched_buf);
+                            let pending: @mutable [PendingFrame] = |dyn|::as_mut_slice::<PendingFrame>(@mutable pend_buf);
+                            clear_reused_loop(out_reused, node_count, 0u64);
+                            pending[0u64] = PendingFrame { index: root, ready: false };
+                            let init_capacity: u64 = match target.kind == TARGET_MAP {
+                                true -> target.output.count,
+                                false -> 0xFFFFFFFFFFFFFFFFu64
+                            };
+                            let max_steps: u64 = node_count * 8u64 + 16u64;
+                            let init_flags: ScheduleFlags = ScheduleFlags {
+                                needs_s2: target.kind == TARGET_MAP && target.output.stride == 2u64,
+                                needs_s4: target.kind == TARGET_MAP && target.output.stride == 4u64,
+                                has_abs_diff: false,
+                                has_widening_load: false
+                            };
+                            let result: VectorScheduleResult = schedule_dfs_step(
+                                target,
+                                bound,
+                                lane_bytes,
+                                nodes,
+                                node_count,
+                                scheduled,
+                                pending,
+                                1u64,
+                                0u64,
+                                0u16,
+                                0u64,
+                                0u64,
+                                init_capacity,
+                                empty_demand(),
+                                0u16,
+                                init_flags,
+                                out_steps,
+                                out_reused,
+                                out_broadcasts,
+                                max_steps
+                            );
+                            |dyn|::release::<PendingFrame>(move pend_buf);
+                            |dyn|::release::<bool8>(move sched_buf);
+                            result
+                        }
+                    }
+            }
         }
     }
 }

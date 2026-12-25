@@ -6,8 +6,11 @@
 
 use lowering/atomics_and_memory64.omg as am;
 use simd/simd_v128.omg as sv;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public const MAX_REDUCTION_TERMS: u64 = 64u64;
+// Overflow-safe bound so `3 * count` and `2 * count + 2` never overflow u64.
+public const REDUCTION_TERM_INDEX_LIMIT: u64 = 0x0FFFFFFFu64;
 
 public const INPUT_LOCAL: u8 = 0u8;
 public const INPUT_WORD: u8 = 1u8;
@@ -315,7 +318,7 @@ machine emit_balanced_tree_step(
                         true -> {
                             let left_count: u64 = frame.count / 2u64;
                             let right_count: u64 = frame.count - left_count;
-                            match frame.start <= MAX_REDUCTION_TERMS && left_count <= MAX_REDUCTION_TERMS {
+                            match frame.start <= REDUCTION_TERM_INDEX_LIMIT && left_count <= REDUCTION_TERM_INDEX_LIMIT {
                                 false -> |am|::EmitStreamResult { ok: false, count: current.count },
                                 true -> {
                                     frames[top_idx] = TreeFrame { start: 0u64, count: 0u64, is_combine: true };
@@ -344,13 +347,23 @@ machine emit_balanced_tree(
     out_ops: @mutable [|am|::WasmOp],
     state: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
-    requires count >= 1u64 && count <= MAX_REDUCTION_TERMS && count <= terms.length
+    requires count >= 1u64 && count <= REDUCTION_TERM_INDEX_LIMIT && count <= terms.length
     requires state.count <= out_ops.length
+    reaches |vm|::OsPageMemory
     ensures result.count <= out_ops.length {
-    mutable stack: [TreeFrame; 32] = zero_value::<[TreeFrame; 32]>();
-    stack[0u64] = TreeFrame { start: 0u64, count: count, is_combine: false };
-    let budget: u64 = 3u64 * count;
-    emit_balanced_tree_step(terms, combine_op, out_ops, @mutable stack[..], 1u64, budget, state)
+    let stack_cap: u64 = count * 2u64 + 2u64;
+    match |dyn|::allocate_zeroed::<TreeFrame>(stack_cap) {
+        |dyn|::CreateOutcome::Failed -> |am|::EmitStreamResult { ok: false, count: state.count },
+        |dyn|::CreateOutcome::Ok { buffer as stack_init } -> {
+            mutable stack_buf: |dyn|::DynamicBuffer<TreeFrame> = move stack_init;
+            let stack: @mutable [TreeFrame] = |dyn|::as_mut_slice::<TreeFrame>(@mutable stack_buf);
+            stack[0u64] = TreeFrame { start: 0u64, count: count, is_combine: false };
+            let budget: u64 = 3u64 * count;
+            let outcome: |am|::EmitStreamResult = emit_balanced_tree_step(terms, combine_op, out_ops, stack, 1u64, budget, state);
+            |dyn|::release::<TreeFrame>(move stack_buf);
+            outcome
+        }
+    }
 }
 
 machine emit_square_column(
@@ -359,8 +372,9 @@ machine emit_square_column(
     out_ops: @mutable [|am|::WasmOp],
     state: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
-    requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS && term_count <= terms.length
+    requires term_count >= 2u64 && term_count <= REDUCTION_TERM_INDEX_LIMIT && term_count <= terms.length
     requires state.count <= out_ops.length
+    reaches |vm|::OsPageMemory
     ensures result.count <= out_ops.length {
     let half: u64 = term_count / 2u64;
     let add_op: |am|::WasmOp = |am|::wasm_op_simple(|am|::OP_I64_ADD);
@@ -434,7 +448,7 @@ machine pack_contiguous_loads(
     terms: @mutable [ReductionTerm],
     term_count: u64
 ) -> PackOutcome
-    requires term_count <= terms.length && term_count <= MAX_REDUCTION_TERMS
+    requires term_count <= terms.length && term_count <= REDUCTION_TERM_INDEX_LIMIT
     ensures result.term_count <= term_count {
     transition term_count >= 8u64 {
         false -> PackOutcome { packed: false, term_count: term_count },
@@ -478,7 +492,7 @@ machine pack_contiguous_loads(
         expected_offset: u64,
         index: u64
     ) -> bool8
-        requires count <= items.length && count <= MAX_REDUCTION_TERMS && index <= count
+        requires count <= items.length && count <= REDUCTION_TERM_INDEX_LIMIT && index <= count
         terminates by count - index {
         transition index < count {
             false -> true,
@@ -511,7 +525,7 @@ machine pack_contiguous_loads(
         cur_offset: u64,
         index: u64
     ) -> bool8
-        requires half <= items.length && half <= MAX_REDUCTION_TERMS && index <= half
+        requires half <= items.length && half <= REDUCTION_TERM_INDEX_LIMIT && index <= half
         terminates by half - index {
         transition index < half {
             false -> true,
@@ -742,7 +756,7 @@ machine finish_reduction(
     accumulator: u32,
     op_kind: u8
 ) -> ReductionMatch
-    requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS
+    requires term_count >= 2u64 && term_count <= REDUCTION_TERM_INDEX_LIMIT
     ensures result.end_index == end_index && result.term_count == term_count {
     ReductionMatch {
         found: term_count >= 4u64 || first_kind == TERM_PRODUCT,
@@ -766,12 +780,12 @@ machine extend_reduction_loop(
 ) -> ReductionMatch
     requires op_count <= ops.length
     requires index <= op_count
-    requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS && terms.length >= MAX_REDUCTION_TERMS
+    requires term_count >= 2u64 && term_count <= terms.length && terms.length <= REDUCTION_TERM_INDEX_LIMIT
     ensures result.end_index <= op_count
-    ensures result.term_count >= 2u64 && result.term_count <= MAX_REDUCTION_TERMS
-    terminates by MAX_REDUCTION_TERMS - term_count {
+    ensures result.term_count >= 2u64 && result.term_count <= terms.length
+    terminates by terms.length - term_count {
     let first_kind: u8 = terms[0u64].kind;
-    match term_count < MAX_REDUCTION_TERMS && read_count_for(reads, accumulator) == 1u8 {
+    match term_count < terms.length && read_count_for(reads, accumulator) == 1u8 {
         false -> finish_reduction(first_kind, term_count, index, accumulator, op_kind),
         true -> {
             let cand: StepCandidate = find_next_step(ops, reads, index, op_count, private_memory, accumulator);
@@ -804,9 +818,9 @@ machine match_reduction(
     private_memory: bool8,
     terms: @mutable [ReductionTerm]
 ) -> ReductionMatch
-    requires op_count <= ops.length && start <= op_count && terms.length >= MAX_REDUCTION_TERMS
+    requires op_count <= ops.length && start <= op_count && terms.length >= 2u64 && terms.length <= REDUCTION_TERM_INDEX_LIMIT
     ensures result.end_index <= op_count
-    ensures !result.found || (result.term_count >= 2u64 && result.term_count <= MAX_REDUCTION_TERMS) {
+    ensures !result.found || (result.term_count >= 2u64 && result.term_count <= terms.length) {
     transition op_count >= 4u64 {
         false -> no_reduction(start),
         true -> {
@@ -838,9 +852,9 @@ machine match_reduction(
         priv_mem: bool8,
         term_buf: @mutable [ReductionTerm]
     ) -> ReductionMatch
-        requires limit <= items.length && position <= limit && term_buf.length >= MAX_REDUCTION_TERMS
+        requires limit <= items.length && position <= limit && term_buf.length >= 2u64 && term_buf.length <= REDUCTION_TERM_INDEX_LIMIT
         ensures result.end_index <= limit
-        ensures !result.found || (result.term_count >= 2u64 && result.term_count <= MAX_REDUCTION_TERMS) {
+        ensures !result.found || (result.term_count >= 2u64 && result.term_count <= term_buf.length) {
         let first: TermMatch = match_term(items, rc, position, limit, priv_mem);
         transition !first.found {
             true -> no_reduction(position),
@@ -969,9 +983,10 @@ machine emit_matched_reduction(
     state: |am|::EmitStreamResult,
     allocated_v128: bool8
 ) -> EmitReductionStep
-    requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS && terms.length >= MAX_REDUCTION_TERMS
+    requires term_count >= 2u64 && term_count <= terms.length && terms.length <= REDUCTION_TERM_INDEX_LIMIT
     requires state.count <= out_ops.length
-    ensures result.state.count <= out_ops.length {
+    ensures result.state.count <= out_ops.length
+    reaches |vm|::OsPageMemory {
     transition is_square_column(@terms[..], term_count, op_kind) {
         true -> {
             let s_sq: |am|::EmitStreamResult = emit_square_column(@terms[..], term_count, out_ops, state);
@@ -981,7 +996,7 @@ machine emit_matched_reduction(
         false -> {
             let packed: PackOutcome = pack_contiguous_loads(terms, term_count);
             let vec_subop: u32 = vector_subop_for_op(op_kind);
-            transition packed.packed && packed.term_count >= 1u64 && packed.term_count <= MAX_REDUCTION_TERMS && vec_subop != 0u32 {
+            transition packed.packed && packed.term_count >= 1u64 && packed.term_count <= terms.length && vec_subop != 0u32 {
                 true -> {
                     let s_tree: |am|::EmitStreamResult = emit_balanced_tree(@terms[..], packed.term_count, |am|::wasm_op_simd_simple(vec_subop), out_ops, state);
                     let s_tee: |am|::EmitStreamResult = push_out_op(out_ops, s_tree, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, local_count));
@@ -1017,10 +1032,11 @@ machine rewrite_loop(
 ) -> ReductionLowerOutcome
     requires op_count <= ops.length
     requires index <= op_count && copied <= index
-    requires terms.length >= MAX_REDUCTION_TERMS
+    requires terms.length >= 2u64 && terms.length <= REDUCTION_TERM_INDEX_LIMIT
     requires state.count <= out_ops.length
     ensures result.written <= out_ops.length
-    terminates by op_count - index {
+    terminates by op_count - index
+    reaches |vm|::OsPageMemory {
     transition !state.ok {
         true ->
             ReductionLowerOutcome {
@@ -1128,8 +1144,9 @@ public machine lower_reductions_into(
 ) -> ReductionLowerOutcome
     requires op_count <= ops.length
     requires (local_count as u64) <= read_counts.length
-    requires terms.length >= MAX_REDUCTION_TERMS
-    ensures result.written <= out_ops.length {
+    requires terms.length >= 2u64 && terms.length <= REDUCTION_TERM_INDEX_LIMIT
+    ensures result.written <= out_ops.length
+    reaches |vm|::OsPageMemory {
     transition op_count < 12u64 || !has_reduction_window_loop(ops, 0u64, op_count) {
         true -> ReductionLowerOutcome {
                 ok: true,

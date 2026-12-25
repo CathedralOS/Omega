@@ -10,6 +10,8 @@
 // - Single-worker fast path + cycle-safe deterministic postorder DFS for worker machines
 
 use lowering/atomics_and_memory64.omg as am;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const FLOAT_FMT_F32: u8 = 0u8;
 public const FLOAT_FMT_F64: u8 = 1u8;
@@ -58,8 +60,6 @@ public const FCMP_LESS: u8 = 2u8;
 public const FCMP_LESS_OR_EQUAL: u8 = 3u8;
 public const FCMP_GREATER: u8 = 4u8;
 public const FCMP_GREATER_OR_EQUAL: u8 = 5u8;
-
-public const MAX_WORKERS: u64 = 64u64;
 
 public data FloatEmitRequest [copy] {
     operation: u8;
@@ -1387,7 +1387,7 @@ machine dfs_all_roots_loop(
     root_idx: u64,
     out_count: u64
 ) -> u64
-    requires count <= MAX_WORKERS && count <= uniq.length && count <= state.length && count <= stack_node.length && count <= stack_next_child.length
+    requires count <= 4294967294u64 && count <= uniq.length && count <= state.length && count <= stack_node.length && count <= stack_next_child.length
     requires edge_count <= edges.length && root_idx <= count && out_count <= out_ordered.length
     ensures result <= out_ordered.length
     terminates by count - root_idx {
@@ -1420,6 +1420,60 @@ machine dfs_all_roots_loop(
     }
 }
 
+machine sort_workers_dfs_dynamic(
+    uniq: @[u64],
+    total_count: u64,
+    edges: @[WorkerDepEdge],
+    edge_count: u64,
+    out_ordered: @mutable [u64]
+) -> WorkerSortResult
+    requires total_count <= 4294967294u64 && total_count <= uniq.length && edge_count <= edges.length
+    reaches |vm|::OsPageMemory
+    ensures result.count <= out_ordered.length {
+    match |dyn|::allocate_zeroed::<u8>(total_count) {
+        |dyn|::CreateOutcome::Failed -> WorkerSortResult { ok: false, count: 0u64 },
+        |dyn|::CreateOutcome::Ok { buffer as state_init } ->
+            match |dyn|::allocate_zeroed::<u64>(total_count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move state_init);
+                    WorkerSortResult { ok: false, count: 0u64 }
+                },
+                |dyn|::CreateOutcome::Ok { buffer as stack_node_init } ->
+                    match |dyn|::allocate_zeroed::<u64>(total_count) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u8>(move state_init);
+                            |dyn|::release::<u64>(move stack_node_init);
+                            WorkerSortResult { ok: false, count: 0u64 }
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as stack_next_init } -> {
+                            mutable state_buf: |dyn|::DynamicBuffer<u8> = move state_init;
+                            mutable stack_node_buf: |dyn|::DynamicBuffer<u64> = move stack_node_init;
+                            mutable stack_next_buf: |dyn|::DynamicBuffer<u64> = move stack_next_init;
+                            let state: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable state_buf);
+                            let stack_node: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable stack_node_buf);
+                            let stack_next_child: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable stack_next_buf);
+                            let produced: u64 = dfs_all_roots_loop(
+                                uniq,
+                                total_count,
+                                edges,
+                                edge_count,
+                                state,
+                                stack_node,
+                                stack_next_child,
+                                out_ordered,
+                                0u64,
+                                0u64
+                            );
+                            |dyn|::release::<u64>(move stack_next_buf);
+                            |dyn|::release::<u64>(move stack_node_buf);
+                            |dyn|::release::<u8>(move state_buf);
+                            WorkerSortResult { ok: produced == total_count, count: produced }
+                        }
+                    }
+            }
+    }
+}
+
 public machine sort_worker_machines_postorder(
     raw_worker_ids: @[u64],
     raw_count: u64,
@@ -1428,43 +1482,39 @@ public machine sort_worker_machines_postorder(
     out_ordered: @mutable [u64]
 ) -> WorkerSortResult
     requires raw_count <= raw_worker_ids.length && edge_count <= edges.length
+    reaches |vm|::OsPageMemory
     ensures result.count <= out_ordered.length {
     transition raw_count == 0u64 {
         true -> WorkerSortResult { ok: true, count: 0u64 },
         false -> {
-            mutable uniq: [u64; 64] = zero_value::<[u64; 64]>();
-            let dedup: DedupRes = dedup_workers_loop(raw_worker_ids, raw_count, @mutable uniq[..], 0u64, 0u64);
-            let total_count: u64 = dedup.count;
-            transition !dedup.ok || total_count > out_ordered.length {
+            transition raw_count > 4294967294u64 {
                 true -> WorkerSortResult { ok: false, count: 0u64 },
-                false -> {
-                    // Single-worker fast path: skip sorting and DFS graph traversal.
-                    transition total_count == 1u64 {
-                        true -> {
-                            out_ordered[0u64] = uniq[0u64];
-                            WorkerSortResult { ok: true, count: 1u64 }
-                        },
-                        false -> {
-                            let _sorted: u64 = sort_u64_asc(@mutable uniq[..], total_count, 0u64);
-                            mutable state: [u8; 64] = zero_value::<[u8; 64]>();
-                            mutable stack_node: [u64; 64] = zero_value::<[u64; 64]>();
-                            mutable stack_next_child: [u64; 64] = zero_value::<[u64; 64]>();
-                            let produced: u64 = dfs_all_roots_loop(
-                                @uniq[..],
-                                total_count,
-                                edges,
-                                edge_count,
-                                @mutable state [..],
-                                @mutable stack_node[..],
-                                @mutable stack_next_child[..],
-                                out_ordered,
-                                0u64,
-                                0u64
-                            );
-                            WorkerSortResult { ok: produced == total_count, count: produced }
+                false ->
+                    match |dyn|::allocate_zeroed::<u64>(raw_count) {
+                        |dyn|::CreateOutcome::Failed -> WorkerSortResult { ok: false, count: 0u64 },
+                        |dyn|::CreateOutcome::Ok { buffer as uniq_init } -> {
+                            mutable uniq_buf: |dyn|::DynamicBuffer<u64> = move uniq_init;
+                            let uniq: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable uniq_buf);
+                            let dedup: DedupRes = dedup_workers_loop(raw_worker_ids, raw_count, uniq, 0u64, 0u64);
+                            let total_count: u64 = dedup.count;
+                            let outcome: WorkerSortResult = match !dedup.ok || total_count > out_ordered.length || total_count > uniq.length {
+                                true -> WorkerSortResult { ok: false, count: 0u64 },
+                                false ->
+                                    match total_count == 1u64 {
+                                        true -> {
+                                            out_ordered[0u64] = uniq[0u64];
+                                            WorkerSortResult { ok: true, count: 1u64 }
+                                        },
+                                        false -> {
+                                            let _sorted: u64 = sort_u64_asc(uniq, total_count, 0u64);
+                                            sort_workers_dfs_dynamic(@uniq[..], total_count, edges, edge_count, out_ordered)
+                                        }
+                                    }
+                            };
+                            |dyn|::release::<u64>(move uniq_buf);
+                            outcome
                         }
                     }
-                }
             }
         }
     }

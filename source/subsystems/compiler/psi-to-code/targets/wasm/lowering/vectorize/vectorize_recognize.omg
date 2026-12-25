@@ -13,8 +13,8 @@ use lowering/vectorize/vectorize_emit.omg as vemit;
 use lowering/vectorize/vectorize_schedule.omg as vs;
 use simd/simd_stream.omg;
 use simd/simd_v128.omg as simd;
-
-public const MAX_REC_VALUES: u64 = 64u64;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Scalar type tag extension for IEEE-754 f32 (outside integer tags 2..129).
 public const SCALAR_TYPE_F32: u8 = 200u8;
@@ -262,7 +262,7 @@ machine expr_push_node(
     transition !st.ok {
         true -> NodePushRes { state: st, node_index: 0u64 },
         false -> {
-            transition st.node_count < out_nodes.length && st.node_count < |vs|::MAX_VECTOR_NODES {
+            transition st.node_count < out_nodes.length && st.node_count < |vs|::VECTOR_NODE_INDEX_LIMIT {
                 false -> NodePushRes { state: fail_expr(st), node_index: 0u64 },
                 true -> {
                     let index: u64 = st.node_count;
@@ -1457,6 +1457,72 @@ machine maybe_apply_difference(
     }
 }
 
+machine recognize_counted_loop_in(
+    inp: RecLoopInput,
+    header_params: @[RecHeaderParam],
+    header_param_count: u64,
+    prefix_ops: @[RecOpEntry],
+    prefix_count: u64,
+    tail_ops: @[RecOpEntry],
+    tail_count: u64,
+    idx_param: RecHeaderParam,
+    inc: IncSearchRes,
+    vals: @mutable [ValueSlot],
+    out_nodes: @mutable [|vs|::VectorNode]
+) -> RecLoopResult
+    requires header_param_count <= header_params.length
+    requires prefix_count <= prefix_ops.length && tail_count <= tail_ops.length
+    ensures result.node_count <= out_nodes.length {
+    let st0: ExprState = ExprState {
+        ok: true,
+        node_count: 0u64,
+        val_count: 0u64,
+        lane_bytes: 0u64,
+        is_float: false
+    };
+    let st1: ExprState = seed_header_params_loop(header_params, header_param_count, inp.header_index_value_id, vals, 0u64, st0);
+    let bound_lk: ValueLookup = find_value_loop(@vals[..], st1.val_count, inp.limit_value_id, 0u64);
+    let bound_ok: bool8 = inp.has_const_bound || (bound_lk.found && bound_lk.index < vals.length && vals[bound_lk.index].kind == VAL_SCALAR);
+    transition bound_ok {
+        false -> no_rec_loop(),
+        true -> {
+            let bound: |vs|::VectorUniform = match inp.has_const_bound {
+                true -> |vs|::vector_uniform_const(inp.const_bound_bits),
+                false ->
+                    match bound_lk.found && bound_lk.index < vals.length {
+                        true -> vals[bound_lk.index].uniform,
+                        false -> |vs|::vector_uniform_const(0u32)
+                    }
+            };
+            let acc_lk: ValueLookup = find_header_param(header_params, header_param_count, inp.header_acc_value_id, 0u64);
+            let acc_ok: bool8 = !inp.has_accumulator || (acc_lk.found && header_params[acc_lk.index].val_type == |vemit|::VALTYPE_I32 && |ir|::integer_bits(header_params[acc_lk.index].scalar_type) == 32u16);
+            transition acc_ok {
+                false -> no_rec_loop(),
+                true -> {
+                    let acc_local: u32 = match inp.has_accumulator && acc_lk.found {
+                        true -> header_params[acc_lk.index].local,
+                        false -> 0u32
+                    };
+                    let st2: ExprState = seed_accumulator_values(vals, st1, inp.has_accumulator, inp.header_acc_value_id, inp.body_acc_value_id);
+                    let st3: ExprState = eval_prefix_ops_loop(out_nodes, vals, prefix_ops, prefix_count, inp.body_index_value_id, 0u64, st2);
+                    let st4: ExprState = maybe_apply_difference(out_nodes, vals, st3, inp.has_diamond, inp.diamond);
+                    let init_tail: TailOutcome = TailOutcome {
+                        state: st4,
+                        has_map_store: false,
+                        map_output: |vs|::empty_vector_array(),
+                        map_value_id: 0u64,
+                        map_scalar_type: 0u8,
+                        has_red_term: false,
+                        red_term_value_id: 0u64
+                    };
+                    let tail_res: TailOutcome = eval_tail_ops_loop(out_nodes, vals, tail_ops, tail_count, inp, inc, 0u64, init_tail);
+                    finalize_recognized_loop(out_nodes, vals, inp, idx_param.local, idx_param.val_type, bound, acc_local, tail_res)
+                }
+            }
+        }
+    }
+}
+
 public machine recognize_counted_loop(
     inp: RecLoopInput,
     header_params: @[RecHeaderParam],
@@ -1469,8 +1535,10 @@ public machine recognize_counted_loop(
 ) -> RecLoopResult
     requires header_param_count <= header_params.length
     requires prefix_count <= prefix_ops.length && tail_count <= tail_ops.length
+    reaches |vm|::OsPageMemory
     ensures result.node_count <= out_nodes.length {
-    transition header_param_count == 0u64 || prefix_count > 64u64 || tail_count > 64u64 || prefix_count + tail_count > 64u64 {
+    transition header_param_count == 0u64 || header_param_count > |vs|::VECTOR_NODE_INDEX_LIMIT || prefix_count > |vs|::VECTOR_NODE_INDEX_LIMIT
+            || tail_count > |vs|::VECTOR_NODE_INDEX_LIMIT {
         true -> no_rec_loop(),
         false -> {
             let idx_lk: ValueLookup = find_header_param(header_params, header_param_count, inp.header_index_value_id, 0u64);
@@ -1482,94 +1550,40 @@ public machine recognize_counted_loop(
                     transition inc.found {
                         false -> no_rec_loop(),
                         true -> {
-                            mutable vals: [ValueSlot; 64] = zero_value::<[ValueSlot; 64]>();
-                            let st0: ExprState = ExprState {
-                                ok: true,
-                                node_count: 0u64,
-                                val_count: 0u64,
-                                lane_bytes: 0u64,
-                                is_float: false
+                            let base_vals: u64 = match header_param_count <= |vs|::VECTOR_NODE_INDEX_LIMIT && prefix_count <= |vs|::VECTOR_NODE_INDEX_LIMIT
+                                    && tail_count <= |vs|::VECTOR_NODE_INDEX_LIMIT {
+                                true -> header_param_count + prefix_count + tail_count + 16u64,
+                                false -> 0u64
                             };
-                            let st1: ExprState = seed_header_params_loop(
-                                header_params,
-                                header_param_count,
-                                inp.header_index_value_id,
-                                @mutable vals[..],
-                                0u64,
-                                st0
-                            );
-                            let bound_lk: ValueLookup = find_value_loop(@vals[..], st1.val_count, inp.limit_value_id, 0u64);
-                            let bound_ok: bool8 = inp.has_const_bound || (bound_lk.found && vals[bound_lk.index].kind == VAL_SCALAR);
-                            transition bound_ok {
-                                false -> no_rec_loop(),
-                                true -> {
-                                    let bound: |vs|::VectorUniform = match inp.has_const_bound {
-                                        true -> |vs|::vector_uniform_const(inp.const_bound_bits),
-                                        false ->
-                                            match bound_lk.found {
-                                                true -> vals[bound_lk.index].uniform,
-                                                false -> |vs|::vector_uniform_const(0u32)
-                                            }
-                                    };
-                                    let acc_lk: ValueLookup = find_header_param(header_params, header_param_count, inp.header_acc_value_id, 0u64);
-                                    let acc_ok: bool8 = !inp.has_accumulator || (acc_lk.found && header_params[acc_lk.index].val_type == |vemit|::VALTYPE_I32
-                                        && |ir|::integer_bits(header_params[acc_lk.index].scalar_type) == 32u16);
-                                    transition acc_ok {
-                                        false -> no_rec_loop(),
-                                        true -> {
-                                            let acc_local: u32 = match inp.has_accumulator && acc_lk.found {
-                                                true -> header_params[acc_lk.index].local,
-                                                false -> 0u32
-                                            };
-                                            let st2: ExprState = seed_accumulator_values(
-                                                @mutable vals[..],
-                                                st1,
-                                                inp.has_accumulator,
-                                                inp.header_acc_value_id,
-                                                inp.body_acc_value_id
-                                            );
-                                            let st3: ExprState = eval_prefix_ops_loop(
-                                                out_nodes,
-                                                @mutable vals[..],
+                            let val_cap: u64 = match base_vals > 64u64 {
+                                true -> base_vals,
+                                false -> 64u64
+                            };
+                            match base_vals == 0u64 {
+                                true -> no_rec_loop(),
+                                false ->
+                                    match |dyn|::allocate_zeroed::<ValueSlot>(val_cap) {
+                                        |dyn|::CreateOutcome::Failed -> no_rec_loop(),
+                                        |dyn|::CreateOutcome::Ok { buffer as vals_init } -> {
+                                            mutable vals_buf: |dyn|::DynamicBuffer<ValueSlot> = move vals_init;
+                                            let vals: @mutable [ValueSlot] = |dyn|::as_mut_slice::<ValueSlot>(@mutable vals_buf);
+                                            let outcome: RecLoopResult = recognize_counted_loop_in(
+                                                inp,
+                                                header_params,
+                                                header_param_count,
                                                 prefix_ops,
                                                 prefix_count,
-                                                inp.body_index_value_id,
-                                                0u64,
-                                                st2
-                                            );
-                                            let st4: ExprState = maybe_apply_difference(out_nodes, @mutable vals[..], st3, inp.has_diamond, inp.diamond);
-                                            let init_tail: TailOutcome = TailOutcome {
-                                                state: st4,
-                                                has_map_store: false,
-                                                map_output: |vs|::empty_vector_array(),
-                                                map_value_id: 0u64,
-                                                map_scalar_type: 0u8,
-                                                has_red_term: false,
-                                                red_term_value_id: 0u64
-                                            };
-                                            let tail_res: TailOutcome = eval_tail_ops_loop(
-                                                out_nodes,
-                                                @mutable vals[..],
                                                 tail_ops,
                                                 tail_count,
-                                                inp,
+                                                idx_param,
                                                 inc,
-                                                0u64,
-                                                init_tail
+                                                vals,
+                                                out_nodes
                                             );
-                                            finalize_recognized_loop(
-                                                out_nodes,
-                                                @mutable vals[..],
-                                                inp,
-                                                idx_param.local,
-                                                idx_param.val_type,
-                                                bound,
-                                                acc_local,
-                                                tail_res
-                                            )
+                                            |dyn|::release::<ValueSlot>(move vals_buf);
+                                            outcome
                                         }
                                     }
-                                }
                             }
                         }
                     }

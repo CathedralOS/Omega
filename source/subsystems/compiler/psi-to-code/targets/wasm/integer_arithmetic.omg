@@ -67,19 +67,19 @@ machine emit(
     right: |wasm|::LocalBinding,
     destination: |wasm|::LocalBinding
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL
-    ensures result <= |wasm|::MAX_OPS_POOL + 3 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 3 {
     let width: u64 = |ir|::integer_bits(destination.scalar) as u64;
     let kind: u8 = inst.operation_kind;
     transition {
-        !accepts(kind) || width == 0 || width > 64 -> |wasm|::MAX_OPS_POOL + 3,
+        !accepts(kind) || width == 0 || width > 64 -> ops.length + 3,
         conversion(inst) -> emit_conversion(ops, cursor, left, destination),
-        left.scalar != destination.scalar -> |wasm|::MAX_OPS_POOL + 3,
+        left.scalar != destination.scalar -> ops.length + 3,
         kind == |ir|::ADMIT_OP_SHIFT ->
             emit_shift(ops, cursor, inst.shift.kind == |integer|::SHIFT_POLICY_WRAPPING, !inst.shift_site.right, left, right, destination),
         kind == |ir|::ADMIT_OP_TRAPPING_INTEGER && (inst.trapping.primitive == |ir|::TRAPPING_SHIFT_LEFT || inst.trapping.primitive == |ir|::TRAPPING_SHIFT_RIGHT) ->
             emit_shift(ops, cursor, false, inst.trapping.primitive == |ir|::TRAPPING_SHIFT_LEFT, left, right, destination),
-        right.scalar != destination.scalar -> |wasm|::MAX_OPS_POOL + 3,
+        right.scalar != destination.scalar -> ops.length + 3,
         _ -> emit_binary(ops, cursor, inst, left, right, destination, width)
     }
 }
@@ -93,8 +93,8 @@ machine emit_binary(
     destination: |wasm|::LocalBinding,
     width: u64
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL && width > 0 && width <= 64
-    ensures result <= |wasm|::MAX_OPS_POOL + 3 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length && width > 0 && width <= 64
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 3 {
     let signed: bool8 = |ir|::signed_integer(destination.scalar);
     let kind: u8 = inst.operation_kind;
     let trapping: bool8 = kind == |ir|::ADMIT_OP_TRAPPING_INTEGER;
@@ -110,7 +110,7 @@ machine emit_binary(
     };
     let opcode: u8 = |wasm|::map_lower_ops_opcode_to_wasm_op_kind(|forms|::select_integer_arithmetic_opcode(register_kind, operation, signed));
     transition opcode == 255 {
-        true -> |wasm|::MAX_OPS_POOL + 3,
+        true -> ops.length + 3,
         false -> {
             let top: u64 = 1u64 <<% (width - 1);
             let interval: Arithmetic = Arithmetic {
@@ -163,8 +163,8 @@ machine operands(
     adjust_divisor: bool8,
     saturating: bool8
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
-    ensures result <= |wasm|::MAX_OPS_POOL + 1 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
     transition adjust_divisor {
         true -> divisor_pair(ops, cursor, expr, saturating),
         false -> {
@@ -181,8 +181,8 @@ machine negative(
     cursor: u64,
     expr: Arithmetic
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
-    ensures result <= |wasm|::MAX_OPS_POOL + 1 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
     let rhs: u64 = |wasm|::push_integer_operand(ops, cursor, expr.right, true);
     let sign: u64 = match expr.operation == |forms|::ARITH_OP_MULTIPLY {
         true -> {
@@ -205,8 +205,8 @@ machine endpoint(
     expr: Arithmetic,
     absolute: bool8
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
-    ensures result <= |wasm|::MAX_OPS_POOL + 1 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
     let lower: u64 = match absolute {
         true -> 0u64 -% expr.low,
         false -> expr.low
@@ -234,8 +234,8 @@ machine magnitude(
     cursor: u64,
     source: |wasm|::LocalBinding
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
-    ensures result <= |wasm|::MAX_OPS_POOL + 1 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
     transition |ir|::signed_integer(source.scalar) {
         false -> |wasm|::push_integer_operand(ops, cursor, source, true),
         true -> {
@@ -257,8 +257,8 @@ machine room(
     cursor: u64,
     expr: Arithmetic
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
-    ensures result <= |wasm|::MAX_OPS_POOL + 1 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
     transition {
         expr.operation == |forms|::ARITH_OP_MULTIPLY -> {
             // Replace a zero multiplier by one only in the overflow
@@ -303,8 +303,8 @@ machine divisor_pair(
     expr: Arithmetic,
     saturate: bool8
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
-    ensures result <= |wasm|::MAX_OPS_POOL + 1 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
     let start: u64 = match saturate {
         true -> |wasm|::integer_constant(ops, cursor, true, 0u64 -% expr.high),
         false -> {
@@ -330,8 +330,8 @@ machine simple(
     cursor: u64,
     kind: u8
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
-    ensures result <= |wasm|::MAX_OPS_POOL + 1 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
     |wasm|::push_wasm_op(ops, cursor, |op|::wasm_op_simple(kind))
 }
 
@@ -340,8 +340,8 @@ machine overflow(
     cursor: u64,
     expr: Arithmetic
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
-    ensures result <= |wasm|::MAX_OPS_POOL + 1 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
     transition expr.operation == |forms|::ARITH_OP_DIVIDE || expr.operation == |forms|::ARITH_OP_REMAINDER {
         true -> {
             let lhs: u64 = |wasm|::push_integer_operand(ops, cursor, expr.left, true);
@@ -364,8 +364,8 @@ machine trap_if_true(
     ops: @mutable [|op|::WasmOp],
     cursor: u64
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
-    ensures result <= |wasm|::MAX_OPS_POOL + 1 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
     let guard: u64 = |wasm|::push_wasm_op(ops, cursor, |op|::wasm_op_block(|op|::OP_IF, |op|::BLOCK_EMPTY));
     let trap: u64 = simple(ops, guard, |op|::OP_UNREACHABLE);
     simple(ops, trap, |op|::OP_END)
@@ -380,8 +380,8 @@ machine emit_shift(
     right: |wasm|::LocalBinding,
     destination: |wasm|::LocalBinding
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL
-    ensures result <= |wasm|::MAX_OPS_POOL + 3 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 3 {
     let wide: bool8 = left.val_type == |op|::VALTYPE_I64;
     let register_kind: u64 = match wide {
         true -> |forms|::WASM_VALUE_I64,
@@ -397,7 +397,7 @@ machine emit_shift(
         |ir|::signed_integer(left.scalar)
     ));
     transition opcode == 255 {
-        true -> |wasm|::MAX_OPS_POOL + 3,
+        true -> ops.length + 3,
         false -> {
             // Compare before any register narrowing. Negative signed counts
             // are also out of range under this unsigned comparison.
@@ -432,11 +432,11 @@ machine emit_conversion(
     source: |wasm|::LocalBinding,
     destination: |wasm|::LocalBinding
 ) -> u64
-    requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL
-    ensures result <= |wasm|::MAX_OPS_POOL + 3 {
+    requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 3 {
     let width: u64 = |ir|::integer_bits(destination.scalar) as u64;
     transition width == 0 || width > 64 {
-        true -> |wasm|::MAX_OPS_POOL + 3,
+        true -> ops.length + 3,
         false -> {
             let top: u64 = 1u64 <<% (width - 1);
             let low: u64 = match |ir|::signed_integer(source.scalar) && |ir|::signed_integer(destination.scalar) {
