@@ -1976,7 +1976,10 @@ fn check_single_case_in_process(
     let mut request = ProjectBuildRequest::new(&source_path);
     request.targets = TargetSelection::Host;
     request.offline = true;
-    request.mode = ProjectBuildMode::Check { floor_only: false };
+    request.mode = ProjectBuildMode::Check {
+        floor_only: false,
+        verify: false,
+    };
 
     let build_outcome = catch_unwind(AssertUnwindSafe(|| build_project(&request)));
     match build_outcome {
@@ -2389,7 +2392,10 @@ public machine main() crashes? Trap {
         let mut request = ProjectBuildRequest::new(&source_path);
         request.targets = TargetSelection::Host;
         request.offline = true;
-        request.mode = ProjectBuildMode::Check { floor_only: false };
+        request.mode = ProjectBuildMode::Check {
+            floor_only: false,
+            verify: false,
+        };
         let outcome = catch_unwind(AssertUnwindSafe(|| build_project(&request)))
             .expect("known gap check must never ICE/panic");
         assert!(
