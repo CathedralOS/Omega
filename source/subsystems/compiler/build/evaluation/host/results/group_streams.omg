@@ -347,13 +347,8 @@ machine set_slot(
                                 },
                                 true -> {
                                     let slots_mut: @mutable [Slot] = |dynamic_buffer|::as_mut_slice::<Slot>(@mutable output.slots);
-                                    match index < slots_mut.length {
-                                        false -> false,
-                                        true -> {
-                                            slots_mut[index] = Slot { present: true, length: bytes.length };
-                                            true
-                                        }
-                                    }
+                                    slots_mut[index] = Slot { present: true, length: bytes.length };
+                                    true
                                 }
                             }
                     }

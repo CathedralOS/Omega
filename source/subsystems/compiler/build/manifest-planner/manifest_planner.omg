@@ -792,25 +792,17 @@ public machine manifest_add_dependency(
                                 },
                                 true -> {
                                     let deps_mut: @mutable [ManifestDependencyRow] = |dynamic_buffer|::as_mut_slice::<ManifestDependencyRow>(@mutable buffers.dependencies);
-                                    transition slot_index < deps_mut.length {
-                                        false -> {
-                                            manifest.has_capacity_overflow = true;
-                                            false
-                                        },
-                                        true -> {
-                                            deps_mut[slot_index] = ManifestDependencyRow {
-                                                identity: DependencyIdentity::Provisional,
-                                                source_kind: source_kind,
-                                                purpose: purpose,
-                                                locator: locator_res.span,
-                                                alias: alias_res.span,
-                                                has_explicit_alias: has_explicit_alias,
-                                                service_end: manifest.service_count
-                                            };
-                                            manifest.dependency_count = slot_index + 1u64;
-                                            true
-                                        }
-                                    }
+                                    deps_mut[slot_index] = ManifestDependencyRow {
+                                        identity: DependencyIdentity::Provisional,
+                                        source_kind: source_kind,
+                                        purpose: purpose,
+                                        locator: locator_res.span,
+                                        alias: alias_res.span,
+                                        has_explicit_alias: has_explicit_alias,
+                                        service_end: manifest.service_count
+                                    };
+                                    manifest.dependency_count = slot_index + 1u64;
+                                    true
                                 }
                             }
                         }
@@ -945,22 +937,14 @@ public machine manifest_bind_target(
                 },
                 true -> {
                     let bindings_mut: @mutable [AuthoredBinding] = |dynamic_buffer|::as_mut_slice::<AuthoredBinding>(@mutable buffers.authored_bindings);
-                    transition index < bindings_mut.length {
-                        false -> {
-                            manifest.has_capacity_overflow = true;
-                            false
-                        },
-                        true -> {
-                            bindings_mut[index] = AuthoredBinding {
-                                slot: slot,
-                                implementation_index: implementation_index,
-                                implementation_generation: implementation_generation
-                            };
-                            manifest.authored_binding_count = index + 1;
-                            manifest.bound_profiles_mask = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(profile);
-                            true
-                        }
-                    }
+                    bindings_mut[index] = AuthoredBinding {
+                        slot: slot,
+                        implementation_index: implementation_index,
+                        implementation_generation: implementation_generation
+                    };
+                    manifest.authored_binding_count = index + 1;
+                    manifest.bound_profiles_mask = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(profile);
+                    true
                 }
             }
         }
