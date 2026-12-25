@@ -78,7 +78,9 @@ public data MultiFileCompileWorkspaceCreateOutcome {
     case Failed;
 }
 
-public machine multi_file_compile_workspace_create() -> MultiFileCompileWorkspaceCreateOutcome reaches |vm|::OsPageMemory {
+public machine multi_file_compile_workspace_create(
+) -> MultiFileCompileWorkspaceCreateOutcome
+    reaches |vm|::OsPageMemory {
     transition |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> MultiFileCompileWorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as entry_parsed } -> {
@@ -121,14 +123,11 @@ public machine multi_file_compile_workspace_create() -> MultiFileCompileWorkspac
     }
 }
 
-public machine multi_file_compile_workspace_release(workspace: MultiFileCompileWorkspace) reaches |vm|::OsPageMemory {
-    let {
-        entry_parsed,
-        additional,
-        resolved,
-        prepared,
-        ..
-    } = move workspace;
+public machine multi_file_compile_workspace_release(
+    workspace: MultiFileCompileWorkspace
+)
+    reaches |vm|::OsPageMemory {
+    let { entry_parsed, additional, resolved, prepared, .. } = move workspace;
     |prep|::prepared_syntax_side_table_release(move prepared);
     |rside|::resolved_syntax_side_table_release(move resolved);
     |packed|::block_release(move additional);
@@ -523,60 +522,60 @@ public machine compile_multi_file(
     ) -> MultiFileCompileResult
         reaches |vm|::OsPageMemory
         crashes? Trap {
-    transition |parser|::parse_scratch_create() {
-        |parser|::ParseScratchCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
-        |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
-            mutable parse_scratch: |syntax|::ParseScratch = move created;
-            |packed|::block_clear(@mutable workspace.additional);
-            workspace.queue.catalog[0] = entry_index;
-            workspace.queue.files = 1;
-            workspace.queue.imports = 0;
-            let status: u8 = load_pages(
-                bytes,
-                files,
-                keys,
-                edges,
-                @mutable workspace.queue,
-                0,
-                @mutable workspace.entry_parsed,
-                @mutable workspace.additional,
-                scratch,
-                @mutable parse_scratch
-            );
-            |parser|::parse_scratch_release(move parse_scratch);
-            let count: u64 = workspace.queue.files;
-            let imports: u64 = workspace.queue.imports;
-            let blocks: u64 = count -| 1;
-            transition {
-                status != MULTI_FILE_OK -> failed_result(status),
-                entry_index >= files.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
-                count == 0 -> failed_result(MULTI_FILE_ERR_CAPACITY),
-                count - 1 > workspace.bindings.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
-                imports > workspace.queue.bindings.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
-                _ -> {
-                    let entry: MultiFileEntry = files[entry_index];
-                    let end: u64 = entry.source_start +| entry.source_len;
-                    transition {
-                        entry.source_start > end -> failed_result(MULTI_FILE_ERR_IMPORT),
-                        end > bytes.length -> failed_result(MULTI_FILE_ERR_IMPORT),
-                        (entry.package_index as u64) >= keys.length -> failed_result(MULTI_FILE_ERR_IMPORT),
-                        _ ->
-                            compile_loaded(
-                                bytes,
-                                @bytes[entry.source_start..end],
-                                make_source_file(entry, keys[entry.package_index as u64], 0),
-                                count - 1,
-                                blocks,
-                                imports,
-                                workspace,
-                                scratch,
-                                output
-                            )
+        transition |parser|::parse_scratch_create() {
+            |parser|::ParseScratchCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
+            |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
+                mutable parse_scratch: |syntax|::ParseScratch = move created;
+                |packed|::block_clear(@mutable workspace.additional);
+                workspace.queue.catalog[0] = entry_index;
+                workspace.queue.files = 1;
+                workspace.queue.imports = 0;
+                let status: u8 = load_pages(
+                    bytes,
+                    files,
+                    keys,
+                    edges,
+                    @mutable workspace.queue,
+                    0,
+                    @mutable workspace.entry_parsed,
+                    @mutable workspace.additional,
+                    scratch,
+                    @mutable parse_scratch
+                );
+                |parser|::parse_scratch_release(move parse_scratch);
+                let count: u64 = workspace.queue.files;
+                let imports: u64 = workspace.queue.imports;
+                let blocks: u64 = count -| 1;
+                transition {
+                    status != MULTI_FILE_OK -> failed_result(status),
+                    entry_index >= files.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                    count == 0 -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                    count - 1 > workspace.bindings.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                    imports > workspace.queue.bindings.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                    _ -> {
+                        let entry: MultiFileEntry = files[entry_index];
+                        let end: u64 = entry.source_start +| entry.source_len;
+                        transition {
+                            entry.source_start > end -> failed_result(MULTI_FILE_ERR_IMPORT),
+                            end > bytes.length -> failed_result(MULTI_FILE_ERR_IMPORT),
+                            (entry.package_index as u64) >= keys.length -> failed_result(MULTI_FILE_ERR_IMPORT),
+                            _ ->
+                                compile_loaded(
+                                    bytes,
+                                    @bytes[entry.source_start..end],
+                                    make_source_file(entry, keys[entry.package_index as u64], 0),
+                                    count - 1,
+                                    blocks,
+                                    imports,
+                                    workspace,
+                                    scratch,
+                                    output
+                                )
+                        }
                     }
                 }
             }
         }
-    }
     }
 }
 
@@ -591,8 +590,8 @@ machine compile_loaded(
     scratch: @mutable |syntax|::ParsedText,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
-    requires count <= width.bindings.length &&
-    imports <= width.queue.bindings.length {
+    requires count <= width.bindings.length && imports <= width.queue.bindings.length
+    reaches |vm|::OsPageMemory {
     // Keep each large stage table in its own invocation frame so no single
     // frame holds both front-end typing tables and checking/publication state.
     mutable lowered: |ir|::LoweredProgram;
@@ -613,8 +612,7 @@ machine lower_loaded(
     scratch: @mutable |syntax|::ParsedText,
     lowered: @mutable |ir|::LoweredProgram
 ) -> bool8
-    requires count <= width.bindings.length &&
-    imports <= width.queue.bindings.length
+    requires count <= width.bindings.length && imports <= width.queue.bindings.length
     reaches |vm|::OsPageMemory {
     transition |tside|::typed_syntax_side_table_create() {
         |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> false,
@@ -639,8 +637,7 @@ machine lower_loaded_with_typed(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     lowered: @mutable |ir|::LoweredProgram
 ) -> bool8
-    requires count <= width.bindings.length &&
-    imports <= width.queue.bindings.length {
+    requires count <= width.bindings.length && imports <= width.queue.bindings.length {
     let empty_adapters: [|adapter_requests|::Request; 0] = [];
     mutable prior: |type_batch|::TypedPage;
     mutable prior_facts: |prepare|::PreparedPage;
@@ -733,9 +730,10 @@ machine check_and_publish_loaded(
     count: u64,
     imports: u64,
     output: @mutable [u8]
-) -> MultiFileCompileResult {
+) -> MultiFileCompileResult
+    reaches |vm|::OsPageMemory {
     mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program(lowered, @mutable checked);
+    |checking|::check_lowered_program_dynamic_waves(lowered, @mutable checked);
     // The default Build binds the root machine. A library or an
     // imported declaration cannot substitute for that binding.
     let selected: u64 = |stage07|::select_entry(lowered, "main");

@@ -3,6 +3,8 @@
 // table prefix retention, and copy-on-growth semantic table join planning.
 // Mirrors `lowerer/seeded_continuation.rs`.
 
+use {compiler_foundation}/dense/dense_bitset.omg as bitset;
+
 public const BODY_STATUS_DEFERRED: u32 = 0u32;
 public const BODY_STATUS_COMPLETE: u32 = 1u32;
 
@@ -81,13 +83,12 @@ machine scan_retained_machines(
     base: @[MachineCompletionRow],
     candidate: @[MachineCompletionRow],
     selected: @[SymbolHandleKey],
-    matched_flags: @mutable [bool8],
+    matched_words: @mutable [u64],
     cursor: u64,
     unique_matched: u64
 ) -> bool8
     requires base.length <= 1048576u64
     requires base.length <= candidate.length
-    requires selected.length == matched_flags.length
     requires cursor <= base.length
     requires unique_matched <= cursor
     terminates by base.length - cursor {
@@ -106,40 +107,24 @@ machine scan_retained_machines(
                         && (old_row.satisfies_count == new_row.satisfies_count);
                     transition unchanged {
                         false -> false,
-                        true -> scan_retained_machines(base, candidate, selected, matched_flags, cursor + 1u64, unique_matched)
+                        true -> scan_retained_machines(base, candidate, selected, matched_words, cursor + 1u64, unique_matched)
                     }
                 },
                 false -> {
-                    let already_matched: bool8 = matched_flags[sel_ord];
-                    matched_flags[sel_ord] = true;
-                    let next_matched: u64 = match already_matched {
-                        true -> unique_matched,
-                        false -> unique_matched + 1u64
+                    let inserted: |bitset|::BitInsert = |bitset|::bitset_insert(matched_words, sel_ord);
+                    let next_matched: u64 = match inserted.ok && inserted.newly_inserted {
+                        true -> unique_matched + 1u64,
+                        false -> unique_matched
                     };
-                    let transition_ok: bool8 = symbol_key_eq(old_row.symbol, new_row.symbol) && (old_row.body_status == BODY_STATUS_DEFERRED)
+                    let transition_ok: bool8 = inserted.ok && symbol_key_eq(old_row.symbol, new_row.symbol) && (old_row.body_status == BODY_STATUS_DEFERRED)
                         && (new_row.body_status == BODY_STATUS_COMPLETE) && (old_row.header_hash == new_row.header_hash) && (new_row.state_count >= old_row.state_count)
                         && (old_row.owned_data_count == new_row.owned_data_count) && (old_row.satisfies_count == new_row.satisfies_count);
                     transition transition_ok {
                         false -> false,
-                        true -> scan_retained_machines(base, candidate, selected, matched_flags, cursor + 1u64, next_matched)
+                        true -> scan_retained_machines(base, candidate, selected, matched_words, cursor + 1u64, next_matched)
                     }
                 }
             }
-        }
-    }
-}
-
-machine clear_matched_flags(
-    flags: @mutable [bool8],
-    cursor: u64
-)
-    requires cursor <= flags.length
-    terminates by flags.length - cursor {
-    transition cursor == flags.length {
-        true -> {},
-        false -> {
-            flags[cursor] = false;
-            clear_matched_flags(flags, cursor + 1u64)
         }
     }
 }
@@ -148,14 +133,15 @@ machine clear_matched_flags(
 // machine is untouched, every selected machine transitions Deferred -> Complete
 // while retaining its exact header, state prefix, owned-data count, and
 // conformance count, and every selected machine matches exactly once.
+// Uses a 64-bit word-packed `DenseBitset` so resetting matched flags costs
+// ceil(N/64) word writes rather than N byte writes.
 public machine check_completion_retains_declarations(
     base: @[MachineCompletionRow],
     candidate: @[MachineCompletionRow],
     selected: @[SymbolHandleKey],
-    matched_flags: @mutable [bool8]
+    matched_words: @mutable [u64]
 ) -> bool8
-    requires base.length <= 1048576u64
-    requires selected.length == matched_flags.length {
+    requires base.length <= 1048576u64 {
     let lengths_ok: bool8 = (candidate.length >= base.length) && (selected.length <= base.length);
     transition lengths_ok {
         false -> false,
@@ -163,8 +149,10 @@ public machine check_completion_retains_declarations(
             transition validate_unique_selected_machines(selected) {
                 false -> false,
                 true -> {
-                    clear_matched_flags(matched_flags, 0u64);
-                    scan_retained_machines(base, candidate, selected, matched_flags, 0u64, 0u64)
+                    transition |bitset|::bitset_word_count(selected.length) <= matched_words.length && |bitset|::bitset_assign_prefix(matched_words, 0u64) {
+                        false -> false,
+                        true -> scan_retained_machines(base, candidate, selected, matched_words, 0u64, 0u64)
+                    }
                 }
             }
         }

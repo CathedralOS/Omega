@@ -807,6 +807,61 @@ public machine clear_expression_rows(
     }
 }
 
+public machine clear_expression_range(
+    typed: @mutable TypedSyntaxSideTable,
+    from: u64,
+    to: u64
+)
+    requires from <= to && to <= MAX_EXPR_TYPES {
+    transition from < to {
+        false -> {},
+        true -> {
+            clear_u32_range(expr_types_mut_slice(typed), from, to);
+            clear_u32_range(member_fields_mut_slice(typed), from, to);
+            clear_u32_range(initializer_fields_mut_slice(typed), from, to);
+            clear_u32_range(call_targets_mut_slice(typed), from, to);
+            clear_u32_range(selection_ids_mut_slice(typed), from, to);
+            clear_u32_range(inferred_calls_mut_slice(typed), from, to);
+            clear_u32_range(default_trait_applications_mut_slice(typed), from, to);
+            clear_u32_range(membership_domains_mut_slice(typed), from, to);
+            clear_u8_range(expr_meaning_kinds_mut_slice(typed), from, to);
+            clear_u8_range(expr_result_routes_mut_slice(typed), from, to);
+        }
+    }
+}
+
+public machine clear_u32_range(
+    rows: @mutable [u32],
+    from: u64,
+    to: u64
+)
+    requires from <= to {
+    let limit: u64 = match to <= rows.length {
+        true -> to,
+        false -> rows.length
+    };
+    transition from < limit {
+        true -> |symbols|::clear_u32_rows(@mutable rows[from..limit], limit - from),
+        false -> {}
+    }
+}
+
+public machine clear_u8_range(
+    rows: @mutable [u8],
+    from: u64,
+    to: u64
+)
+    requires from <= to {
+    let limit: u64 = match to <= rows.length {
+        true -> to,
+        false -> rows.length
+    };
+    transition from < limit {
+        true -> clear_u8_rows(@mutable rows[from..limit], limit - from),
+        false -> {}
+    }
+}
+
 public machine clear_expression(
     typed: @mutable TypedSyntaxSideTable,
     slot: u64
@@ -866,7 +921,7 @@ machine clear_type_buckets(
     |symbols|::clear_u32_rows(rows, end);
 }
 
-machine clear_u8_rows(
+public machine clear_u8_rows(
     rows: @mutable [u8],
     end: u64
 )

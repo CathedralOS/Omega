@@ -1145,6 +1145,43 @@ machine cg_sparse_set_u16(
     }
 }
 
+public machine record_block_call_edge(
+    graph: @mutable CallGraph,
+    block: u64,
+    callee: u64
+)
+    requires callee < |ir|::MAX_LOWERED_MACHINES
+    requires block < |ir|::MAX_LOWERED_BLOCKS {
+    let node_index: u64 = graph.block_call_count;
+    match node_index >= MAX_CALL_EDGES || node_index >= 4294967295u64 {
+        true -> {
+            graph.overflowed = true;
+        },
+        false -> {
+            let prev_head: u32 = block_call_head_at(graph, block);
+            graph.block_call_callee[node_index] = (callee + 1u64) as u32;
+            graph.block_call_next[node_index] = prev_head;
+            graph.block_call_count = node_index + 1u64;
+            _ = cg_sparse_set_u16(
+                @mutable graph.block_call_heads.buckets[..],
+                @mutable graph.block_call_heads.keys[..],
+                @mutable graph.block_call_heads.values[..],
+                @mutable graph.block_call_heads.count,
+                @mutable graph.block_call_heads.overflowed,
+                block,
+                |ir|::MAX_LOWERED_BLOCKS,
+                (node_index + 1u64) as u32
+            );
+            match graph.block_call_heads.overflowed {
+                true -> {
+                    graph.overflowed = true;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
 machine record_site(
     graph: @mutable CallGraph,
     caller: u64,

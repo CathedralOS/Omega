@@ -1,6 +1,11 @@
 // Stage 03 domain constraint subject classification and arithmetic result carrier retention.
 // Mirrors source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/types/type_reference/{constraints.rs,arithmetic_results.rs}.
 
+use {compiler_foundation}/dense/epoch_table.omg as epoch;
+
+public data EpochSlot = |epoch|::EpochSlot;
+public data EpochTable = |epoch|::EpochTable;
+
 public const TYPE_REFERENCE_ABSENT: u32 = 4294967295u32;
 
 public const CONSTRAINT_SUBJECT_DECLARED: u32 = 0u32;
@@ -121,47 +126,44 @@ machine scan_constraints_for_single_policy(
 }
 
 // Peels single-policy Constrained wrappers down to a Named numeric carrier in O(D)
-// using caller-owned `visited` scratch.
+// using caller-owned `EpochTable` visited scratch with O(1) reset between calls.
 // Fails closed with `empty_arithmetic_resolution()` if `visited.length < type_nodes.length`.
 public machine resolve_arithmetic_result_carrier_into(
     type_nodes: @[ArithmeticTypeNode],
     constraint_nodes: @[ArithmeticConstraintNode],
     root_type_node: u32,
     cast_policy: u32,
-    visited: @mutable [bool8]
+    visited: @mutable [|epoch|::EpochSlot],
+    epoch_state: @mutable |epoch|::EpochTable
 ) -> ArithmeticCarrierResolution {
     match type_nodes.length <= visited.length {
         false -> empty_arithmetic_resolution(),
         true -> {
-            clear_visited(visited, type_nodes.length, 0u64);
-            peel_carrier_bool(type_nodes, constraint_nodes, root_type_node, root_type_node, cast_policy, ARITHMETIC_POLICY_NONE, visited, type_nodes.length)
+            |epoch|::epoch_table_reset(epoch_state, visited);
+            let active_epoch: |epoch|::EpochTable = $epoch_state;
+            peel_carrier_epoch(
+                type_nodes,
+                constraint_nodes,
+                root_type_node,
+                root_type_node,
+                cast_policy,
+                ARITHMETIC_POLICY_NONE,
+                visited,
+                @active_epoch,
+                type_nodes.length
+            )
         }
     }
 
-    machine clear_visited(
-        visited: @mutable [bool8],
-        limit: u64,
-        index: u64
-    )
-        requires limit <= visited.length && index <= limit
-        terminates by limit - index {
-        transition index == limit {
-            true -> {},
-            false -> {
-                visited[index] = false;
-                clear_visited(visited, limit, index + 1u64)
-            }
-        }
-    }
-
-    machine peel_carrier_bool(
+    machine peel_carrier_epoch(
         type_nodes: @[ArithmeticTypeNode],
         constraint_nodes: @[ArithmeticConstraintNode],
         root_type_node: u32,
         current_type_node: u32,
         cast_policy: u32,
         found_policy: u32,
-        visited: @mutable [bool8],
+        visited: @mutable [|epoch|::EpochSlot],
+        epoch_state: @|epoch|::EpochTable,
         rem_unvisited: u64
     ) -> ArithmeticCarrierResolution
         requires type_nodes.length <= visited.length
@@ -170,20 +172,50 @@ public machine resolve_arithmetic_result_carrier_into(
         transition current_slot >= type_nodes.length || rem_unvisited == 0u64 {
             true -> empty_arithmetic_resolution(),
             false ->
-                match visited[current_slot] {
+                step_carrier_epoch(
+                    type_nodes,
+                    constraint_nodes,
+                    root_type_node,
+                    current_type_node,
+                    cast_policy,
+                    found_policy,
+                    visited,
+                    epoch_state,
+                    rem_unvisited
+                )
+        }
+    }
+
+    machine step_carrier_epoch(
+        type_nodes: @[ArithmeticTypeNode],
+        constraint_nodes: @[ArithmeticConstraintNode],
+        root_type_node: u32,
+        current_type_node: u32,
+        cast_policy: u32,
+        found_policy: u32,
+        visited: @mutable [|epoch|::EpochSlot],
+        epoch_state: @|epoch|::EpochTable,
+        rem_unvisited: u64
+    ) -> ArithmeticCarrierResolution
+        requires (current_type_node as u64) < type_nodes.length && type_nodes.length <= visited.length && rem_unvisited > 0u64
+        terminates by rem_unvisited {
+        let current_slot: u64 = current_type_node as u64;
+        transition |epoch|::epoch_table_get(epoch_state, visited, current_type_node).found {
+            true -> empty_arithmetic_resolution(),
+            false -> {
+                transition !|epoch|::epoch_table_set(epoch_state, visited, current_type_node, 1u32) {
                     true -> empty_arithmetic_resolution(),
                     false -> {
-                        visited[current_slot] = true;
                         let node: ArithmeticTypeNode = type_nodes[current_slot];
                         match node.node_kind {
                             0u32 -> {
+                                let fallback_policy: u32 = match found_policy != ARITHMETIC_POLICY_NONE {
+                                    true -> found_policy,
+                                    false -> ARITHMETIC_POLICY_EXACT
+                                };
                                 let effective_policy: u32 = match cast_policy != ARITHMETIC_POLICY_NONE {
                                     true -> cast_policy,
-                                    false ->
-                                        match found_policy != ARITHMETIC_POLICY_NONE {
-                                            true -> found_policy,
-                                            false -> ARITHMETIC_POLICY_EXACT
-                                        }
+                                    false -> fallback_policy
                                 };
                                 let wrap_original: bool8 = cast_policy != ARITHMETIC_POLICY_NONE && cast_policy != ARITHMETIC_POLICY_EXACT && found_policy == ARITHMETIC_POLICY_NONE
                                     && root_type_node != current_type_node;
@@ -207,7 +239,7 @@ public machine resolve_arithmetic_result_carrier_into(
                                 match next_policy == TYPE_REFERENCE_ABSENT {
                                     true -> empty_arithmetic_resolution(),
                                     false ->
-                                        peel_carrier_bool(
+                                        peel_carrier_epoch(
                                             type_nodes,
                                             constraint_nodes,
                                             root_type_node,
@@ -215,6 +247,7 @@ public machine resolve_arithmetic_result_carrier_into(
                                             cast_policy,
                                             next_policy,
                                             visited,
+                                            epoch_state,
                                             rem_unvisited - 1u64
                                         )
                                 }
@@ -223,6 +256,7 @@ public machine resolve_arithmetic_result_carrier_into(
                         }
                     }
                 }
+            }
         }
     }
 }

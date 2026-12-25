@@ -12,6 +12,7 @@
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {omega_arena}/csr_table.omg as csr;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use engine/check_workspace.omg;
 use proof_read_deps.omg as prd;
 use borrows/waiting_guarantees.omg;
@@ -39,6 +40,20 @@ public machine check_lowered_program(
     let machine_count: u64 = program.machine_count as u64;
     transition admit_tables(program, verdict) && machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
         true -> |machine_checks|::check_machines(program, @program.types, machine_count, verdict),
+        false -> {}
+    }
+}
+
+// Checks a lowered program routing Stage 06 waiting verification through
+// demand-zeroed `DynamicBuffer`-backed `ProofDagWaves` for every program size.
+public machine check_lowered_program_dynamic_waves(
+    program: @|lpir|::LoweredProgram,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    reaches |vm|::OsPageMemory {
+    let machine_count: u64 = program.machine_count as u64;
+    transition admit_tables(program, verdict) && machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
+        true -> |machine_checks|::check_machines_dynamic(program, @program.types, machine_count, verdict),
         false -> {}
     }
 }

@@ -8,6 +8,7 @@ every candidate root has been visited.
 `source-rust/.../04_typed-trees-to-prepared-typed-trees/src/passes/specialization/applications/type_expressions.rs`.
 */
 use {compiler_checked_output}/counts.omg as output;
+use {compiler_foundation}/dense/dense_bitset.omg as bitset;
 
 public const TYPE_REF_OTHER: u8 = 0u8;
 public const TYPE_REF_CONST_EXPRESSION: u8 = 1u8;
@@ -43,21 +44,6 @@ public data TypeExpressionScanSummary [copy] {
     output_counts: |output|::OutputCounts;
 }
 
-machine clear_bool_flags_loop(
-    flags: @mutable [bool8],
-    flag_index: u64
-)
-    requires flag_index <= flags.length
-    terminates by flags.length - flag_index {
-    transition flag_index < flags.length {
-        false -> {},
-        true -> {
-            flags[flag_index] = false;
-            clear_bool_flags_loop(flags, flag_index + 1u64)
-        }
-    }
-}
-
 machine subtree_has_generic_call_loop(
     subtree_calls: @[SubtreeCallRow],
     call_offset: u64,
@@ -84,8 +70,8 @@ machine prescan_candidate_roots_loop(
     type_reference_index: u64,
     root_subtrees: @[ConstRootSubtreeRow],
     subtree_calls: @[SubtreeCallRow],
-    checked_roots: @mutable [bool8],
-    candidate_roots: @mutable [bool8],
+    checked_roots: @mutable [u64],
+    candidate_roots: @mutable [u64],
     candidate_count: u64
 ) -> u64
     requires type_reference_index <= type_reference_count, type_reference_count <= type_references.length
@@ -96,22 +82,24 @@ machine prescan_candidate_roots_loop(
         false -> candidate_count,
         true -> {
             let row: TypeReferenceRow = type_references[type_reference_index];
-            let next_candidates: u64 = match row.kind == TYPE_REF_CONST_EXPRESSION && row.root_expression_index < root_subtrees.length && row.root_expression_index < checked_roots.length
-                    && row.root_expression_index < candidate_roots.length {
+            let next_candidates: u64 = match row.kind == TYPE_REF_CONST_EXPRESSION && row.root_expression_index < root_subtrees.length {
                 false -> candidate_count,
                 true -> {
                     let root_index: u64 = row.root_expression_index;
-                    match checked_roots[root_index] {
+                    let checked: |bitset|::BitInsert = |bitset|::bitset_insert(checked_roots, root_index);
+                    match !checked.ok || !checked.newly_inserted {
                         true -> candidate_count,
                         false -> {
-                            checked_roots[root_index] = true;
                             let subtree: ConstRootSubtreeRow = root_subtrees[root_index];
                             let has_generic: bool8 = subtree.call_offset <= subtree_calls.length && subtree.call_count <= subtree_calls.length - subtree.call_offset
                                 && subtree_has_generic_call_loop(subtree_calls, subtree.call_offset, subtree.call_count, 0u64);
                             match has_generic {
                                 true -> {
-                                    candidate_roots[root_index] = true;
-                                    candidate_count + 1u64
+                                    let marked: |bitset|::BitInsert = |bitset|::bitset_insert(candidate_roots, root_index);
+                                    match marked.ok {
+                                        true -> candidate_count + 1u64,
+                                        false -> candidate_count
+                                    }
                                 },
                                 false -> candidate_count
                             }
@@ -139,7 +127,7 @@ machine emit_root_generic_calls_loop(
     call_count: u64,
     call_index: u64,
     lexical_owner: u64,
-    seen_calls: @mutable [bool8],
+    seen_calls: @mutable [u64],
     sites_out: @mutable [TypeExpressionCallSite],
     site_count: |output|::OutputCounts
 ) -> |output|::OutputCounts
@@ -153,13 +141,13 @@ machine emit_root_generic_calls_loop(
         false -> site_count,
         true -> {
             let call_row: SubtreeCallRow = subtree_calls[call_offset + call_index];
-            let next_site_count: |output|::OutputCounts = match call_row.has_machine_arguments && call_row.expression_handle < seen_calls.length {
+            let next_site_count: |output|::OutputCounts = match call_row.has_machine_arguments {
                 false -> site_count,
-                true ->
-                    match seen_calls[call_row.expression_handle] {
+                true -> {
+                    let seen: |bitset|::BitInsert = |bitset|::bitset_insert(seen_calls, call_row.expression_handle);
+                    match !seen.ok || !seen.newly_inserted {
                         true -> site_count,
                         false -> {
-                            seen_calls[call_row.expression_handle] = true;
                             match site_count.written_count < sites_out.length {
                                 true -> {
                                     sites_out[site_count.written_count] = TypeExpressionCallSite {
@@ -172,6 +160,7 @@ machine emit_root_generic_calls_loop(
                             |output|::include_row(site_count, sites_out.length)
                         }
                     }
+                }
             };
             emit_root_generic_calls_loop(subtree_calls, call_offset, call_count, call_index + 1u64, lexical_owner, seen_calls, sites_out, next_site_count)
         }
@@ -185,11 +174,11 @@ machine scan_authored_occurrences_loop(
     type_references: @[TypeReferenceRow],
     root_subtrees: @[ConstRootSubtreeRow],
     subtree_calls: @[SubtreeCallRow],
-    candidate_roots: @[bool8],
+    candidate_roots: @[u64],
     expected_roots: u64,
-    visited_roots: @mutable [bool8],
+    visited_roots: @mutable [u64],
     visited_count: u64,
-    seen_calls: @mutable [bool8],
+    seen_calls: @mutable [u64],
     sites_out: @mutable [TypeExpressionCallSite],
     site_count: |output|::OutputCounts
 ) -> TypeExpressionScanSummary
@@ -226,8 +215,10 @@ machine scan_authored_occurrences_loop(
                 true -> {
                     let type_row: TypeReferenceRow = type_references[ref_index];
                     let root_index: u64 = type_row.root_expression_index;
-                    match type_row.kind == TYPE_REF_CONST_EXPRESSION && root_index < root_subtrees.length && root_index < candidate_roots.length
-                            && root_index < visited_roots.length {
+                    match type_row.kind == TYPE_REF_CONST_EXPRESSION && root_index < root_subtrees.length && |bitset|::bitset_contains(
+                            candidate_roots,
+                            root_index
+                        ) {
                         false ->
                             scan_authored_occurrences_loop(
                                 occurrences,
@@ -244,26 +235,10 @@ machine scan_authored_occurrences_loop(
                                 sites_out,
                                 site_count
                             ),
-                        true ->
-                            match candidate_roots[root_index] && !visited_roots[root_index] {
-                                false ->
-                                    scan_authored_occurrences_loop(
-                                        occurrences,
-                                        occurrence_count,
-                                        occurrence_index + 1u64,
-                                        type_references,
-                                        root_subtrees,
-                                        subtree_calls,
-                                        candidate_roots,
-                                        expected_roots,
-                                        visited_roots,
-                                        visited_count,
-                                        seen_calls,
-                                        sites_out,
-                                        site_count
-                                    ),
-                                true -> {
-                                    visited_roots[root_index] = true;
+                        true -> {
+                            let visit: |bitset|::BitInsert = |bitset|::bitset_insert(visited_roots, root_index);
+                            match !visit.ok || !visit.newly_inserted {
+                                false -> {
                                     let subtree: ConstRootSubtreeRow = root_subtrees[root_index];
                                     let updated_sites: |output|::OutputCounts = match subtree.call_offset <= subtree_calls.length && subtree.call_count <= subtree_calls.length - subtree.call_offset {
                                         true ->
@@ -294,8 +269,25 @@ machine scan_authored_occurrences_loop(
                                         sites_out,
                                         updated_sites
                                     )
-                                }
+                                },
+                                true ->
+                                    scan_authored_occurrences_loop(
+                                        occurrences,
+                                        occurrence_count,
+                                        occurrence_index + 1u64,
+                                        type_references,
+                                        root_subtrees,
+                                        subtree_calls,
+                                        candidate_roots,
+                                        expected_roots,
+                                        visited_roots,
+                                        visited_count,
+                                        seen_calls,
+                                        sites_out,
+                                        site_count
+                                    )
                             }
+                        }
                     }
                 }
             }
@@ -309,6 +301,7 @@ machine scan_authored_occurrences_loop(
 //    entirely when zero candidate roots exist.
 // 2. Clears and reuses `checked_roots` as `visited_roots`, stopping early once
 //    `visited_count == candidate_count`.
+// Uses 64-bit word-packed `DenseBitset` slices so every reset is 64x fewer writes.
 public machine collect_type_expression_call_sites(
     type_references: @[TypeReferenceRow],
     type_reference_count: u64,
@@ -316,16 +309,16 @@ public machine collect_type_expression_call_sites(
     subtree_calls: @[SubtreeCallRow],
     occurrences: @[TypeOccurrenceRow],
     occurrence_count: u64,
-    checked_roots: @mutable [bool8],
-    candidate_roots: @mutable [bool8],
-    seen_calls: @mutable [bool8],
+    checked_roots: @mutable [u64],
+    candidate_roots: @mutable [u64],
+    seen_calls: @mutable [u64],
     sites_out: @mutable [TypeExpressionCallSite]
 ) -> TypeExpressionScanSummary
     requires type_reference_count <= type_references.length
     requires occurrence_count <= occurrences.length
     ensures result.output_counts.written_count <= sites_out.length {
-    clear_bool_flags_loop(checked_roots, 0u64);
-    clear_bool_flags_loop(candidate_roots, 0u64);
+    _ = |bitset|::bitset_assign_prefix(checked_roots, 0u64);
+    _ = |bitset|::bitset_assign_prefix(candidate_roots, 0u64);
     let candidate_count: u64 = prescan_candidate_roots_loop(
         type_references,
         type_reference_count,
@@ -343,8 +336,8 @@ public machine collect_type_expression_call_sites(
                 output_counts: |output|::OutputCounts { .. }
             },
         false -> {
-            clear_bool_flags_loop(checked_roots, 0u64);
-            clear_bool_flags_loop(seen_calls, 0u64);
+            _ = |bitset|::bitset_assign_prefix(checked_roots, 0u64);
+            _ = |bitset|::bitset_assign_prefix(seen_calls, 0u64);
             scan_authored_occurrences_loop(
                 occurrences,
                 occurrence_count,

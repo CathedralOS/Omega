@@ -1812,13 +1812,17 @@ public machine clear_expression_prefix(
     clear_expressions(ec, cl, 0u64, limit);
 }
 
-machine clear_buf_u8(
-    buf: @mutable |dyn|::DynamicBuffer<u8>,
-    limit: u64
-) {
-    let col: @mutable [u8] = |dyn|::as_mut_slice::<u8>(buf);
-    let end: u64 = clamp_prepared_u64(limit, col.length);
-    loop_u8(col, 0u64, end)
+public machine clear_u8_range(
+    col: @mutable [u8],
+    from: u64,
+    to: u64
+)
+    requires from <= to {
+    let limit: u64 = clamp_prepared_u64(to, col.length);
+    transition from < limit {
+        true -> loop_u8(col, from, limit),
+        false -> {}
+    }
 
     machine loop_u8(
         col: @mutable [u8],
@@ -1827,14 +1831,38 @@ machine clear_buf_u8(
     )
         requires end <= col.length && index <= end
         terminates by end - index {
-        transition index < end {
+        transition end >= 8u64 && index <= end - 8u64 {
             true -> {
                 col[index] = 0u8;
-                loop_u8(col, index + 1u64, end)
+                col[index + 1u64] = 0u8;
+                col[index + 2u64] = 0u8;
+                col[index + 3u64] = 0u8;
+                col[index + 4u64] = 0u8;
+                col[index + 5u64] = 0u8;
+                col[index + 6u64] = 0u8;
+                col[index + 7u64] = 0u8;
+                loop_u8(col, index + 8u64, end)
             },
-            false -> {}
+            false -> {
+                transition index < end {
+                    true -> {
+                        col[index] = 0u8;
+                        loop_u8(col, index + 1u64, end)
+                    },
+                    false -> {}
+                }
+            }
         }
     }
+}
+
+machine clear_buf_u8(
+    buf: @mutable |dyn|::DynamicBuffer<u8>,
+    limit: u64
+) {
+    let col: @mutable [u8] = |dyn|::as_mut_slice::<u8>(buf);
+    let end: u64 = clamp_prepared_u64(limit, col.length);
+    clear_u8_range(col, 0u64, end);
 }
 
 machine clear_buf_u32(
@@ -1852,21 +1880,45 @@ machine clear_buf_u64(
 ) {
     let col: @mutable [u64] = |dyn|::as_mut_slice::<u64>(buf);
     let end: u64 = clamp_prepared_u64(limit, col.length);
-    loop_u64(col, 0u64, end)
+    |symbols|::clear_u64_rows(col, end);
+}
 
-    machine loop_u64(
-        col: @mutable [u64],
+public machine clear_bodies_range(
+    col: @mutable [BodyDemand],
+    from: u64,
+    to: u64
+)
+    requires from <= to {
+    let limit: u64 = clamp_prepared_u64(to, col.length);
+    transition from < limit {
+        true -> loop_body(col, from, limit),
+        false -> {}
+    }
+
+    machine loop_body(
+        col: @mutable [BodyDemand],
         index: u64,
         end: u64
     )
         requires end <= col.length && index <= end
         terminates by end - index {
-        transition index < end {
+        transition end >= 4u64 && index <= end - 4u64 {
             true -> {
-                col[index] = 0u64;
-                loop_u64(col, index + 1u64, end)
+                col[index] = BodyDemand::Unselected;
+                col[index + 1u64] = BodyDemand::Unselected;
+                col[index + 2u64] = BodyDemand::Unselected;
+                col[index + 3u64] = BodyDemand::Unselected;
+                loop_body(col, index + 4u64, end)
             },
-            false -> {}
+            false -> {
+                transition index < end {
+                    true -> {
+                        col[index] = BodyDemand::Unselected;
+                        loop_body(col, index + 1u64, end)
+                    },
+                    false -> {}
+                }
+            }
         }
     }
 }
@@ -1877,23 +1929,7 @@ machine clear_buf_bodies(
 ) {
     let col: @mutable [BodyDemand] = |dyn|::as_mut_slice::<BodyDemand>(buf);
     let end: u64 = clamp_prepared_u64(limit, col.length);
-    loop_body(col, 0u64, end)
-
-    machine loop_body(
-        col: @mutable [BodyDemand],
-        index: u64,
-        end: u64
-    )
-        requires end <= col.length && index <= end
-        terminates by end - index {
-        transition index < end {
-            true -> {
-                col[index] = BodyDemand::Unselected;
-                loop_body(col, index + 1u64, end)
-            },
-            false -> {}
-        }
-    }
+    clear_bodies_range(col, 0u64, end);
 }
 
 machine clear_buf_consts(
