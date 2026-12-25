@@ -3,7 +3,6 @@ use types/type_declarations.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
 use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
-use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -17,16 +16,6 @@ machine clamp_u64_to_u32(
     match value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
-    }
-}
-
-machine map_symbol_kind_to_call_probe_kind(
-    symbol_kind: u8
-) -> u32 {
-    match {
-        symbol_kind == |rside|::KIND_MACHINE || symbol_kind == |rside|::KIND_STATE -> |call_queries|::CALL_TARGET_KIND_MACHINE_OR_STATE,
-        symbol_kind == |rside|::KIND_PARAMETER || symbol_kind == |rside|::KIND_BUILTIN_TYPE -> |call_queries|::CALL_TARGET_KIND_BUILTIN_OR_PARAM,
-        _ -> |call_queries|::CALL_TARGET_KIND_OTHER
     }
 }
 

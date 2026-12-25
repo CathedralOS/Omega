@@ -172,10 +172,7 @@ machine type_build_selection(
                                     values: |rel|::page_handle_span(first_value, limit, args.start.generation)
                                 }
                             );
-                            let next_sel_id: u32 = match index < 4294967295u64 {
-                                true -> (index + 1u64) as u32,
-                                false -> 0u32
-                            };
+                            let next_sel_id: u32 = (index + 1u64) as u32;
                             typed.selection_count = index + 1;
                             |tside|::selection_ids_set(typed, slot, next_sel_id);
                             typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_SELECTION_IDS;

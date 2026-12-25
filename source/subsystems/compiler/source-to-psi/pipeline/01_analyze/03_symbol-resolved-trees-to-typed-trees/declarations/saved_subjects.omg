@@ -437,13 +437,8 @@ machine guarded_read(
                         |dyn|::CreateOutcome::Ok { buffer as rows_init } -> {
                             mutable rows: |dyn|::DynamicBuffer<Guard> = move rows_init;
                             let view: @mutable [Guard] = |dyn|::as_mut_slice::<Guard>(@mutable rows);
-                            let res: bool8 = match view.length > last {
-                                false -> false,
-                                true -> {
-                                    collect(table, resolved, typed, read, subject, by_result, variant, view, 0, last);
-                                    view[last].guarded && !view[last].unguarded
-                                }
-                            };
+                            collect(table, resolved, typed, read, subject, by_result, variant, view, 0, last);
+                            let res: bool8 = view[last].guarded && !view[last].unguarded;
                             |dyn|::release::<Guard>(move rows);
                             res
                         }

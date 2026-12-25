@@ -353,7 +353,7 @@ data ScalarMatch [copy] {
 // Each nested operator adds one pending pair. Most arguments are a literal
 // or a name and need a single row.
 const SCALAR_PAIRS: u64 = 64;
-const WIDE_SCALAR_PAIRS: u64 = 4096;
+const WIDE_SCALAR_PAIRS: u64 = 256;
 const WIDER_TABLES: u64 = 2;
 
 machine scalar(
@@ -407,17 +407,8 @@ machine scalar(
                     |dyn|::CreateOutcome::Ok { buffer as stack_init } -> {
                         mutable stack: |dyn|::DynamicBuffer<Pair> = move stack_init;
                         let view: @mutable [Pair] = |dyn|::as_mut_slice::<Pair>(@mutable stack);
-                        let res: bool8 = match view.length >= 1u64 {
-                            false -> false,
-                            true ->
-                                match view.length <= |exprs|::EXPRESSION_CAPACITY {
-                                    false -> false,
-                                    true -> {
-                                        view[0] = Pair { expected: expected, supplied: supplied };
-                                        compare(tables, resolved, view, 1, carrier, typed, fuel) in ScalarMatch::Equal
-                                    }
-                                }
-                        };
+                        view[0] = Pair { expected: expected, supplied: supplied };
+                        let res: bool8 = compare(tables, resolved, view, 1, carrier, typed, fuel) in ScalarMatch::Equal;
                         |dyn|::release::<Pair>(move stack);
                         res
                     }
