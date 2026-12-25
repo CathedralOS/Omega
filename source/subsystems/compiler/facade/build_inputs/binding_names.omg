@@ -48,7 +48,6 @@ public machine intern_name(
         transition {
             slot >= pool.starts.length || slot >= pool.lengths.length || text.length > 65535u64 -> 0u32,
             offset > pool.bytes.length || text.length > pool.bytes.length - offset -> 0u32,
-            offset + text.length > 4294967295u64 || slot + 1u64 > 4294967295u64 -> 0u32,
             _ -> {
                 copy_bytes(@mutable pool.bytes[..], offset, text, 0u64);
                 pool.starts[slot] = offset as u32;
