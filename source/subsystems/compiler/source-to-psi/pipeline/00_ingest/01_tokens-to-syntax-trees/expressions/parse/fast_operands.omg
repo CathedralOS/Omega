@@ -1400,22 +1400,15 @@ public machine fast_at_operand_leaf(
                 true -> after_at,
                 false -> |st|::fast_next_pos_slice(kinds, after_at, limit)
             };
-            transition |st|::set_frame(
-                    @mutable stack.frames,
-                    depth,
-                    |st|::Frame::SimplePrefix {
-                        tag: access_mode,
-                        source_id: source_id,
-                        span_start: tok_start_u32,
-                        span_end: tok_end_u32
-                    }
-                ) {
-                false -> |st|::FAST_LEAF_INCOMPLETE,
-                true -> {
-                    stack.fast_pos = operand_pos;
-                    |st|::FAST_LEAF_OPERAND
-                }
-            }
+            let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+            fv[depth] = |st|::Frame::SimplePrefix {
+                tag: access_mode,
+                source_id: source_id,
+                span_start: tok_start_u32,
+                span_end: tok_end_u32
+            };
+            stack.fast_pos = operand_pos;
+            |st|::FAST_LEAF_OPERAND
         }
     }
 }

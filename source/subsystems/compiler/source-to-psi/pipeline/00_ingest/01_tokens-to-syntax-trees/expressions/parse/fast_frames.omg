@@ -317,23 +317,16 @@ machine fast_binary_frame_leaf(
                 },
                 !|st|::ensure_frame_slot(stack, depth) -> |st|::FAST_LEAF_INCOMPLETE,
                 position < limit -> {
-                    transition |st|::set_frame(
-                            @mutable stack.frames,
-                            depth,
-                            |st|::Frame::Binary {
-                                left: handle,
-                                infix: next_infix,
-                                source_id: source_id,
-                                span_start: starts[position],
-                                span_end: starts[position + 1u64]
-                            }
-                        ) {
-                        false -> |st|::FAST_LEAF_INCOMPLETE,
-                        true -> {
-                            stack.fast_pos = |st|::fast_next_pos_slice(kinds, position, limit);
-                            |st|::FAST_LEAF_OPERAND
-                        }
-                    }
+                    let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+                    fv[depth] = |st|::Frame::Binary {
+                        left: handle,
+                        infix: next_infix,
+                        source_id: source_id,
+                        span_start: starts[position],
+                        span_end: starts[position + 1u64]
+                    };
+                    stack.fast_pos = |st|::fast_next_pos_slice(kinds, position, limit);
+                    |st|::FAST_LEAF_OPERAND
                 },
                 _ -> |st|::FAST_LEAF_INCOMPLETE
             }
@@ -671,23 +664,16 @@ public machine fast_enclosed_frame_leaf(
                 },
                 !|st|::ensure_frame_slot(stack, depth) -> |st|::FAST_LEAF_INCOMPLETE,
                 _ -> {
-                    transition |st|::set_frame(
-                            @mutable stack.frames,
-                            depth,
-                            |st|::Frame::Binary {
-                                left: handle,
-                                infix: next_infix,
-                                source_id: source_id,
-                                span_start: starts[position],
-                                span_end: starts[position + 1u64]
-                            }
-                        ) {
-                        false -> |st|::FAST_LEAF_INCOMPLETE,
-                        true -> {
-                            stack.fast_pos = |st|::fast_next_pos_slice(kinds, position, limit);
-                            |st|::FAST_LEAF_OPERAND
-                        }
-                    }
+                    let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
+                    fv[depth] = |st|::Frame::Binary {
+                        left: handle,
+                        infix: next_infix,
+                        source_id: source_id,
+                        span_start: starts[position],
+                        span_end: starts[position + 1u64]
+                    };
+                    stack.fast_pos = |st|::fast_next_pos_slice(kinds, position, limit);
+                    |st|::FAST_LEAF_OPERAND
                 }
             }
         },
