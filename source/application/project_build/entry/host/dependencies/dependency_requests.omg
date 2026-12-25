@@ -6,6 +6,7 @@ use host/bindings/binding_arguments.omg as arguments;
 use host/bindings/binding_requests.omg as bindings;
 use host/native/native_sites.omg as native;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_evaluation_host_results}/dependency_buffers.omg as dep_buffers;
 use {build_planning_product}/checked_product.omg as checked;
 use {build_host_requests}/registrations.omg;
 use {build_host_requests}/dependency_options.omg as sets;
@@ -41,14 +42,6 @@ public const ARTIFACT_NAME_BYTES: u64 = 4096u64;
 
 const ARTIFACT_MARKER_TOP: u64 = 18446744073709551614u64;
 const RECEIPT_MARKER_TOP: u64 = 18446744073709551613u64;
-
-public data ArtifactObligation [copy] {
-    opaque_identity: u64;
-    structural_type: u64;
-    receipt_identity: u64;
-    name_start: u64;
-    name_len: u64;
-}
 
 public data Dependency [copy] {
     source: Source;
@@ -88,9 +81,7 @@ public data Host {
     artifact_only_requests: u64;
     artifact_count: u64;
     artifacts: [|checked|::RequiredArtifactRow; MAX_REQUIRED_ARTIFACTS];
-    artifact_obligations: [ArtifactObligation; MAX_REQUIRED_ARTIFACTS];
     artifact_name_used: u64;
-    artifact_names: [u8; ARTIFACT_NAME_BYTES];
     validation_count: u64;
     validations: [Validation; |publish|::CANONICAL_MAX_STRUCT_OPS];
     sites_sorted: bool8;
@@ -101,12 +92,8 @@ public data Host {
     dependencies: [Dependency; |publish|::CANONICAL_MAX_STRUCT_OPS];
     service_ids: [u32; |publish|::CANONICAL_MAX_STRUCT_ARGS];
     deferred: [|paths|::PathSpan; |publish|::CANONICAL_MAX_STRUCT_ARGS];
-    programs: [|paths|::PathSpan; MAX_DELEGATED_PROGRAMS];
-    remaps: [|sets|::DirectoryRemapSpan; MAX_DELEGATED_REMAPS];
     parent_grant_count: u64;
-    parent_grants: [|sets|::DelegatedProgramGrant; MAX_PARENT_PROGRAM_GRANTS];
     remapped_count: u64;
-    remapped_grants: [|sets|::RemappedProgramGrant; MAX_DELEGATED_PROGRAMS];
     used: u64;
     text: [u8; |storage|::MAX_BYTE_ARENA];
 }
@@ -192,10 +179,12 @@ public machine retain(
 // reset of registrations.count therefore cannot publish scratch writes.
 machine retain_reach(
     host: @mutable Host,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     vm: @|storage|::InterpreterState,
     value: |storage|::PlaceBinding,
     row: @mutable Dependency
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     let count: u64 = host.registrations.count;
     let marker: u64 = |storage|::opaque_identity(vm, value);
     let parents: u64 = host.roots.catalog.parent_count;
@@ -217,18 +206,21 @@ machine retain_reach(
             row.remap_start = remap_start;
             transition {
                 start > host.service_ids.length || deferred > host.deferred.length -> false,
-                prog_start > host.programs.length || remap_start > host.remaps.length || prog_start > host.remapped_grants.length -> false,
-                host.parent_grant_count > host.parent_grants.length -> false,
+                prog_start > MAX_DELEGATED_PROGRAMS || remap_start > MAX_DELEGATED_REMAPS -> false,
+                host.parent_grant_count > MAX_PARENT_PROGRAM_GRANTS -> false,
                 marker == 0 -> empty_record(vm, value, |tags|::ACCESS_OWNED),
                 !host.roots.active || host.roots.owner.invocation != host.registrations.owner.activation_id -> false,
                 host.roots.original.root != vm.waiting.call.receiver_root || host.roots.original.record_type != host.receiver_type -> false,
                 !|closed|::digest32_eq(@host.roots.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) -> false,
                 parents > host.roots.catalog.parents.length || host.roots.catalog.count > host.roots.catalog.services.length -> false,
                 host.roots.option_count > host.roots.options.length || used > host.roots.service_paths.length -> false,
+                !|dep_buffers|::ensure_programs_len(dep_bufs, MAX_DELEGATED_PROGRAMS) -> false,
+                !|dep_buffers|::ensure_remaps_len(dep_bufs, MAX_DELEGATED_REMAPS) -> false,
                 _ -> {
                     mutable visited: [u8; 128];
                     mutable work: [u64; 128];
-                    let resolved: |sets|::ResolvedOptionsSummary = |sets|::resolve_registration_options(
+                    let resolved: |sets|::ResolvedOptionsSummary = |dep_buffers|::resolve_registration_options_into(
+                        dep_bufs,
                         @host.roots.service_paths[..used],
                         @host.roots.catalog.services[..],
                         host.roots.catalog.count,
@@ -241,8 +233,8 @@ machine retain_reach(
                         @mutable work[..],
                         @mutable host.service_ids[start..],
                         @mutable host.deferred[deferred..],
-                        @mutable host.programs[prog_start..],
-                        @mutable host.remaps[remap_start..]
+                        prog_start,
+                        remap_start
                     );
                     row.service_count = resolved.service_count;
                     row.deferred_count = resolved.deferred_count;
@@ -252,7 +244,15 @@ machine retain_reach(
                     let has_any: bool8 = resolved.service_count != 0 || resolved.deferred_count != 0 || resolved.inherit_network || resolved.program_count != 0
                         || resolved.remap_count != 0;
                     let network_ok: bool8 = !resolved.inherit_network || host.allow_network;
-                    let programs_ok: bool8 = validate_request_programs(host, prog_start, remap_start, used, resolved.program_count, resolved.remap_count);
+                    let programs_ok: bool8 = validate_request_programs(
+                        host,
+                        dep_bufs,
+                        prog_start,
+                        remap_start,
+                        used,
+                        resolved.program_count,
+                        resolved.remap_count
+                    );
                     let remaps_ok: bool8 = resolved.remap_count == 0 || (host.allow_program_launch && resolved.program_count > 0);
                     resolved.status == |sets|::OPT_OK && has_any && network_ok && programs_ok && remaps_ok
                 }
@@ -262,44 +262,40 @@ machine retain_reach(
 
     machine validate_request_programs(
         host: @mutable Host,
+        dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
         prog_start: u64,
         remap_start: u64,
         used: u64,
         prog_count: u64,
         remap_count: u64
-    ) -> bool8 {
+    ) -> bool8
+        reaches |os_vm|::OsPageMemory {
         transition prog_count == 0 {
             true -> true,
             false -> {
                 mutable timeouts: [u64; MAX_DELEGATED_PROGRAMS];
-                transition host.allow_program_launch && prog_start <= host.programs.length && remap_start <= host.remaps.length && prog_start <= host.remapped_grants.length
-                        && used <= host.roots.service_paths.length && host.parent_grant_count <= host.parent_grants.length {
-                    false -> false,
-                    true -> {
-                        let prog_tail: @[|paths|::PathSpan] = @host.programs[prog_start..];
-                        let remap_tail: @[|sets|::DirectoryRemapSpan] = @host.remaps[remap_start..];
-                        transition prog_count <= prog_tail.length && remap_count <= remap_tail.length && prog_count <= timeouts.length {
-                            false -> false,
+                transition !host.allow_program_launch || used > host.roots.service_paths.length || !|dep_buffers|::ensure_remapped_grants_len(
+                        dep_bufs,
+                        MAX_DELEGATED_PROGRAMS
+                    ) {
+                    true -> false,
+                    false -> {
+                        let checked: |sets|::DelegatedProgramValidationResult = |dep_buffers|::validate_and_remap_programs_in(
+                            dep_bufs,
+                            @host.roots.service_paths[..used],
+                            prog_start,
+                            prog_count,
+                            remap_start,
+                            remap_count,
+                            host.parent_grant_count,
+                            @timeouts[..]
+                        );
+                        match checked.status == |sets|::DELEG_OK {
                             true -> {
-                                let delegated_slice: @[|paths|::PathSpan] = @prog_tail[..prog_count];
-                                let timeout_slice: @[u64] = @timeouts[..prog_count];
-                                let remap_slice: @[|sets|::DirectoryRemapSpan] = @remap_tail[..remap_count];
-                                let checked: |sets|::DelegatedProgramValidationResult = |sets|::validate_and_remap_delegated_programs(
-                                    @host.roots.service_paths[..used],
-                                    delegated_slice,
-                                    timeout_slice,
-                                    @host.parent_grants[..host.parent_grant_count],
-                                    remap_slice,
-                                    @mutable host.remapped_grants[prog_start..]
-                                );
-                                match checked.status == |sets|::DELEG_OK {
-                                    true -> {
-                                        host.remapped_count = prog_start +| checked.count;
-                                        true
-                                    },
-                                    false -> false
-                                }
-                            }
+                                host.remapped_count = prog_start +| checked.count;
+                                true
+                            },
+                            false -> false
                         }
                     }
                 }
@@ -310,10 +306,12 @@ machine retain_reach(
 
 machine issue(
     host: @mutable Host,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     call: |requests|::Pending,
     semantic: @[u8],
     vm: @|storage|::InterpreterState
-) -> u64 {
+) -> u64
+    reaches |os_vm|::OsPageMemory {
     let receiver: u64 = call.receiver_root;
     let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
     let slot: u64 = host.registrations.count;
@@ -358,6 +356,7 @@ machine issue(
                             mutable end: u64 = next +| locator.len;
                             transition (git && !retain_git(semantic, vm, @mutable host.text[..], @mutable row, @mutable end)) || !retain_reach(
                                     host,
+                                    dep_bufs,
                                     vm,
                                     |storage|::tmp_place_at(vm, options).binding,
                                     @mutable row
@@ -490,7 +489,7 @@ machine bytes_equal(
 }
 
 machine find_artifact_name(
-    obligations: @[ArtifactObligation],
+    obligations: @[|dep_buffers|::ArtifactObligation],
     count: u64,
     pool: @[u8],
     name: @[u8],
@@ -501,7 +500,7 @@ machine find_artifact_name(
     transition index == count {
         true -> count,
         false -> {
-            let entry: ArtifactObligation = obligations[index];
+            let entry: |dep_buffers|::ArtifactObligation = obligations[index];
             let valid: bool8 = entry.name_len == name.length && entry.name_start <= pool.length && entry.name_len <= pool.length - entry.name_start;
             transition valid && bytes_equal(@pool[entry.name_start..entry.name_start + entry.name_len], name, 0u64) {
                 true -> index,
@@ -512,7 +511,7 @@ machine find_artifact_name(
 }
 
 machine find_artifact_marker(
-    obligations: @[ArtifactObligation],
+    obligations: @[|dep_buffers|::ArtifactObligation],
     count: u64,
     opaque_identity: u64,
     structural_type: u64,
@@ -545,9 +544,11 @@ machine valid_filesystem_plan(
 // Duplicate names fail closed through `require_artifact_transition`.
 public machine filesystem_require(
     host: @mutable Host,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     semantic: @[u8],
     vm: @|storage|::InterpreterState
-) -> |requests|::Reply {
+) -> |requests|::Reply
+    reaches |os_vm|::OsPageMemory {
     let call: |requests|::Pending = vm.waiting.call;
     let denied: |requests|::Reply = |requests|::Reply {
         serial: call.serial,
@@ -560,32 +561,57 @@ public machine filesystem_require(
     transition {
         !valid_filesystem_plan(host, vm, call, 2u64) -> denied,
         call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0u64 || call.result_type == 0u64 -> denied,
-        slot >= host.artifacts.length || slot >= host.artifact_obligations.length || start > host.artifact_names.length -> denied,
-        name.len == 0u64 || name.len > host.artifact_names.length - start -> denied,
-        !|request_text|::retain(semantic, vm, name, @mutable host.artifact_names[..], start) -> denied,
-        _ -> {
-            let name_slice: @[u8] = @host.artifact_names[start..start + name.len];
-            let dup: u64 = find_artifact_name(@host.artifact_obligations[..slot], slot, @host.artifact_names[..start], name_slice, 0u64);
-            transition dup < slot {
-                true -> denied,
-                false -> {
-                    let status: u8 = |checked|::require_artifact_transition(@mutable host.artifacts[..], @mutable host.artifact_count, slot + 1u64);
-                    transition status != |checked|::ARTIFACT_OK {
-                        true -> denied,
-                        false -> {
-                            let marker: u64 = ARTIFACT_MARKER_TOP - (slot * 2u64);
-                            host.artifact_obligations[slot] = ArtifactObligation {
-                                opaque_identity: marker,
-                                structural_type: call.result_type,
-                                receipt_identity: 0u64,
-                                name_start: start,
-                                name_len: name.len
-                            };
-                            host.artifact_name_used = start + name.len;
-                            |requests|::Reply {
-                                serial: call.serial,
-                                result_type: call.result_type,
-                                identity: marker
+        slot >= host.artifacts.length || start > ARTIFACT_NAME_BYTES -> denied,
+        name.len == 0u64 || name.len > ARTIFACT_NAME_BYTES - start -> denied,
+        !|dep_buffers|::ensure_artifact_obligations_len(dep_bufs, slot + 1u64) -> denied,
+        !|dep_buffers|::ensure_artifact_names_len(dep_bufs, start + name.len) -> denied,
+        !|request_text|::retain(semantic, vm, name, |dep_buffers|::artifact_names_mut(dep_bufs), start) -> denied,
+        _ -> commit_artifact_obligation(host, dep_bufs, call, denied, slot, start, name.len)
+    }
+
+    machine commit_artifact_obligation(
+        host: @mutable Host,
+        dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
+        call: |requests|::Pending,
+        denied: |requests|::Reply,
+        slot: u64,
+        start: u64,
+        name_len: u64
+    ) -> |requests|::Reply {
+        let names_view: @[u8] = |dep_buffers|::artifact_names_slice(dep_bufs);
+        let oblig_view: @[|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_slice(dep_bufs);
+        transition start > names_view.length || name_len > names_view.length - start || slot >= oblig_view.length {
+            true -> denied,
+            false -> {
+                let name_slice: @[u8] = @names_view[start..start + name_len];
+                let dup: u64 = find_artifact_name(@oblig_view[..slot], slot, @names_view[..start], name_slice, 0u64);
+                transition dup < slot {
+                    true -> denied,
+                    false -> {
+                        let status: u8 = |checked|::require_artifact_transition(@mutable host.artifacts[..], @mutable host.artifact_count, slot + 1u64);
+                        transition status != |checked|::ARTIFACT_OK {
+                            true -> denied,
+                            false -> {
+                                let marker: u64 = ARTIFACT_MARKER_TOP - (slot * 2u64);
+                                let oblig_mut: @mutable [|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_mut(dep_bufs);
+                                transition slot >= oblig_mut.length {
+                                    true -> denied,
+                                    false -> {
+                                        oblig_mut[slot] = |dep_buffers|::ArtifactObligation {
+                                            opaque_identity: marker,
+                                            structural_type: call.result_type,
+                                            receipt_identity: 0u64,
+                                            name_start: start,
+                                            name_len: name_len
+                                        };
+                                        host.artifact_name_used = start + name_len;
+                                        |requests|::Reply {
+                                            serial: call.serial,
+                                            result_type: call.result_type,
+                                            identity: marker
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -599,6 +625,7 @@ public machine filesystem_require(
 // Authenticates the obligation marker and rejects forged empty `BuildPath`s.
 public machine filesystem_complete(
     host: @mutable Host,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     vm: @|storage|::InterpreterState
 ) -> |requests|::Reply {
     let call: |requests|::Pending = vm.waiting.call;
@@ -612,13 +639,14 @@ public machine filesystem_complete(
     let obligation_marker: u64 = |storage|::opaque_identity(vm, obligation);
     let file_marker: u64 = |storage|::opaque_identity(vm, file);
     let count: u64 = host.artifact_count;
+    let oblig_mut: @mutable [|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_mut(dep_bufs);
     transition {
         !valid_filesystem_plan(host, vm, call, 3u64) -> denied,
         call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0u64 || call.result_type == 0u64 -> denied,
         obligation_marker == 0u64 || obligation.type_id == 0u64 || file_marker == 0u64 -> denied,
-        count > host.artifacts.length || count > host.artifact_obligations.length -> denied,
+        count > host.artifacts.length || count > oblig_mut.length -> denied,
         _ -> {
-            let slot: u64 = find_artifact_marker(@host.artifact_obligations[..count], count, obligation_marker, obligation.type_id, 0u64);
+            let slot: u64 = find_artifact_marker(@oblig_mut[..count], count, obligation_marker, obligation.type_id, 0u64);
             transition slot >= count {
                 true -> denied,
                 false -> {
@@ -627,7 +655,7 @@ public machine filesystem_complete(
                         true -> denied,
                         false -> {
                             let receipt: u64 = RECEIPT_MARKER_TOP - (slot * 2u64);
-                            host.artifact_obligations[slot].receipt_identity = receipt;
+                            oblig_mut[slot].receipt_identity = receipt;
                             |requests|::Reply {
                                 serial: call.serial,
                                 result_type: call.result_type,
@@ -644,18 +672,20 @@ public machine filesystem_complete(
 // Record `BuildFilesystemOperations::fail(builder, obligation, diagnostic)`.
 public machine filesystem_fail(
     host: @mutable Host,
+    dep_bufs: @|dep_buffers|::DependencyHostBuffers,
     vm: @|storage|::InterpreterState
 ) -> bool8 {
     let call: |requests|::Pending = vm.waiting.call;
     let obligation: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
     let obligation_marker: u64 = |storage|::opaque_identity(vm, obligation);
     let count: u64 = host.artifact_count;
+    let oblig_view: @[|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_slice(dep_bufs);
     transition {
         !valid_filesystem_plan(host, vm, call, 3u64) -> false,
         call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_type != 0u64 || call.result_scalar != 0u64 || call.result_place != 0u64 -> false,
-        obligation_marker == 0u64 || obligation.type_id == 0u64 || count > host.artifacts.length || count > host.artifact_obligations.length -> false,
+        obligation_marker == 0u64 || obligation.type_id == 0u64 || count > host.artifacts.length || count > oblig_view.length -> false,
         _ -> {
-            let slot: u64 = find_artifact_marker(@host.artifact_obligations[..count], count, obligation_marker, obligation.type_id, 0u64);
+            let slot: u64 = find_artifact_marker(@oblig_view[..count], count, obligation_marker, obligation.type_id, 0u64);
             transition slot >= count {
                 true -> false,
                 false -> |checked|::fail_artifact_transition(@mutable host.artifacts[..], count, slot + 1u64) == |checked|::ARTIFACT_OK
@@ -706,9 +736,11 @@ public machine validate_dependency(
 // answer has no identity. The interpreter consumes that pause and refuses it.
 public machine answer(
     host: @mutable Host,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     artifact: @[u8],
     vm: @|storage|::InterpreterState
-) -> |requests|::Reply {
+) -> |requests|::Reply
+    reaches |os_vm|::OsPageMemory {
     let call: |requests|::Pending = vm.waiting.call;
     let start: u64 = vm.waiting.summary.sections.semantic_start;
     let length: u64 = vm.waiting.summary.sections.semantic_len;
@@ -717,7 +749,7 @@ public machine answer(
         start > artifact.length || length > artifact.length - start -> 0,
         _ -> {
             host.last_serial = call.serial;
-            issue(host, call, @artifact[start..start + length], vm)
+            issue(host, dep_bufs, call, @artifact[start..start + length], vm)
         }
     };
     |requests|::Reply {
@@ -732,13 +764,14 @@ public machine answer(
 machine response(
     host: @mutable Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     artifact: @[u8],
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
     reaches |os_vm|::OsPageMemory {
     let call: |requests|::Pending = vm.waiting.call;
     transition {
-        call.result_tag == |tags|::CALL_RESULT_STRUCTURAL -> |requests|::Response::Opaque { reply: answer(host, artifact, vm) },
+        call.result_tag == |tags|::CALL_RESULT_STRUCTURAL -> |requests|::Response::Opaque { reply: answer(host, dep_bufs, artifact, vm) },
         !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |bindings|::refuse(),
         _ -> {
             host.last_serial = call.serial;

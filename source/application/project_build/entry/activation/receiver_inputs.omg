@@ -422,6 +422,7 @@ machine advance(
                 companion,
                 @mutable session.host,
                 @mutable buffers.activation,
+                @mutable buffers.host_deps,
                 session.providers_sorted,
                 session.groups_sorted,
                 @mutable session.request_binding_ready,

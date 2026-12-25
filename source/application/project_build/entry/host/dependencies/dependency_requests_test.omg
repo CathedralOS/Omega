@@ -1,4 +1,5 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {build_evaluation_host_results}/dependency_buffers.omg as dep_buffers;
 use host/bundled/bundled_query_identity.omg as query;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_host_requests}/workspace_catalogs.omg as paths;
@@ -117,12 +118,12 @@ public machine test_bundled_and_path_requests_retain_evaluated_bytes(
     crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
-    let first: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    let first: |requests|::Reply = |adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm);
     check(first.identity != 0 && first.serial == 11 && first.result_type == 16);
     check(host.registrations.count == 1 && host.dependencies[0].source in |adapter|::Source::Bundled);
     check(host.used == 6 && host.text[0] == 115 && host.text[5] == 109);
     check(|registrations|::lookup(@host.registrations, @host.issued[..], first.identity, first.result_type) in |registrations|::Lookup::Registered);
-    let repeated: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    let repeated: |requests|::Reply = |adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm);
     check(repeated.identity == 0 && host.registrations.count == 1);
     next_request(@mutable buffers.vm);
     host.sites[0].source = |adapter|::Source::Path;
@@ -142,7 +143,7 @@ public machine test_bundled_and_path_requests_retain_evaluated_bytes(
     };
     |fixtures|::set_byte(@mutable buffers.vm, 0, 46u8);
     buffers.vm.byte_arena_used = 1;
-    let second: |requests|::Reply = |adapter|::answer(@mutable host, "#pkgabc", @buffers.vm);
+    let second: |requests|::Reply = |adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#pkgabc", @buffers.vm);
     |fixtures|::set_byte(@mutable buffers.vm, 0, 0u8);
     check(second.identity != 0 && second.identity != first.identity);
     check(host.registrations.count == 2 && host.dependencies[1].alias.offset == 6 && host.dependencies[1].locator.offset == 9);
@@ -201,28 +202,28 @@ public machine test_registration_retains_issued_service_closure(
 
         false -> {}
     };
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     next_request(@mutable buffers.vm);
     |fixtures|::set_tmp_place(@mutable buffers.vm, 3, options);
     host.registrations.owner.activation_id = 42;
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     next_request(@mutable buffers.vm);
     host.registrations.owner.activation_id = 41;
     buffers.vm.waiting.summary.identity.program_fingerprint[0] = 1;
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     check(host.registrations.count == 0 && host.used == 0);
     next_request(@mutable buffers.vm);
     buffers.vm.waiting.summary.identity.program_fingerprint = owner.fingerprint;
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity != 0);
     check(host.dependencies[0].service_start == 0 && host.dependencies[0].service_count == 2);
     check(host.service_ids[0] == 5 && host.service_ids[1] == 3);
     next_request(@mutable buffers.vm);
     |fixtures|::set_tmp_place(@mutable buffers.vm, 3, home(8, |tags|::ACCESS_OWNED));
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity != 0);
     check(host.dependencies[1].service_start == 2 && host.dependencies[1].service_count == 0);
     next_request(@mutable buffers.vm);
     |fixtures|::set_tmp_place(@mutable buffers.vm, 3, options);
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity != 0);
     check(host.dependencies[2].service_start == 2 && host.dependencies[2].service_count == 2);
     check(host.registrations.count == 3 && host.service_ids[2] == 5 && host.service_ids[3] == 3);
 
@@ -257,11 +258,11 @@ public machine test_registration_retains_issued_service_closure(
     |fixtures|::set_tmp_place(@mutable buffers.vm, 3, |storage|::frame_get_place(@buffers.vm, 13).binding);
     next_request(@mutable buffers.vm);
     host.roots.service_bytes = 0;
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     check(host.registrations.count == 3 && host.used == 18);
     host.roots.service_bytes = written.next_pos;
     next_request(@mutable buffers.vm);
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity != 0);
     check(host.dependencies[3].service_start == 4 && host.dependencies[3].service_count == 2);
     check(host.dependencies[3].deferred_start == 0 && host.dependencies[3].deferred_count == 1);
     check(host.deferred[0].offset == 0 && host.deferred[0].len == written.next_pos);
@@ -286,11 +287,11 @@ public machine test_git_selection_and_revoked_arguments(
     |fixtures|::set_tmp_place(@mutable buffers.vm, 2, text(0, 4));
     |fixtures|::set_tmp_place(@mutable buffers.vm, 3, text(4, 3));
     |fixtures|::set_tmp_place(@mutable buffers.vm, 4, text(7, 3));
-    let valid: |requests|::Reply = |adapter|::answer(@mutable host, "#reporevpkg", @buffers.vm);
+    let valid: |requests|::Reply = |adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#reporevpkg", @buffers.vm);
     check(valid.identity != 0 && host.used == 10 && host.dependencies[0].revision.offset == 4 && host.dependencies[0].package_name.offset == 7);
     next_request(@mutable buffers.vm);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 1, |values|::bool_val(false));
-    let invalid: |requests|::Reply = |adapter|::answer(@mutable host, "#reporevpkg", @buffers.vm);
+    let invalid: |requests|::Reply = |adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#reporevpkg", @buffers.vm);
     check(invalid.identity == 0 && host.registrations.count == 1 && host.used == 10);
 }
 
@@ -315,7 +316,7 @@ public machine test_reject_substituted_receiver_or_request(
 
         false -> {}
     };
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     next_request(@mutable buffers.vm);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::bool_val(false));
     match true {
@@ -329,24 +330,24 @@ public machine test_reject_substituted_receiver_or_request(
 
         false -> {}
     };
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     next_request(@mutable buffers.vm);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::bool_val(false));
     // A field destination cannot accept an opaque dependency marker.
     // It still consumes this single-use serial, without issuing a marker.
     buffers.vm.waiting.call.aggregate = true;
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     buffers.vm.waiting.call.aggregate = false;
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     check(host.registrations.count == 0 && host.used == 0);
     next_request(@mutable buffers.vm);
     buffers.vm.waiting.call.scoped_reference = true;
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     buffers.vm.waiting.call.scoped_reference = false;
     check(host.registrations.count == 0 && host.used == 0);
     next_request(@mutable buffers.vm);
     buffers.vm.waiting.call.result_tag = |tags|::CALL_RESULT_UNIT;
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     buffers.vm.waiting.call.result_tag = |tags|::CALL_RESULT_STRUCTURAL;
     next_request(@mutable buffers.vm);
     match true {
@@ -360,7 +361,7 @@ public machine test_reject_substituted_receiver_or_request(
 
         false -> {}
     };
-    let wrong_root: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    let wrong_root: |requests|::Reply = |adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm);
     check(wrong_root.identity == 0);
     match true {
         true -> {
@@ -375,16 +376,16 @@ public machine test_reject_substituted_receiver_or_request(
     };
     next_request(@mutable buffers.vm);
     buffers.vm.waiting.call.site.operation_id = 5;
-    let wrong_op: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    let wrong_op: |requests|::Reply = |adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm);
     check(wrong_op.identity == 0);
     buffers.vm.waiting.call.site.operation_id = 6;
     next_request(@mutable buffers.vm);
-    let invalid_name: |requests|::Reply = |adapter|::answer(@mutable host, "#System", @buffers.vm);
+    let invalid_name: |requests|::Reply = |adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#System", @buffers.vm);
     check(invalid_name.identity == 0);
     next_request(@mutable buffers.vm);
     buffers.vm.cell_count = 1;
     |fixtures|::set_cell(@mutable buffers.vm, 0, |storage|::LeafCell { root_id: 8, opaque_identity: 73, opaque_type: 8,.. });
-    let delegated: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    let delegated: |requests|::Reply = |adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm);
     check(delegated.identity == 0 && host.registrations.count == 0 && host.used == 0);
 }
 
@@ -431,7 +432,7 @@ public machine test_bundled_acquisition_uses_the_issued_name_and_preserves_alias
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::bool_val(true));
     |fixtures|::set_tmp_place(@mutable buffers.vm, 1, text(0, 3));
     |fixtures|::set_tmp_place(@mutable buffers.vm, 2, text(3, 6));
-    let issued: |requests|::Reply = |adapter|::answer(@mutable host, "#pkgsystem", @buffers.vm);
+    let issued: |requests|::Reply = |adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#pkgsystem", @buffers.vm);
     mutable output: [|member|::Entry; 1];
     let result: |bundled|::Acquisition = acquire(@host, issued, 3, @mutable output[..]);
     match result {
@@ -492,12 +493,12 @@ public machine test_bundled_acquisition_rejects_stale_markers_and_other_sources(
     crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
-    let issued: |requests|::Reply = |adapter|::answer(@mutable host, "#absent", @buffers.vm);
+    let issued: |requests|::Reply = |adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#absent", @buffers.vm);
     mutable output: [|member|::Entry; 1];
     check(acquire(@host, issued, 3, @mutable output[..]) in |bundled|::Acquisition::MissingPackage);
     next_request(@mutable buffers.vm);
     host.sites[0].source = |adapter|::Source::Path;
-    mutable second: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
+    mutable second: |requests|::Reply = |adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm);
     check(acquire(@host, second, 3, @mutable output[..]) in |bundled|::Acquisition::OtherSource);
     second.result_type = 1;
     check(acquire(@host, second, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
@@ -528,13 +529,13 @@ public machine test_aud5_delegated_network_programs_and_remaps_require_parent_gr
     |fixtures|::set_tmp_place(@mutable buffers.vm, 3, |storage|::frame_get_place(@buffers.vm, 11).binding);
 
     // Negative twin: inherit_network refused when parent lacks --allow Network.
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     check(host.registrations.count == 0);
 
     // Positive twin: inherit_network accepted when parent grants --allow Network.
     host.allow_network = true;
     next_request(@mutable buffers.vm);
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity != 0);
     check(host.registrations.count == 1 && host.dependencies[0].inherit_network);
 
     // Delegated program + directory remap path pool.
@@ -580,31 +581,47 @@ public machine test_aud5_delegated_network_programs_and_remaps_require_parent_gr
 
     // Negative twin: delegated program refused without --allow ProgramLaunch.
     next_request(@mutable buffers.vm);
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
     check(host.registrations.count == 1);
 
     // Negative twin: delegated program refused when missing from parent_grants.
     host.allow_program_launch = true;
     next_request(@mutable buffers.vm);
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
 
     // Negative twin: delegated program refused when parent grant is read-only.
     host.parent_grant_count = 1;
-    host.parent_grants[0] = |sets|::DelegatedProgramGrant {
-        logical_path: prog_span,
-        executable_digest_lo: 11u64,
-        executable_digest_hi: 22u64,
-        max_timeout_ms: 5000u64,
-        read_only_mapping: true
+    check(|dep_buffers|::ensure_parent_grants_len(@mutable buffers.session_buffers.host_deps, 1u64));
+    match true {
+        true -> {
+            let p_grants: @mutable [|sets|::DelegatedProgramGrant] = |dep_buffers|::parent_grants_mut(@mutable buffers.session_buffers.host_deps);
+            check(p_grants.length >= 1u64);
+            p_grants[0] = |sets|::DelegatedProgramGrant {
+                logical_path: prog_span,
+                executable_digest_lo: 11u64,
+                executable_digest_hi: 22u64,
+                max_timeout_ms: 5000u64,
+                read_only_mapping: true
+            };
+        },
+        false -> {}
     };
     next_request(@mutable buffers.vm);
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity == 0);
 
     // Positive twin: delegated program + directory remap accepted with executable parent grant.
-    host.parent_grants[0].read_only_mapping = false;
+    match true {
+        true -> {
+            let p_grants2: @mutable [|sets|::DelegatedProgramGrant] = |dep_buffers|::parent_grants_mut(@mutable buffers.session_buffers.host_deps);
+            check(p_grants2.length >= 1u64);
+            p_grants2[0].read_only_mapping = false;
+        },
+        false -> {}
+    };
     next_request(@mutable buffers.vm);
-    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(|adapter|::answer(@mutable host, @mutable buffers.session_buffers.host_deps, "#system", @buffers.vm).identity != 0);
     check(host.registrations.count == 2);
     check(host.dependencies[1].program_count == 1 && host.dependencies[1].remap_count == 1);
-    check(host.remapped_count == 1 && host.remapped_grants[0].executable_digest_lo == 11u64 && host.remapped_grants[0].remap_to.offset == to_span.offset);
+    let r_grants: @[|sets|::RemappedProgramGrant] = |dep_buffers|::remapped_grants_slice(@buffers.session_buffers.host_deps);
+    check(host.remapped_count == 1 && r_grants.length >= 1u64 && r_grants[0].executable_digest_lo == 11u64 && r_grants[0].remap_to.offset == to_span.offset);
 }

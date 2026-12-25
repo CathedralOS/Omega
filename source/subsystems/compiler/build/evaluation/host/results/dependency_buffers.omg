@@ -1,0 +1,379 @@
+// Dynamic backing buffers for Build dependency and artifact host state.
+// Hosted outside `source/application/` so Alpha-subset application files
+// can hold an opaque linear buffer handle without generic syntax.
+use {build_host_requests}/dependency_options.omg as sets;
+use {build_host_requests}/workspace_catalogs.omg as paths;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data ArtifactObligation [copy] {
+    opaque_identity: u64;
+    structural_type: u64;
+    receipt_identity: u64;
+    name_start: u64;
+    name_len: u64;
+}
+
+public data DependencyHostBuffers [linear] {
+    programs: |dyn|::DynamicBuffer<|paths|::PathSpan>;
+    remaps: |dyn|::DynamicBuffer<|sets|::DirectoryRemapSpan>;
+    parent_grants: |dyn|::DynamicBuffer<|sets|::DelegatedProgramGrant>;
+    remapped_grants: |dyn|::DynamicBuffer<|sets|::RemappedProgramGrant>;
+    artifact_obligations: |dyn|::DynamicBuffer<ArtifactObligation>;
+    artifact_names: |dyn|::DynamicBuffer<u8>;
+}
+
+public data DependencyHostBuffersOutcome {
+    case Ok(buffers: DependencyHostBuffers);
+    case Failed;
+}
+
+machine allocate_artifact_names_for(
+    programs: |dyn|::DynamicBuffer<|paths|::PathSpan>,
+    remaps: |dyn|::DynamicBuffer<|sets|::DirectoryRemapSpan>,
+    parent_grants: |dyn|::DynamicBuffer<|sets|::DelegatedProgramGrant>,
+    remapped_grants: |dyn|::DynamicBuffer<|sets|::RemappedProgramGrant>,
+    artifact_obligations: |dyn|::DynamicBuffer<ArtifactObligation>
+) -> DependencyHostBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|paths|::PathSpan>(move programs);
+            |dyn|::release::<|sets|::DirectoryRemapSpan>(move remaps);
+            |dyn|::release::<|sets|::DelegatedProgramGrant>(move parent_grants);
+            |dyn|::release::<|sets|::RemappedProgramGrant>(move remapped_grants);
+            |dyn|::release::<ArtifactObligation>(move artifact_obligations);
+            DependencyHostBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as artifact_names } ->
+            DependencyHostBuffersOutcome::Ok {
+                buffers: DependencyHostBuffers {
+                    programs: move programs,
+                    remaps: move remaps,
+                    parent_grants: move parent_grants,
+                    remapped_grants: move remapped_grants,
+                    artifact_obligations: move artifact_obligations,
+                    artifact_names: move artifact_names
+                }
+            }
+    }
+}
+
+machine allocate_artifact_obligations_for(
+    programs: |dyn|::DynamicBuffer<|paths|::PathSpan>,
+    remaps: |dyn|::DynamicBuffer<|sets|::DirectoryRemapSpan>,
+    parent_grants: |dyn|::DynamicBuffer<|sets|::DelegatedProgramGrant>,
+    remapped_grants: |dyn|::DynamicBuffer<|sets|::RemappedProgramGrant>
+) -> DependencyHostBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<ArtifactObligation>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|paths|::PathSpan>(move programs);
+            |dyn|::release::<|sets|::DirectoryRemapSpan>(move remaps);
+            |dyn|::release::<|sets|::DelegatedProgramGrant>(move parent_grants);
+            |dyn|::release::<|sets|::RemappedProgramGrant>(move remapped_grants);
+            DependencyHostBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as artifact_obligations } ->
+            allocate_artifact_names_for(move programs, move remaps, move parent_grants, move remapped_grants, move artifact_obligations)
+    }
+}
+
+machine allocate_remapped_for(
+    programs: |dyn|::DynamicBuffer<|paths|::PathSpan>,
+    remaps: |dyn|::DynamicBuffer<|sets|::DirectoryRemapSpan>,
+    parent_grants: |dyn|::DynamicBuffer<|sets|::DelegatedProgramGrant>
+) -> DependencyHostBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|sets|::RemappedProgramGrant>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|paths|::PathSpan>(move programs);
+            |dyn|::release::<|sets|::DirectoryRemapSpan>(move remaps);
+            |dyn|::release::<|sets|::DelegatedProgramGrant>(move parent_grants);
+            DependencyHostBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as remapped_grants } ->
+            allocate_artifact_obligations_for(move programs, move remaps, move parent_grants, move remapped_grants)
+    }
+}
+
+machine allocate_parent_grants_for(
+    programs: |dyn|::DynamicBuffer<|paths|::PathSpan>,
+    remaps: |dyn|::DynamicBuffer<|sets|::DirectoryRemapSpan>
+) -> DependencyHostBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|sets|::DelegatedProgramGrant>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|paths|::PathSpan>(move programs);
+            |dyn|::release::<|sets|::DirectoryRemapSpan>(move remaps);
+            DependencyHostBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as parent_grants } -> allocate_remapped_for(move programs, move remaps, move parent_grants)
+    }
+}
+
+machine allocate_remaps_for(
+    programs: |dyn|::DynamicBuffer<|paths|::PathSpan>
+) -> DependencyHostBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|sets|::DirectoryRemapSpan>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|paths|::PathSpan>(move programs);
+            DependencyHostBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as remaps } -> allocate_parent_grants_for(move programs, move remaps)
+    }
+}
+
+public machine allocate(
+) -> DependencyHostBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|paths|::PathSpan>(0u64) {
+        |dyn|::CreateOutcome::Failed -> DependencyHostBuffersOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as programs } -> allocate_remaps_for(move programs)
+    }
+}
+
+public machine release(
+    buffers: DependencyHostBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        programs,
+        remaps,
+        parent_grants,
+        remapped_grants,
+        artifact_obligations,
+        artifact_names
+    } = move buffers;
+    |dyn|::release::<|paths|::PathSpan>(move programs);
+    |dyn|::release::<|sets|::DirectoryRemapSpan>(move remaps);
+    |dyn|::release::<|sets|::DelegatedProgramGrant>(move parent_grants);
+    |dyn|::release::<|sets|::RemappedProgramGrant>(move remapped_grants);
+    |dyn|::release::<ArtifactObligation>(move artifact_obligations);
+    |dyn|::release::<u8>(move artifact_names);
+}
+
+public machine clear(
+    buffers: @mutable DependencyHostBuffers
+)
+    reaches none {
+    |dyn|::clear::<|paths|::PathSpan>(@mutable buffers.programs);
+    |dyn|::clear::<|sets|::DirectoryRemapSpan>(@mutable buffers.remaps);
+    |dyn|::clear::<|sets|::DelegatedProgramGrant>(@mutable buffers.parent_grants);
+    |dyn|::clear::<|sets|::RemappedProgramGrant>(@mutable buffers.remapped_grants);
+    |dyn|::clear::<ArtifactObligation>(@mutable buffers.artifact_obligations);
+    |dyn|::clear::<u8>(@mutable buffers.artifact_names);
+}
+
+public machine ensure_programs_len(
+    buffers: @mutable DependencyHostBuffers,
+    len: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::ensure_len_zeroed_in_place::<|paths|::PathSpan>(@mutable buffers.programs, len)
+}
+
+public machine programs_slice(
+    buffers: @DependencyHostBuffers
+) -> @[|paths|::PathSpan]
+    reaches none {
+    |dyn|::as_slice::<|paths|::PathSpan>(@buffers.programs)
+}
+
+public machine programs_mut(
+    buffers: @mutable DependencyHostBuffers
+) -> @mutable [|paths|::PathSpan]
+    reaches none {
+    |dyn|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.programs)
+}
+
+public machine ensure_remaps_len(
+    buffers: @mutable DependencyHostBuffers,
+    len: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::ensure_len_zeroed_in_place::<|sets|::DirectoryRemapSpan>(@mutable buffers.remaps, len)
+}
+
+public machine remaps_slice(
+    buffers: @DependencyHostBuffers
+) -> @[|sets|::DirectoryRemapSpan]
+    reaches none {
+    |dyn|::as_slice::<|sets|::DirectoryRemapSpan>(@buffers.remaps)
+}
+
+public machine remaps_mut(
+    buffers: @mutable DependencyHostBuffers
+) -> @mutable [|sets|::DirectoryRemapSpan]
+    reaches none {
+    |dyn|::as_mut_slice::<|sets|::DirectoryRemapSpan>(@mutable buffers.remaps)
+}
+
+public machine ensure_parent_grants_len(
+    buffers: @mutable DependencyHostBuffers,
+    len: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::ensure_len_zeroed_in_place::<|sets|::DelegatedProgramGrant>(@mutable buffers.parent_grants, len)
+}
+
+public machine parent_grants_slice(
+    buffers: @DependencyHostBuffers
+) -> @[|sets|::DelegatedProgramGrant]
+    reaches none {
+    |dyn|::as_slice::<|sets|::DelegatedProgramGrant>(@buffers.parent_grants)
+}
+
+public machine parent_grants_mut(
+    buffers: @mutable DependencyHostBuffers
+) -> @mutable [|sets|::DelegatedProgramGrant]
+    reaches none {
+    |dyn|::as_mut_slice::<|sets|::DelegatedProgramGrant>(@mutable buffers.parent_grants)
+}
+
+public machine ensure_remapped_grants_len(
+    buffers: @mutable DependencyHostBuffers,
+    len: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::ensure_len_zeroed_in_place::<|sets|::RemappedProgramGrant>(@mutable buffers.remapped_grants, len)
+}
+
+public machine remapped_grants_slice(
+    buffers: @DependencyHostBuffers
+) -> @[|sets|::RemappedProgramGrant]
+    reaches none {
+    |dyn|::as_slice::<|sets|::RemappedProgramGrant>(@buffers.remapped_grants)
+}
+
+public machine remapped_grants_mut(
+    buffers: @mutable DependencyHostBuffers
+) -> @mutable [|sets|::RemappedProgramGrant]
+    reaches none {
+    |dyn|::as_mut_slice::<|sets|::RemappedProgramGrant>(@mutable buffers.remapped_grants)
+}
+
+public machine ensure_artifact_obligations_len(
+    buffers: @mutable DependencyHostBuffers,
+    len: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::ensure_len_zeroed_in_place::<ArtifactObligation>(@mutable buffers.artifact_obligations, len)
+}
+
+public machine artifact_obligations_slice(
+    buffers: @DependencyHostBuffers
+) -> @[ArtifactObligation]
+    reaches none {
+    |dyn|::as_slice::<ArtifactObligation>(@buffers.artifact_obligations)
+}
+
+public machine artifact_obligations_mut(
+    buffers: @mutable DependencyHostBuffers
+) -> @mutable [ArtifactObligation]
+    reaches none {
+    |dyn|::as_mut_slice::<ArtifactObligation>(@mutable buffers.artifact_obligations)
+}
+
+public machine ensure_artifact_names_len(
+    buffers: @mutable DependencyHostBuffers,
+    len: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.artifact_names, len)
+}
+
+public machine artifact_names_slice(
+    buffers: @DependencyHostBuffers
+) -> @[u8]
+    reaches none {
+    |dyn|::as_slice::<u8>(@buffers.artifact_names)
+}
+
+public machine artifact_names_mut(
+    buffers: @mutable DependencyHostBuffers
+) -> @mutable [u8]
+    reaches none {
+    |dyn|::as_mut_slice::<u8>(@mutable buffers.artifact_names)
+}
+
+public machine resolve_registration_options_into(
+    buffers: @mutable DependencyHostBuffers,
+    service_paths: @[u8],
+    catalog_services: @[|sets|::ServiceNode],
+    catalog_count: u64,
+    catalog_parents: @[u64],
+    options: @[|sets|::IssuedOptionRow],
+    option_count: u64,
+    marker: u64,
+    type_id: u64,
+    visited: @mutable [u8],
+    work: @mutable [u64],
+    service_ids: @mutable [u32],
+    deferred: @mutable [|paths|::PathSpan],
+    prog_start: u64,
+    remap_start: u64
+) -> |sets|::ResolvedOptionsSummary
+    reaches none {
+    let programs_mut_slice: @mutable [|paths|::PathSpan] = |dyn|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.programs);
+    let remaps_mut_slice: @mutable [|sets|::DirectoryRemapSpan] = |dyn|::as_mut_slice::<|sets|::DirectoryRemapSpan>(@mutable buffers.remaps);
+    transition prog_start <= programs_mut_slice.length && remap_start <= remaps_mut_slice.length {
+        false -> |sets|::ResolvedOptionsSummary { status: |sets|::OPT_ERR_CAPACITY, .. },
+        true ->
+            |sets|::resolve_registration_options(
+                service_paths,
+                catalog_services,
+                catalog_count,
+                catalog_parents,
+                options,
+                option_count,
+                marker,
+                type_id,
+                visited,
+                work,
+                service_ids,
+                deferred,
+                @mutable programs_mut_slice[prog_start..],
+                @mutable remaps_mut_slice[remap_start..]
+            )
+    }
+}
+
+public machine validate_and_remap_programs_in(
+    buffers: @mutable DependencyHostBuffers,
+    service_paths: @[u8],
+    prog_start: u64,
+    prog_count: u64,
+    remap_start: u64,
+    remap_count: u64,
+    parent_grant_count: u64,
+    timeouts: @[u64]
+) -> |sets|::DelegatedProgramValidationResult
+    reaches none {
+    let programs_view: @[|paths|::PathSpan] = |dyn|::as_slice::<|paths|::PathSpan>(@buffers.programs);
+    let remaps_view: @[|sets|::DirectoryRemapSpan] = |dyn|::as_slice::<|sets|::DirectoryRemapSpan>(@buffers.remaps);
+    let parent_grants_view: @[|sets|::DelegatedProgramGrant] = |dyn|::as_slice::<|sets|::DelegatedProgramGrant>(@buffers.parent_grants);
+    let remapped_mut_slice: @mutable [|sets|::RemappedProgramGrant] = |dyn|::as_mut_slice::<|sets|::RemappedProgramGrant>(@mutable buffers.remapped_grants);
+    transition {
+        prog_start > programs_view.length || remap_start > remaps_view.length || prog_start > remapped_mut_slice.length ->
+            |sets|::DelegatedProgramValidationResult { status: |sets|::DELEG_ERR_CAPACITY, count: 0u64 },
+        parent_grant_count > parent_grants_view.length -> |sets|::DelegatedProgramValidationResult { status: |sets|::DELEG_ERR_CAPACITY, count: 0u64 },
+        _ -> {
+            let prog_tail: @[|paths|::PathSpan] = @programs_view[prog_start..];
+            let remap_tail: @[|sets|::DirectoryRemapSpan] = @remaps_view[remap_start..];
+            transition prog_count <= prog_tail.length && remap_count <= remap_tail.length && prog_count <= timeouts.length {
+                false -> |sets|::DelegatedProgramValidationResult { status: |sets|::DELEG_ERR_CAPACITY, count: 0u64 },
+                true ->
+                    |sets|::validate_and_remap_delegated_programs(
+                        service_paths,
+                        @prog_tail[..prog_count],
+                        @timeouts[..prog_count],
+                        @parent_grants_view[..parent_grant_count],
+                        @remap_tail[..remap_count],
+                        @mutable remapped_mut_slice[prog_start..]
+                    )
+            }
+        }
+    }
+}
