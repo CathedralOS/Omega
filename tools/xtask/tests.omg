@@ -77,7 +77,7 @@ public machine test_bytes_and_sha256_helpers()
     crashes? Trap {
     require_true(|bytes|::slice_equal("omega", "omega"));
     require_true(!|bytes|::slice_equal("omega", "psi"));
-    require_true(|bytes|::starts_with("EpsilonSourceClosureV1", "Epsilon"));
+    require_true(|bytes|::starts_with("EpsilonSourceClosureV2", "Epsilon"));
     require_true(|bytes|::ends_with("foo.omg", ".omg"));
     let span_src_1: @[u8] = "  hello \r\n";
     let span_bounds_1: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_1);
@@ -147,11 +147,11 @@ public machine test_omission_header_classification()
     satisfies Suite::run
     terminates?
     crashes? Trap {
-    require_true(|omission|::is_closure_header("EpsilonSourceClosureV1"));
-    require_true(|omission|::is_closure_header("DeltaSourceClosureV1"));
-    require_true(|omission|::is_closure_header("GammaSourceClosureV1"));
+    require_true(|omission|::is_closure_header("EpsilonSourceClosureV2"));
+    require_true(|omission|::is_closure_header("DeltaSourceClosureV2"));
+    require_true(|omission|::is_closure_header("GammaSourceClosureV2"));
     require_true(!|omission|::is_closure_header("EpsilonSourceClosureV"));
-    require_true(!|omission|::is_closure_header("SourceClosureV1"));
+    require_true(!|omission|::is_closure_header("SourceClosureV2"));
 }
 
 public machine test_source_closure_over_4096_bytes()

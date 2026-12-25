@@ -2018,25 +2018,8 @@ public machine run_cli_from_dir(
                             false -> MemberExtractOutcome::Malformed,
                             true ->
                                 match |bytes|::find_byte_from(line, 32, space_one + 1) {
-                                    |bytes|::FindOutcome::NotFound -> MemberExtractOutcome::Malformed,
-                                    |bytes|::FindOutcome::Found { index as space_two } ->
-                                        match space_two >(space_one + 1) && space_two < line.length - 1 {
-                                            false -> MemberExtractOutcome::Malformed,
-                                            true ->
-                                                match |bytes|::find_byte_from(line, 32, space_two + 1) {
-                                                    |bytes|::FindOutcome::NotFound -> MemberExtractOutcome::Malformed,
-                                                    |bytes|::FindOutcome::Found { index as space_three } ->
-                                                        match space_three >(space_two + 1) && space_three < line.length - 1 {
-                                                            false -> MemberExtractOutcome::Malformed,
-                                                            true ->
-                                                                match |bytes|::find_byte_from(line, 32, space_three + 1) {
-                                                                    |bytes|::FindOutcome::Found { index as _ } -> MemberExtractOutcome::Malformed,
-                                                                    |bytes|::FindOutcome::NotFound ->
-                                                                        MemberExtractOutcome::Ok { spelling: @line[(space_three + 1)..line.length] }
-                                                                }
-                                                        }
-                                                }
-                                        }
+                                    |bytes|::FindOutcome::Found { index as _ } -> MemberExtractOutcome::Malformed,
+                                    |bytes|::FindOutcome::NotFound -> MemberExtractOutcome::Ok { spelling: @line[(space_one + 1)..line.length] }
                                 }
                         }
                 }
