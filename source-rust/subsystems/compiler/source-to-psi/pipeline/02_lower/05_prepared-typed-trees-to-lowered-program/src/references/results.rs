@@ -63,7 +63,7 @@ fn graph_unavailable(module: &TerminalModule, error: DescriptorGraphError) -> Re
                 Construct::Operation(operation),
             ),
             source_span: None,
-            detail: moved.message().to_owned(),
+            detail: Box::from(moved.message()),
             obligation: None,
         };
     }
@@ -84,7 +84,7 @@ fn graph_unavailable(module: &TerminalModule, error: DescriptorGraphError) -> Re
             .unwrap_or(Construct::Machine),
         Unserved::Call("executable borrowed-storage closure cannot be reconstructed"),
     );
-    refusal.detail = format!("{}: {}", refusal.detail, error.in_module(module));
+    refusal.detail = format!("{}: {}", refusal.detail, error.in_module(module)).into_boxed_str();
     refusal
 }
 
@@ -224,7 +224,7 @@ pub(crate) fn moved_use_behind(
         reason: RefusalReason::Unestablished,
         site: RefusalSite::Machine(machine, at),
         source_span: origin.and_then(|origin| origin.span()),
-        detail: missing.message().to_owned(),
+        detail: Box::from(missing.message()),
         obligation: None,
     })
 }
@@ -1855,7 +1855,8 @@ fn publish_parents(
                         name.machine,
                         at.0.get(),
                         at.1,
-                    );
+                    )
+                    .into_boxed_str();
                 }
                 refusal
             })?;
@@ -2242,7 +2243,10 @@ mod tests {
             Err(err) => err,
         };
         assert_eq!(err.reason, RefusalReason::ForeignIdentity);
-        assert_eq!(err.detail, "reference capture has no live place row");
+        assert_eq!(
+            err.detail.as_ref(),
+            "reference capture has no live place row"
+        );
     }
 
     #[test]
@@ -2270,7 +2274,7 @@ mod tests {
         };
         assert_eq!(err.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
-            err.detail,
+            err.detail.as_ref(),
             "successor loan publication lost its machine tables"
         );
     }

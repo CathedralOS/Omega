@@ -26,20 +26,20 @@ pub enum BinderRef {
 /// One machine's names, for diagnostics only.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MachineNames {
-    /// Flat contiguous text slab holding binding names, call argument texts,
+    /// Flat contiguous UTF-8 byte slab holding binding names, call argument texts,
     /// callee names, loan lender names, and arm labels for this machine.
-    pub text: String,
+    pub text: Vec<u8>,
     /// The declaration's name as authored; for a machine stage 04 generated
     /// to close a static application, its template's.
-    pub machine: String,
+    pub machine: Box<str>,
     /// Where that declaration is written, so a refusal of a construct with
     /// no position of its own still names the file, line and column of the
     /// machine it is in (a machine of a dependency such as `system` included).
     pub declared: Option<SourceSpan>,
     /// The name of the machine's one state.
-    pub state: String,
+    pub state: Box<str>,
     /// The formals' names in position order.
-    pub formals: Vec<String>,
+    pub formals: Vec<Box<str>>,
     /// Checked-to-authored parameter positions when a reference contributes
     /// several erased scalar formals. Empty for the one-to-one layout.
     pub formal_sources: Vec<usize>,
@@ -68,7 +68,7 @@ pub struct MachineNames {
     /// requirement's formals and `requires` texts, in the canonical order of
     /// its signature, so a refused requirement can be stated over the call's
     /// actuals like an ordinary callee's.
-    pub callee_requires: Vec<(SourceSpan, Vec<String>, Vec<ClauseText>)>,
+    pub callee_requires: Vec<(SourceSpan, Vec<Box<str>>, Vec<ClauseText>)>,
     /// The span of each call that lends storage, the position among the
     /// call's runtime actuals of each argument that is a loan, and the
     /// binding at the root of the lent place as authored.
@@ -106,31 +106,53 @@ pub enum Binder<'a> {
 /// over a call's actuals.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClauseText {
+    text: Vec<u8>,
     pub pieces: Vec<Piece>,
     pub source: Option<SourceSpan>,
 }
 
-impl From<Vec<Piece>> for ClauseText {
-    fn from(pieces: Vec<Piece>) -> Self {
-        Self {
-            pieces,
-            source: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Piece {
-    Text(String),
+    Text(NameSpan),
     /// The formal at this position.
     Formal(usize),
 }
 
 impl ClauseText {
+    pub fn literal(text: &str, source: Option<SourceSpan>) -> Self {
+        let mut clause = Self {
+            text: Vec::new(),
+            pieces: Vec::new(),
+            source,
+        };
+        clause.push_text(text);
+        clause
+    }
+
+    pub fn set_literal(&mut self, text: &str) {
+        self.text.clear();
+        self.pieces.clear();
+        self.push_text(text);
+    }
+
+    pub fn piece_text(&self, span: NameSpan) -> &str {
+        let start = span.start as usize;
+        let end = start + span.len as usize;
+        std::str::from_utf8(&self.text[start..end]).expect("clause text slab contains valid UTF-8")
+    }
+
     pub fn push_text(&mut self, text: &str) {
+        let start = u32::try_from(self.text.len()).expect("clause text slab fits in u32");
+        let len = u32::try_from(text.len()).expect("clause text piece fits in u32");
+        self.text.extend_from_slice(text.as_bytes());
         match self.pieces.last_mut() {
-            Some(Piece::Text(last)) => last.push_str(text),
-            _ => self.pieces.push(Piece::Text(text.to_owned())),
+            Some(Piece::Text(last)) if last.start + last.len == start => {
+                last.len = last
+                    .len
+                    .checked_add(len)
+                    .expect("clause text piece fits in u32");
+            }
+            _ => self.pieces.push(Piece::Text(NameSpan { start, len })),
         }
     }
 
@@ -138,9 +160,9 @@ impl ClauseText {
     pub fn render(&self, formal: &dyn Fn(usize) -> String) -> String {
         let mut rendered = String::with_capacity(self.estimated_rendered_len());
         for piece in &self.pieces {
-            match piece {
-                Piece::Text(text) => rendered.push_str(text),
-                Piece::Formal(position) => rendered.push_str(&formal(*position)),
+            match *piece {
+                Piece::Text(span) => rendered.push_str(self.piece_text(span)),
+                Piece::Formal(position) => rendered.push_str(&formal(position)),
             }
         }
         rendered
@@ -151,9 +173,9 @@ impl ClauseText {
     pub fn render_str<'a>(&self, formal: impl Fn(usize) -> &'a str) -> String {
         let mut rendered = String::with_capacity(self.estimated_rendered_len());
         for piece in &self.pieces {
-            match piece {
-                Piece::Text(text) => rendered.push_str(text),
-                Piece::Formal(position) => rendered.push_str(formal(*position)),
+            match *piece {
+                Piece::Text(span) => rendered.push_str(self.piece_text(span)),
+                Piece::Formal(position) => rendered.push_str(formal(position)),
             }
         }
         rendered
@@ -162,8 +184,8 @@ impl ClauseText {
     fn estimated_rendered_len(&self) -> usize {
         self.pieces
             .iter()
-            .map(|piece| match piece {
-                Piece::Text(text) => text.len(),
+            .map(|piece| match *piece {
+                Piece::Text(span) => span.len as usize,
                 Piece::Formal(_) => 4,
             })
             .sum()
@@ -177,14 +199,15 @@ impl MachineNames {
         }
         let start = u32::try_from(self.text.len()).expect("machine diagnostic text fits in u32");
         let len = u32::try_from(value.len()).expect("diagnostic name fits in u32");
-        self.text.push_str(value);
+        self.text.extend_from_slice(value.as_bytes());
         NameSpan { start, len }
     }
 
     fn text_slice(&self, span: NameSpan) -> &str {
         let start = span.start as usize;
         let end = start + span.len as usize;
-        &self.text[start..end]
+        std::str::from_utf8(&self.text[start..end])
+            .expect("machine diagnostic text slab contains valid UTF-8")
     }
 
     pub fn intern_local_binder(&mut self, name: &str) -> BinderRef {
@@ -263,18 +286,18 @@ impl MachineNames {
         shrink(&mut self.ensures);
     }
 
-    pub fn formal_name(&self, checked_position: usize) -> Option<&String> {
+    pub fn formal_name(&self, checked_position: usize) -> Option<&str> {
         let position = if self.formal_sources.is_empty() {
             checked_position
         } else {
             *self.formal_sources.get(checked_position)?
         };
-        self.formals.get(position)
+        self.formals.get(position).map(Box::as_ref)
     }
 
     /// The clause as authored, over this machine's own formals.
     pub fn authored(&self, clause: &ClauseText) -> String {
-        clause.render_str(|position| self.formals.get(position).map_or("?", String::as_str))
+        clause.render_str(|position| self.formals.get(position).map_or("?", Box::as_ref))
     }
 
     /// What receives the value computed at `site`.
@@ -323,7 +346,7 @@ impl MachineNames {
 
     /// The formals and `requires` texts of the boundary requirement called
     /// at `site`.
-    pub fn callee_requires(&self, site: SourceSpan) -> Option<(&[String], &[ClauseText])> {
+    pub fn callee_requires(&self, site: SourceSpan) -> Option<(&[Box<str>], &[ClauseText])> {
         self.callee_requires
             .iter()
             .find(|(span, _, _)| *span == site)
@@ -358,17 +381,17 @@ mod tests {
     #[test]
     fn machine_names_intern_lookups_formal_projection_and_authored_rendering() {
         let mut names = MachineNames {
-            formals: vec![String::from("count"), String::from("limit")],
+            formals: vec![Box::from("count"), Box::from("limit")],
             fall_off: 5,
             ..Default::default()
         };
 
-        assert_eq!(names.formal_name(0).map(String::as_str), Some("count"));
-        assert_eq!(names.formal_name(1).map(String::as_str), Some("limit"));
+        assert_eq!(names.formal_name(0), Some("count"));
+        assert_eq!(names.formal_name(1), Some("limit"));
         assert_eq!(names.formal_name(2), None);
 
         names.formal_sources.push(1);
-        assert_eq!(names.formal_name(0).map(String::as_str), Some("limit"));
+        assert_eq!(names.formal_name(0), Some("limit"));
         assert_eq!(names.formal_name(1), None);
 
         let site_a = span(10, 20);

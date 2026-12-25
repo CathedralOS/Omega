@@ -708,7 +708,7 @@ pub(in crate::side_table_lowering) fn queue_checked_numeric(
             .push(StaticConformanceQuestion {
                 declaration: symbols::SymbolHandle::from_parts(row.implementation, 1),
                 requirement: symbols::SymbolHandle::from_parts(row.requirement, 1),
-                application: operation.owner_name.to_owned(),
+                application: Box::from(operation.owner_name),
                 implementation: StaticImplementation::Machine(implementation),
                 captured_scalars: Vec::new(),
                 required,
@@ -716,9 +716,9 @@ pub(in crate::side_table_lowering) fn queue_checked_numeric(
                 provider: Some(StaticProviderCandidate {
                     boundary: boundary_id,
                     declaration: terminal_psi::NominalDeclarationIdentity::new(owner),
-                    provider_identity: row.expected.machine.to_owned(),
-                    source_requirement: operation.name.to_owned(),
-                    source_candidate: callable.to_owned(),
+                    provider_identity: Box::from(row.expected.machine),
+                    source_requirement: Box::from(operation.name),
+                    source_candidate: Box::from(callable),
                     package: None,
                 }),
             });

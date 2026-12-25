@@ -463,7 +463,7 @@ pub(super) fn ensure_quotient_declaration(
             machine: SymbolHandle::from_parts(data_sym_raw, 1),
             cases: None,
         },
-        name: rel_name.to_owned(),
+        name: Box::from(rel_name),
     });
     signature
         .declarations
@@ -476,7 +476,7 @@ pub(super) fn ensure_quotient_declaration(
             .rev()
             .find_map(|(entry_index, entry)| {
                 (matches!(entry.kind, SignatureEntryKind::Statement { .. })
-                    && (entry.name == member_name
+                    && (entry.name.as_ref() == member_name
                         || entry.name.ends_with(&format!("::{member_name}"))))
                 .then_some(entry_index as u32)
             })
@@ -602,14 +602,16 @@ pub(super) fn ensure_quotient_declaration(
                             .iter_mut()
                             .find(|law| law.statement == stmt_idx)
                         {
-                            law.machine_name = format!("{conf_name}::{member_name}");
+                            law.machine_name =
+                                format!("{conf_name}::{member_name}").into_boxed_str();
                             if let Some((exp_premises, exp_goal)) = expected_declared {
                                 law.declared = Some(DeclaredLaw {
                                     premises: exp_premises,
                                     goal: exp_goal,
                                     refusal: format!(
                                         "the proved equality is not the `{member_name}` law that the quotient `{quotient_name}` needs of `{rel_name}`"
-                                    ),
+                                    )
+                                    .into_boxed_str(),
                                 });
                             }
                         }
@@ -640,9 +642,9 @@ pub(super) fn ensure_quotient_declaration(
             carrier: carrier.data,
             relation: relation_decl,
             laws: [propositional, reflexive, symmetric, transitive],
-            type_identity: quotient_name.to_owned(),
+            type_identity: Box::from(quotient_name),
         },
-        name: quotient_name.to_owned(),
+        name: Box::from(quotient_name),
     });
     signature
         .declarations
@@ -1015,7 +1017,8 @@ pub(super) fn append_law(
                 refusal: format!(
                     "the proved equality is not the congruence `{}` needs",
                     machine.name.as_str(syntax)
-                ),
+                )
+                .into_boxed_str(),
             });
         }
         return Ok(());
@@ -1653,6 +1656,7 @@ pub(super) fn append_law(
         let proposition = statement(signature, &formals, &premises, goal);
         let position = signature.declarations.len() as u32;
         let law = signature.laws.len() as u32;
+        let name: Box<str> = name.into_boxed_str();
         signature.entries.push(SignatureEntry {
             kind: SignatureEntryKind::Statement { law },
             name: name.clone(),
@@ -1669,12 +1673,12 @@ pub(super) fn append_law(
             goal,
             declared: None,
             proof: clause_proof,
-            formal_names: formal_names.iter().map(|name| (*name).to_owned()).collect(),
+            formal_names: formal_names.iter().map(|name| Box::from(*name)).collect(),
             machine_name: name,
             text: if is_inherited_law {
-                String::new()
+                Box::from("")
             } else {
-                render_expr_text(syntax, *expr_handle)
+                render_expr_text(syntax, *expr_handle).into_boxed_str()
             },
             source: Some(machine.name.source_span()),
         });

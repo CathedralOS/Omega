@@ -235,7 +235,7 @@ impl<'a> Signatures<'a> {
                     terminal_check_tables::Construct::Machine,
                 ),
                 source_span: None,
-                detail: "boundary has no retained completion contract".to_owned(),
+                detail: Box::from("boundary has no retained completion contract"),
                 obligation: None,
             })
     }
@@ -262,7 +262,7 @@ impl<'a> Signatures<'a> {
                         terminal_check_tables::Construct::Machine,
                     ),
                     source_span: None,
-                    detail: "boundary has no exact retained signature".to_owned(),
+                    detail: Box::from("boundary has no exact retained signature"),
                     obligation: None,
                 }),
         }

@@ -279,7 +279,7 @@ pub fn intern_projection(
         reason: crate::RefusalReason::ForeignIdentity,
         site: crate::RefusalSite::Machine(machine, crate::Construct::Place(parent)),
         source_span: None,
-        detail: "place is past the end of this machine".to_owned(),
+        detail: Box::from("place is past the end of this machine"),
         obligation: None,
     };
     if let Some(table) = places.get_mut_if_unique() {

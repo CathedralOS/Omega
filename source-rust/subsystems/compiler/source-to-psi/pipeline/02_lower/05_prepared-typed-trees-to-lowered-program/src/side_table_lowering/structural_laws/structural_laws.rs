@@ -221,7 +221,7 @@ impl<'syntax> Inductive<'syntax> {
                     &entry.kind,
                     SignatureEntryKind::Function { machine, .. }
                         if *machine == SymbolHandle::from_parts(symbol, 1)
-                ) && entry.name == name
+                ) && entry.name.as_ref() == name
             }) {
                 return Some(Self {
                     symbol,
@@ -257,7 +257,7 @@ impl<'syntax> Inductive<'syntax> {
                 for _ in before..signature.declarations.len() {
                     signature.entries.push(SignatureEntry {
                         kind: SignatureEntryKind::Scheme,
-                        name: "integer".to_owned(),
+                        name: Box::from("integer"),
                     });
                 }
                 positions.vocabulary.carrier
@@ -275,7 +275,7 @@ impl<'syntax> Inductive<'syntax> {
                     machine: SymbolHandle::from_parts(symbol, 1),
                     cases: None,
                 },
-                name: name.to_owned(),
+                name: Box::from(name),
             });
             signature
                 .declarations
@@ -338,9 +338,9 @@ impl<'syntax> Inductive<'syntax> {
                     SignatureEntryKind::Data {
                         declaration: SymbolHandle::from_parts(symbol, 1),
                         shape: shape.clone(),
-                        type_identity: name.to_owned(),
+                        type_identity: Box::from(name),
                     },
-                    name.to_owned(),
+                    Box::from(name),
                 )
             } else if let Some(case) =
                 (0..cases.len()).find(|&case| shape.constructor_entry(data, case) == position)
@@ -350,12 +350,12 @@ impl<'syntax> Inductive<'syntax> {
                         data,
                         case: case as u32,
                     },
-                    format!("{name}::{}", cases[case]),
+                    format!("{name}::{}", cases[case]).into_boxed_str(),
                 )
             } else {
                 (
                     SignatureEntryKind::Encoding { data },
-                    format!("{name} induction"),
+                    format!("{name} induction").into_boxed_str(),
                 )
             };
             signature.entries.push(SignatureEntry { kind, name: label });
@@ -544,6 +544,7 @@ fn declare_record_fields(
         .insert(Term::Sort(Sort::Type(Level::Constant(0))));
     let name = definition.name.as_str(context.syntax).to_owned();
     let position = u32::try_from(signature.declarations.len()).ok()?;
+    let name = name.into_boxed_str();
     signature.entries.push(SignatureEntry {
         kind: SignatureEntryKind::Record {
             declaration: handle,
@@ -1117,7 +1118,7 @@ pub(super) fn append(
         for decl in quotient_scheme(&mut signature.arena) {
             signature.entries.push(SignatureEntry {
                 kind: SignatureEntryKind::Scheme,
-                name: String::new(),
+                name: Box::from(""),
             });
             signature.declarations.push(decl);
         }

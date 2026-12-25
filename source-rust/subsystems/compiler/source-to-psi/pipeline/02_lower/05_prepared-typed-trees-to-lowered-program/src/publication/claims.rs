@@ -82,7 +82,7 @@ fn preparation_error(
                 .and_then(|origin| origin.span())
                 .or_else(|| origins.names.get(machine)?.declared)
         }),
-        detail: format!("preparing logical claim transport: {}", refusal.detail),
+        detail: format!("preparing logical claim transport: {}", refusal.detail).into_boxed_str(),
         obligation: None,
     }
 }

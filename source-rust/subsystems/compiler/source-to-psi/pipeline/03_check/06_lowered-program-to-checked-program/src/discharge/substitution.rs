@@ -131,7 +131,7 @@ pub(crate) fn semantics_refusal(
         },
         site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Operation(operation)),
         source_span: None,
-        detail: format!("operation semantics {error:?}"),
+        detail: format!("operation semantics {error:?}").into_boxed_str(),
         obligation: None,
     }
 }

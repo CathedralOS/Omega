@@ -383,7 +383,7 @@ machine entry() reaches Svc {
         let refused = publish(&mut elaboration).unwrap_err();
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
-            refused.detail,
+            refused.detail.as_ref(),
             "native conformance scalar domain requirement names no declared scalar domain"
         );
 

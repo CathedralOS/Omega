@@ -815,7 +815,7 @@ impl MachinePropositions {
             reason: super::RefusalReason::ForeignIdentity,
             site: crate::RefusalSite::Machine(machine, concerns),
             source_span: None,
-            detail: String::from("identity is past the end of this machine's table"),
+            detail: Box::from("identity is past the end of this machine's table"),
             obligation: None,
         })
     }

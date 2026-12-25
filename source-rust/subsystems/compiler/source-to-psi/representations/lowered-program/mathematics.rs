@@ -273,7 +273,7 @@ impl MathematicalSignature {
 pub struct SignatureEntry {
     pub kind: SignatureEntryKind,
     /// The source spelling, for diagnostics only.
-    pub name: String,
+    pub name: Box<str>,
 }
 
 #[derive(Debug, Clone)]
@@ -284,7 +284,7 @@ pub enum SignatureEntryKind {
         declaration: SymbolHandle,
         shape: PlainData,
         /// Source type identity text published by stage 06 (not compared during checks).
-        type_identity: String,
+        type_identity: Box<str>,
     },
     /// Record fields as a right-nested tuple in source order, paired with boxed
     /// strict conditions over that tuple.
@@ -294,7 +294,7 @@ pub enum SignatureEntryKind {
         fields: Vec<TermHandle>,
         /// Boxed strict conditions stored beside the field tuple.
         strict_conditions: usize,
-        type_identity: String,
+        type_identity: Box<str>,
     },
     /// `bool` defined as the kernel's `Two` (`false` = 0, `true` = 1;
     /// kernel_metatheory.md), declared once on first use.
@@ -338,7 +338,7 @@ pub enum SignatureEntryKind {
         /// Statement entries for the four selected `MereEquivalence` laws:
         /// `[propositional, reflexive, symmetric, transitive]`.
         laws: [u32; 4],
-        type_identity: String,
+        type_identity: Box<str>,
     },
 }
 
@@ -373,9 +373,9 @@ pub struct Law {
     pub declared: Option<DeclaredLaw>,
     pub proof: LawProof,
     /// For diagnostics only.
-    pub formal_names: Vec<String>,
-    pub machine_name: String,
-    pub text: String,
+    pub formal_names: Vec<Box<str>>,
+    pub machine_name: Box<str>,
+    pub text: Box<str>,
     pub source: Option<SourceSpan>,
 }
 
@@ -390,7 +390,7 @@ pub struct DeclaredLaw {
     pub goal: TermHandle,
     /// What to tell the author when the law is another statement: who
     /// needs this one. For diagnostics only.
-    pub refusal: String,
+    pub refusal: Box<str>,
 }
 
 #[derive(Debug, Clone)]
@@ -449,7 +449,7 @@ pub enum LawProof {
 /// are expressed under the theorem parameters, payload fields and hypotheses.
 #[derive(Debug, Clone)]
 pub struct AppliedLawCase {
-    pub name: String,
+    pub name: Box<str>,
     pub domains: Vec<TermHandle>,
     pub goal: TermHandle,
     pub operands: Vec<TermHandle>,
@@ -479,7 +479,7 @@ pub struct FamilyLawCase {
     /// Termination descent facts for cited children, proved from `constraints` and `natural`.
     pub descent: Vec<TermHandle>,
     /// The case as the source names it. For diagnostics only.
-    pub name: String,
+    pub name: Box<str>,
     pub source: Option<SourceSpan>,
 }
 
@@ -487,7 +487,7 @@ pub struct FamilyLawCase {
 pub struct LawCase {
     pub citations: Vec<Citation>,
     /// The fields the case binds, for diagnostics only.
-    pub field_names: Vec<String>,
+    pub field_names: Vec<Box<str>>,
     pub source: Option<SourceSpan>,
     /// The case's own cases, when its argument goes on by splitting another
     /// value after the citations above.

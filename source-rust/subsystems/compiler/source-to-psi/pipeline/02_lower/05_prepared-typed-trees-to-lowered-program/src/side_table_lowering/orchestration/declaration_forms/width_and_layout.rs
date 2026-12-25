@@ -613,10 +613,13 @@ pub(super) fn lower_width_and_layout_forms(
             elaboration.value_parameters =
                 IdTable::from_rows([(entry_id, width_count)]).expect("dense single entry");
             let machine_names = terminal_check_tables::names::MachineNames {
-                machine: machine_def.name.as_str(input.syntax).to_owned(),
+                machine: Box::from(machine_def.name.as_str(input.syntax)),
                 declared: Some(machine_def.name.source_span()),
-                state: String::from("entry"),
-                formals: all_formal_names,
+                state: Box::from("entry"),
+                formals: all_formal_names
+                    .into_iter()
+                    .map(String::into_boxed_str)
+                    .collect(),
                 ..Default::default()
             };
             let mut names = terminal_check_tables::CheckingRows::default();
@@ -643,7 +646,7 @@ pub(super) fn lower_width_and_layout_forms(
                 .map_or(idx as u32 + 1, |s| s.raw());
             forms.push(terminal_check_tables::compilation::GenericForms {
                 template: symbols::SymbolHandle::from_arena_index(symbol_idx),
-                name: machine_def.name.as_str(input.syntax).to_owned(),
+                name: Box::from(machine_def.name.as_str(input.syntax)),
                 forms: Ok(vec![elaboration]),
                 applies: Some(Vec::new()),
             });
@@ -1043,10 +1046,13 @@ pub(super) fn lower_width_and_layout_forms(
                 "entry",
             );
             let machine_names = terminal_check_tables::names::MachineNames {
-                machine: machine_def.name.as_str(input.syntax).to_owned(),
+                machine: Box::from(machine_def.name.as_str(input.syntax)),
                 declared: Some(machine_def.name.source_span()),
-                state: String::from("entry"),
-                formals: formal_names,
+                state: Box::from("entry"),
+                formals: formal_names
+                    .into_iter()
+                    .map(String::into_boxed_str)
+                    .collect(),
                 ..Default::default()
             };
             let mut names = terminal_check_tables::CheckingRows::default();
@@ -1060,7 +1066,7 @@ pub(super) fn lower_width_and_layout_forms(
                 .map_or(idx as u32 + 1, |s| s.raw());
             forms.push(terminal_check_tables::compilation::GenericForms {
                 template: symbols::SymbolHandle::from_arena_index(symbol_idx),
-                name: machine_def.name.as_str(input.syntax).to_owned(),
+                name: Box::from(machine_def.name.as_str(input.syntax)),
                 forms: Ok(vec![elaboration]),
                 applies: Some(Vec::new()),
             });
@@ -1260,10 +1266,13 @@ pub(super) fn lower_width_and_layout_forms(
                             );
                             let mut names = terminal_check_tables::CheckingRows::default();
                             names.push(terminal_check_tables::names::MachineNames {
-                                machine: machine_def.name.as_str(input.syntax).to_owned(),
+                                machine: Box::from(machine_def.name.as_str(input.syntax)),
                                 declared: Some(machine_def.name.source_span()),
-                                state: String::from("entry"),
-                                formals: formal_names,
+                                state: Box::from("entry"),
+                                formals: formal_names
+                                    .into_iter()
+                                    .map(String::into_boxed_str)
+                                    .collect(),
                                 ..Default::default()
                             });
                             elaboration.names = names;
@@ -1273,7 +1282,7 @@ pub(super) fn lower_width_and_layout_forms(
                                 .map_or(idx as u32 + 1, |s| s.raw());
                             forms.push(terminal_check_tables::compilation::GenericForms {
                                 template: symbols::SymbolHandle::from_arena_index(symbol_idx),
-                                name: machine_def.name.as_str(input.syntax).to_owned(),
+                                name: Box::from(machine_def.name.as_str(input.syntax)),
                                 forms: Ok(vec![elaboration]),
                                 applies: Some(Vec::new()),
                             });
@@ -1416,10 +1425,13 @@ pub(super) fn lower_width_and_layout_forms(
                             );
                             let mut names = terminal_check_tables::CheckingRows::default();
                             names.push(terminal_check_tables::names::MachineNames {
-                                machine: machine_def.name.as_str(input.syntax).to_owned(),
+                                machine: Box::from(machine_def.name.as_str(input.syntax)),
                                 declared: Some(machine_def.name.source_span()),
-                                state: String::from("entry"),
-                                formals: formal_names,
+                                state: Box::from("entry"),
+                                formals: formal_names
+                                    .into_iter()
+                                    .map(String::into_boxed_str)
+                                    .collect(),
                                 ..Default::default()
                             });
                             elaboration.names = names;
@@ -1429,7 +1441,7 @@ pub(super) fn lower_width_and_layout_forms(
                                 .map_or(idx as u32 + 1, |s| s.raw());
                             forms.push(terminal_check_tables::compilation::GenericForms {
                                 template: symbols::SymbolHandle::from_arena_index(symbol_idx),
-                                name: machine_def.name.as_str(input.syntax).to_owned(),
+                                name: Box::from(machine_def.name.as_str(input.syntax)),
                                 forms: Ok(vec![elaboration]),
                                 applies: Some(Vec::new()),
                             });

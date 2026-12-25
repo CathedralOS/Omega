@@ -163,7 +163,7 @@ impl ClosureMonitor {
             let name = elaboration
                 .names
                 .get(machine.id)
-                .map(|names| Arc::<str>::from(names.machine.as_str()))
+                .map(|names| Arc::<str>::from(names.machine.as_ref()))
                 .unwrap_or_else(|| Arc::from(""));
             let blocks = machine.blocks.len();
             let ops = machine

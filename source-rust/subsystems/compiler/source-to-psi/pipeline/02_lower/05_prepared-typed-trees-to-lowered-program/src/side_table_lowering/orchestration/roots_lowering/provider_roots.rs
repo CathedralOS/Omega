@@ -798,7 +798,7 @@ pub(in crate::side_table_lowering) fn queue_native_callback_conformances(
             terminal_check_tables::contracts::StaticConformanceQuestion {
                 declaration: declaration_handle,
                 requirement: requirement_handle,
-                application: callback.inbound_owner_name.as_ref().to_owned(),
+                application: Box::from(callback.inbound_owner_name.as_ref()),
                 implementation: terminal_check_tables::contracts::StaticImplementation::Machine(
                     callback.body_machine,
                 ),
@@ -810,9 +810,9 @@ pub(in crate::side_table_lowering) fn queue_native_callback_conformances(
                     declaration: terminal_psi::NominalDeclarationIdentity::new(
                         provider_declaration,
                     ),
-                    provider_identity: provider_name,
-                    source_requirement,
-                    source_candidate,
+                    provider_identity: provider_name.into_boxed_str(),
+                    source_requirement: source_requirement.into_boxed_str(),
+                    source_candidate: source_candidate.into_boxed_str(),
                     package,
                 }),
             },

@@ -448,8 +448,8 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         bodies.push(body);
         let name = constant.name.as_str(input.syntax);
         names.push(crate::MachineNames {
-            machine: name.to_owned(),
-            state: String::from("initializer"),
+            machine: Box::from(name),
+            state: Box::from("initializer"),
             declared: Some(constant.name.source_span()),
             ..Default::default()
         });
@@ -509,7 +509,7 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         bodies.push(body);
         let name = constant.name.as_str(input.syntax);
         names.push(crate::MachineNames {
-            machine: name.to_owned(),
+            machine: Box::from(name),
             declared: Some(constant.name.source_span()),
             ..Default::default()
         });
@@ -621,8 +621,8 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                 .and_then(|symbol| input.resolved.domain_name(symbol.raw()))
                 .unwrap_or_else(|| domain_def.name.as_str(input.syntax));
             names.push(crate::MachineNames {
-                machine: short_name.to_owned(),
-                state: String::from("entry"),
+                machine: Box::from(short_name),
+                state: Box::from("entry"),
                 declared: Some(domain_def.name.source_span()),
                 ..Default::default()
             });

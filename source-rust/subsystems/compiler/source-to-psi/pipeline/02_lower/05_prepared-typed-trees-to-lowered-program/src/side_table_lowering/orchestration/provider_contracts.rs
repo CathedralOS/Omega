@@ -715,9 +715,9 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                     declaration: declaration_handle,
                     requirement: requirement_handle,
                     application: if method.requirement_owner == selection.schema_name {
-                        schema_application_text.clone()
+                        Box::from(schema_application_text.as_str())
                     } else {
-                        method.requirement_owner.to_owned()
+                        Box::from(method.requirement_owner)
                     },
                     implementation: terminal_check_tables::contracts::StaticImplementation::Machine(
                         method.candidate_machine,
@@ -730,8 +730,8 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                         declaration: terminal_psi::NominalDeclarationIdentity::new(
                             provider_declaration,
                         ),
-                        provider_identity: selection.provider_name.to_owned(),
-                        source_requirement: method.requirement_name.to_owned(),
+                        provider_identity: Box::from(selection.provider_name),
+                        source_requirement: Box::from(method.requirement_name),
                         // Specialized instances share a source declaration. Monomorphic
                         // adapters are identified by their checked callable header.
                         source_candidate: elaboration
@@ -745,9 +745,10 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                                     decl.callable
                                 })
                             })
-                            .map(str::to_owned)
+                            .map(Box::from)
                             .unwrap_or_else(|| {
                                 format!("{}::{}", selection.provider_name, method.method_name)
+                                    .into_boxed_str()
                             }),
                         package: selection.package,
                     }),

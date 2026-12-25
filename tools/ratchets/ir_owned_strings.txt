@@ -12,12 +12,7 @@
 2 source-rust/subsystems/compiler/build/providers/selections.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/model.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs
-6 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/compilation.rs
-11 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/mathematics.rs
-6 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/names.rs
 28 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/program.rs
-7 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/contracts.rs
-2 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/mod.rs
 3 source-rust/subsystems/compiler/source-to-psi/representations/source-files/custody/src/lib.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/source-files/source_files.rs
 13 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/declaration_selection/product.rs

@@ -514,7 +514,7 @@ pub(crate) fn lower_generic_entry_with_core(source: &str, name: &str) -> Elabora
         crate::lowering::SideTableTarget::default(),
     )
     .expect("lower generic declaration forms");
-    if let Some(form) = forms.into_iter().find(|form| form.name == name)
+    if let Some(form) = forms.into_iter().find(|form| form.name.as_ref() == name)
         && let Ok(mut list) = form.forms
         && !list.is_empty()
     {

@@ -101,7 +101,7 @@ impl BoundaryNamespace {
             site: terminal_check_tables::RefusalSite::Machine(context, Construct::Machine),
             reason: RefusalReason::Unsupported,
             source_span: None,
-            detail: detail.to_owned(),
+            detail: Box::from(detail),
             obligation: None,
         };
         if !module.interfaces.boundary_machines.is_empty() {

@@ -73,10 +73,18 @@ impl<'p, Source> SignatureBuilder<'p, Source> {
         self.signature.arena.insert(Term::Variable(index))
     }
 
-    fn push(&mut self, declaration: Declaration, kind: SignatureEntryKind, name: String) -> u32 {
+    fn push(
+        &mut self,
+        declaration: Declaration,
+        kind: SignatureEntryKind,
+        name: impl Into<Box<str>>,
+    ) -> u32 {
         let position = self.signature.declarations.len() as u32;
         self.signature.declarations.push(declaration);
-        self.signature.entries.push(SignatureEntry { kind, name });
+        self.signature.entries.push(SignatureEntry {
+            kind,
+            name: name.into(),
+        });
         position
     }
 }
@@ -336,7 +344,7 @@ fn foreign_signature(id: MachineId, what: impl Into<String>) -> Refusal {
             terminal_check_tables::Construct::Machine,
         ),
         source_span: None,
-        detail: what.into(),
+        detail: what.into().into_boxed_str(),
         obligation: None,
     }
 }
@@ -409,8 +417,8 @@ mod symbol_index_tests {
             declared: None,
             proof: LawProof::Direct(LawCase::default()),
             formal_names: Vec::new(),
-            machine_name: String::new(),
-            text: String::new(),
+            machine_name: Box::from(""),
+            text: Box::from(""),
             source: None,
         };
 

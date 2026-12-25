@@ -1322,7 +1322,7 @@ impl Discharge {
                     Construct::Obligation(obligation),
                 ),
                 source_span: None,
-                detail: format!("evidence encoding {error:?}"),
+                detail: format!("evidence encoding {error:?}").into_boxed_str(),
                 obligation: None,
             })
         };
@@ -1503,7 +1503,7 @@ fn build_machine_seals(
                 Construct::Obligation(obligation),
             ),
             source_span: None,
-            detail: format!("evidence encoding {error:?}"),
+            detail: format!("evidence encoding {error:?}").into_boxed_str(),
             obligation: None,
         })
     };
@@ -2036,7 +2036,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
         reason: RefusalReason::ForeignIdentity,
         site: terminal_check_tables::RefusalSite::Program,
         source_span: None,
-        detail: detail.to_owned(),
+        detail: Box::from(detail),
         obligation: None,
     })?;
     let formed = formation::FormedModule::new(module, view.nominal_calls, view.schemas);
@@ -2770,7 +2770,7 @@ pub(crate) fn refusal(
         reason,
         site: terminal_check_tables::RefusalSite::Machine(machine, concerns),
         source_span: None,
-        detail: detail.to_owned(),
+        detail: Box::from(detail),
         obligation: None,
     }
 }

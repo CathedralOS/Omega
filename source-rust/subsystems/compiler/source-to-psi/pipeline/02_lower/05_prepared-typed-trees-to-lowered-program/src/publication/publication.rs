@@ -30,7 +30,7 @@ pub(crate) fn identity_at(
         reason: RefusalReason::ForeignIdentity,
         site: RefusalSite::Machine(machine, concerns),
         source_span: None,
-        detail: detail.into(),
+        detail: detail.into().into_boxed_str(),
         obligation: None,
     }
 }

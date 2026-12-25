@@ -470,7 +470,7 @@ fn finish_storage_inner(
                     reason: RefusalReason::Violation,
                     site: terminal_check_tables::RefusalSite::Machine(machine, concerns),
                     source_span,
-                    detail: error.detail.to_owned(),
+                    detail: Box::from(error.detail),
                     obligation: None,
                 });
             }
@@ -583,7 +583,7 @@ fn finish_storage_inner(
             reason: RefusalReason::Unsupported,
             site: terminal_check_tables::RefusalSite::Machine(diagnostic, Construct::Machine),
             source_span: None,
-            detail: detail.to_owned(),
+            detail: Box::from(detail),
             obligation: None,
         })?;
         let capture = terminal_psi::UnoptimizedMachineBehavior::capture;
@@ -664,6 +664,7 @@ fn storage_plan(
                         }
                         None => detail,
                     }
+                    .into_boxed_str()
                 },
                 obligation: None,
             }
@@ -682,7 +683,8 @@ fn storage_plan(
             reason: RefusalReason::ForeignIdentity,
             site: terminal_check_tables::RefusalSite::Machine(machine.id, Construct::Machine),
             source_span: None,
-            detail: format!("replacement input {place:?} has no unique source declaration"),
+            detail: format!("replacement input {place:?} has no unique source declaration")
+                .into_boxed_str(),
             obligation: None,
         },
         terminal_semantics::StructuralStoreValueError::CannotDiscard {

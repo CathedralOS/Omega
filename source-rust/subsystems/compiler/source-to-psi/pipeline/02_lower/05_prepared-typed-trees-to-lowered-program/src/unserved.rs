@@ -71,7 +71,7 @@ pub(crate) fn refuse(machine: MachineId, concerns: Construct, unserved: Unserved
         reason: RefusalReason::Unsupported,
         site: terminal_check_tables::RefusalSite::Machine(machine, concerns),
         source_span: None,
-        detail: format!("{} {}", unserved.family(), unserved.construct()),
+        detail: format!("{} {}", unserved.family(), unserved.construct()).into_boxed_str(),
         obligation: None,
     }
 }
@@ -86,7 +86,7 @@ pub(crate) fn reject(machine: MachineId, at: SourceOrigin, rule: impl Into<Strin
         reason: RefusalReason::Violation,
         site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine),
         source_span: at.span(),
-        detail: rule.into(),
+        detail: rule.into().into_boxed_str(),
         obligation: None,
     }
 }

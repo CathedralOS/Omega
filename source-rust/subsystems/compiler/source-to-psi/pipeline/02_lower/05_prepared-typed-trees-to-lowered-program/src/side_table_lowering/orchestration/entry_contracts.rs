@@ -1443,7 +1443,7 @@ pub fn build_side_table_entry_arrival_witnesses(
             caller_sources.obligations.push(origin);
         }
         let caller_names = MachineNames {
-            machine: slot.clone(),
+            machine: Box::from(slot.as_str()),
             declared,
             ..MachineNames::default()
         };
@@ -1457,7 +1457,7 @@ pub fn build_side_table_entry_arrival_witnesses(
         ));
 
         witnesses.push(Ok(CallableArrivalWitness {
-            slot: slot.clone(),
+            slot: Box::from(slot.as_str()),
             semantic_schema: retained.clone(),
             requirement: retained.clone(),
             implementation: retained.clone(),

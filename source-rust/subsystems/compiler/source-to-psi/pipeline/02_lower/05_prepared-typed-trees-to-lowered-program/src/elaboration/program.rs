@@ -21,7 +21,7 @@ fn foreign(machine: MachineId, detail: impl Into<String>) -> terminal_check_tabl
         reason: terminal_check_tables::RefusalReason::ForeignIdentity,
         site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine),
         source_span: None,
-        detail: detail.into(),
+        detail: detail.into().into_boxed_str(),
         obligation: None,
     }
 }

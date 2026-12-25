@@ -23,7 +23,7 @@ fn planning_refusal(machine: MachineId, error: Error, sources: Option<&MachineSo
             .and_then(terminal_check_tables::program::SourceOrigin::authored_span),
         reason: refusal.reason,
         site: terminal_check_tables::RefusalSite::Machine(machine, refusal.concerns),
-        detail: refusal.detail.to_owned(),
+        detail: Box::from(refusal.detail),
         obligation: None,
     }
 }
@@ -63,7 +63,7 @@ fn candidates_refusal(
         source_span,
         reason,
         site: terminal_check_tables::RefusalSite::Machine(error.machine, concerns),
-        detail: error.detail.into(),
+        detail: error.detail,
         obligation: None,
     }
 }
@@ -541,7 +541,10 @@ mod tests {
                 Err(err) => err,
             };
         assert_eq!(err.reason, RefusalReason::ForeignIdentity);
-        assert_eq!(err.detail, "reference disposition lost its machine");
+        assert_eq!(
+            err.detail.as_ref(),
+            "reference disposition lost its machine"
+        );
     }
 
     #[test]

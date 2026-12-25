@@ -1226,12 +1226,12 @@ fn lower_single_machine(
                     .as_ref()
                     .unwrap_or(&conformance.trait_name)
                     .as_str(context.syntax);
-                format!("{owner}::{bare_machine_name}")
+                format!("{owner}::{bare_machine_name}").into_boxed_str()
             } else {
-                bare_machine_name.to_owned()
+                Box::from(bare_machine_name)
             }
         }
-        _ => bare_machine_name.to_owned(),
+        _ => Box::from(bare_machine_name),
     };
     scratch.names.declared = Some(machine_decl.name.source_span());
     let (requires_texts, ensures_texts) = context.take_machine_contract_texts(plan.machine_id);
@@ -1250,7 +1250,7 @@ fn lower_single_machine(
                 scratch
                     .names
                     .formals
-                    .push(param.name.as_str(context.syntax).to_owned());
+                    .push(Box::from(param.name.as_str(context.syntax)));
             }
             for type_param in context
                 .syntax
@@ -1265,7 +1265,7 @@ fn lower_single_machine(
                     scratch
                         .names
                         .formals
-                        .push(type_param.name.as_str(context.syntax).to_owned());
+                        .push(Box::from(type_param.name.as_str(context.syntax)));
                 }
             }
         }
@@ -1294,9 +1294,9 @@ fn lower_single_machine(
     };
     let state_name = state.name.as_str(context.syntax);
     scratch.names.state = if state_name.is_empty() {
-        String::from("entry")
+        Box::from("entry")
     } else {
-        state_name.to_owned()
+        Box::from(state_name)
     };
     scratch
         .spec_type_args
@@ -1305,9 +1305,11 @@ fn lower_single_machine(
     let param_handles = context.syntax.items.state_parameters(state.parameters);
     for (position, &param_handle) in param_handles.iter().enumerate() {
         let param = context.syntax.items.state_parameter(param_handle);
-        let param_name = param.name.as_str(context.syntax).to_owned();
-        scratch.names.formals.push(param_name.clone());
-        scratch.scope.bind_formal(position, None, param_name);
+        let param_name = param.name.as_str(context.syntax);
+        scratch.names.formals.push(Box::from(param_name));
+        scratch
+            .scope
+            .bind_formal(position, None, param_name.to_owned());
         if param.is_mutable {
             scratch.scope.mark_mutable(position);
         }
@@ -1331,7 +1333,7 @@ fn lower_single_machine(
     {
         for (offset, (const_name, _)) in spec.symbolic_const_params.iter().enumerate() {
             let slot_position = param_handles.len() + offset;
-            scratch.names.formals.push(const_name.as_ref().to_owned());
+            scratch.names.formals.push(Box::from(const_name.as_ref()));
             scratch
                 .scope
                 .bind_formal(slot_position, None, const_name.clone());
@@ -1351,7 +1353,7 @@ fn lower_single_machine(
     if !value_tparams.is_empty() && signature.parameters.len() >= value_tparams.len() {
         let base_position = signature.parameters.len() - value_tparams.len();
         for (offset, value_name) in value_tparams.into_iter().enumerate() {
-            scratch.names.formals.push(value_name.clone());
+            scratch.names.formals.push(Box::from(value_name.as_str()));
             scratch
                 .scope
                 .bind_formal(base_position + offset, None, value_name);

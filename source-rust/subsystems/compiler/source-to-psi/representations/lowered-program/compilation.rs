@@ -8,11 +8,11 @@ use symbols::SymbolHandle;
 
 #[derive(Debug, Clone)]
 pub struct CallableFormationFailure {
-    pub slot: String,
+    pub slot: Box<str>,
     pub implementation: SymbolHandle,
     pub source_span: Option<source_text::SourceSpan>,
     pub cause: CallableFormationCause,
-    pub detail: String,
+    pub detail: Box<str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +33,7 @@ impl CallableFormationFailure {
             CallableFormationCause::UndeclaredType => CheckingRefusalKind::RuleViolation,
             CallableFormationCause::Shape(_) => CheckingRefusalKind::CallableFormationShapeMismatch,
         };
-        let diagnostic = Diagnostic::error(&self.detail).with_refusal_kind(refusal_kind);
+        let diagnostic = Diagnostic::error(self.detail.as_ref()).with_refusal_kind(refusal_kind);
         match self.source_span {
             Some(span) => diagnostic.with_source_span(span),
             None => diagnostic,
@@ -46,8 +46,8 @@ impl CallableFormationFailure {
 /// Terminal machine identity is minted for a declaration not yet elaborated.
 #[derive(Debug, Clone)]
 pub struct CallableFormationDefect {
-    pub slot: String,
-    pub detail: String,
+    pub slot: Box<str>,
+    pub detail: Box<str>,
 }
 
 /// Lowering may retain a source owner and correspondence for publication. The
@@ -62,7 +62,7 @@ pub trait CompilationForPublication {
 pub struct GenericForms {
     pub template: SymbolHandle,
     /// Diagnostic spelling only; dependencies use positions and exact identities.
-    pub name: String,
+    pub name: Box<str>,
     pub forms: Checked<Vec<Elaboration>>,
     /// Positions in the complete form roster. Missing correspondence stays unknown.
     pub applies: Option<Vec<usize>>,
@@ -91,7 +91,7 @@ pub struct NominalPremiseOrigin {
 #[derive(Debug, Clone)]
 pub struct CallableArrivalWitness {
     /// Diagnostic label; the retained declarations and model own identity.
-    pub slot: String,
+    pub slot: Box<str>,
     pub semantic_schema: source_admission::RetainedDeclaration,
     pub requirement: source_admission::RetainedDeclaration,
     pub implementation: source_admission::RetainedDeclaration,

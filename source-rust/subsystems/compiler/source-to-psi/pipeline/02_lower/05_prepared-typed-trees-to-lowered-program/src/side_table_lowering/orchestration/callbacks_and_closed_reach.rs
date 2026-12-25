@@ -1143,7 +1143,7 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
                 terminal_check_tables::contracts::StaticConformanceQuestion {
                     declaration: decl_handle,
                     requirement: req_handle,
-                    application: format!("{owner_name}::{param_name}"),
+                    application: format!("{owner_name}::{param_name}").into_boxed_str(),
                     implementation: terminal_check_tables::contracts::StaticImplementation::Machine(
                         callee,
                     ),
@@ -1408,7 +1408,7 @@ pub(in crate::side_table_lowering) fn attach_static_callback_conformance_questio
                     terminal_check_tables::contracts::StaticConformanceQuestion {
                         declaration: decl_handle,
                         requirement: req_handle,
-                        application: format!("{owner_name}::{param_name}"),
+                        application: format!("{owner_name}::{param_name}").into_boxed_str(),
                         implementation:
                             terminal_check_tables::contracts::StaticImplementation::Machine(callee),
                         captured_scalars: Vec::new(),

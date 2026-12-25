@@ -257,7 +257,7 @@ pub(in super::super) fn prepare(
             rank: Some(FamilyRank::Index(rank as u32)),
         };
         let names = MachineNames {
-            machine: machine.name.as_str(syntax).to_owned(),
+            machine: Box::from(machine.name.as_str(syntax)),
             declared: Some(machine.name.source_span()),
             ..Default::default()
         };

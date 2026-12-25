@@ -297,7 +297,7 @@ pub(super) fn lower_proof_law_machine<'syntax>(
             first_statement = Some(position);
         }
         let law_index = signature.laws.len() as u32;
-        let name = machine.name.as_str(syntax).to_owned();
+        let name: Box<str> = Box::from(machine.name.as_str(syntax));
         signature.entries.push(SignatureEntry {
             kind: SignatureEntryKind::Statement { law: law_index },
             name: name.clone(),
@@ -314,9 +314,12 @@ pub(super) fn lower_proof_law_machine<'syntax>(
             goal,
             declared: None,
             proof: proof.clone(),
-            formal_names: formal_names.clone(),
+            formal_names: formal_names
+                .iter()
+                .map(|name| Box::from(name.as_str()))
+                .collect(),
             machine_name: name,
-            text: render_expr_text(syntax, *expr_handle),
+            text: render_expr_text(syntax, *expr_handle).into_boxed_str(),
             source: Some(machine.name.source_span()),
         });
         if let Some((operation, op_law)) = operand_law(&signature.arena, proposition) {
@@ -498,7 +501,10 @@ pub(super) fn lower_law_proof_with_fuel<'syntax>(
                 }
                 cases.push(LawCase {
                     citations,
-                    field_names,
+                    field_names: field_names
+                        .into_iter()
+                        .map(String::into_boxed_str)
+                        .collect(),
                     source: case_source,
                     split,
                 });
@@ -802,7 +808,10 @@ pub(super) fn collect_case_body_from_statement<'syntax>(
                         }
                         nested_cases.push(LawCase {
                             citations: arm_citations,
-                            field_names,
+                            field_names: field_names
+                                .into_iter()
+                                .map(String::into_boxed_str)
+                                .collect(),
                             source: arm_source,
                             split: arm_split,
                         });
@@ -1529,7 +1538,8 @@ pub(super) fn emit_call_premise_laws<'syntax>(
                 kind: SignatureEntryKind::Statement {
                     law: signature.laws.len() as u32,
                 },
-                name: format!("{}#premise_{}", machine.name.as_str(syntax), clause_index),
+                name: format!("{}#premise_{}", machine.name.as_str(syntax), clause_index)
+                    .into_boxed_str(),
             });
             signature
                 .declarations
@@ -1549,8 +1559,8 @@ pub(super) fn emit_call_premise_laws<'syntax>(
                     split: None,
                 }),
                 formal_names: Vec::new(),
-                machine_name: machine.name.as_str(syntax).to_owned(),
-                text: format!("the premise of `{callee_name}` at its call"),
+                machine_name: Box::from(machine.name.as_str(syntax)),
+                text: format!("the premise of `{callee_name}` at its call").into_boxed_str(),
                 source: Some(machine.name.source_span()),
             });
             clause_index += 1;

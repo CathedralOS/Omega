@@ -66,7 +66,7 @@ pub struct RequirementCeilings {
 pub struct ServiceReach {
     pub ceilings: IdTable<MachineId, Option<Vec<ServiceId>>>,
     /// Diagnostic names in the module's service order; never semantic keys.
-    pub names: Vec<String>,
+    pub names: Vec<Box<str>>,
 }
 
 /// What the machine's header says about crashing.
@@ -465,7 +465,7 @@ fn indexed_addresses<'a>(
 pub struct StaticRecordBinding {
     pub parameter: SymbolHandle,
     pub owner: SymbolHandle,
-    pub application: String,
+    pub application: Box<str>,
     pub members: Vec<StaticRecordMember>,
     /// Each requirement of this record that a clause applies, as the clause
     /// reader read it: the carriers of its operands and of its result. A
@@ -479,7 +479,7 @@ pub struct StaticRecordMember {
     pub declaring_trait: SymbolHandle,
     pub requirement: SymbolHandle,
     pub signature: SymbolHandle,
-    pub application: String,
+    pub application: Box<str>,
     pub instances: Vec<StaticRecordRequirementInstance>,
 }
 
@@ -492,7 +492,9 @@ impl StaticRecordBinding {
         requirement: SymbolHandle,
         arguments: &[semantic_vocabulary::ScalarTerm],
     ) -> Option<MachineId> {
-        if self.parameter != record.parameter || self.application != record.application {
+        if self.parameter != record.parameter
+            || self.application.as_ref() != record.application.as_str()
+        {
             return None;
         }
         let mut matching = self
@@ -541,7 +543,7 @@ pub enum StaticImplementation {
 pub struct StaticConformanceQuestion {
     pub declaration: SymbolHandle,
     pub requirement: SymbolHandle,
-    pub application: String,
+    pub application: Box<str>,
     pub implementation: StaticImplementation,
     /// Checking formals supplied by the selected machine application after its ordinary inputs.
     pub captured_scalars: Vec<semantic_vocabulary::ScalarType>,
@@ -554,9 +556,9 @@ pub struct StaticConformanceQuestion {
 pub struct StaticProviderCandidate<Declaration = terminal_psi::NominalDeclarationIdentity> {
     pub boundary: BoundaryMachineId,
     pub declaration: Declaration,
-    pub provider_identity: String,
-    pub source_requirement: String,
-    pub source_candidate: String,
+    pub provider_identity: Box<str>,
+    pub source_requirement: Box<str>,
+    pub source_candidate: Box<str>,
     pub package: Option<PackageKeyIdentity>,
 }
 

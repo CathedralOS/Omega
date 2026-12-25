@@ -104,7 +104,7 @@ fn judge_laws(
         Err(refused) => {
             let name = entries
                 .get(refused.declaration)
-                .map_or("?", |entry| entry.name.as_str());
+                .map_or("?", |entry| entry.name.as_ref());
             let Failure { cause, detail, .. } = kernel(refused.error);
             return Err((
                 vec![UnprovedLaw {
@@ -188,7 +188,7 @@ fn judge_laws(
                 ..
             }) => unproved.push(UnprovedLaw {
                 statement_row: Some(law.statement),
-                machine: std::sync::Arc::from(law.machine_name.as_str()),
+                machine: std::sync::Arc::from(law.machine_name.as_ref()),
                 site: Some(call),
                 cause,
                 statement: std::sync::Arc::from(format!(
@@ -204,7 +204,7 @@ fn judge_laws(
                 call: None,
             }) => unproved.push(UnprovedLaw {
                 statement_row: Some(law.statement),
-                machine: std::sync::Arc::from(law.machine_name.as_str()),
+                machine: std::sync::Arc::from(law.machine_name.as_ref()),
                 site: case
                     .and_then(|case| match &law.proof {
                         LawProof::Family { cases, .. } => {

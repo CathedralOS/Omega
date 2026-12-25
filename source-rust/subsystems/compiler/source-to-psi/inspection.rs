@@ -57,7 +57,7 @@ impl SourceInspection {
 
     pub fn machine_name(&self, machine: MachineId) -> Option<&str> {
         let names = self.summary.closure().elaboration().names.get(machine)?;
-        (!names.machine.is_empty()).then_some(names.machine.as_str())
+        (!names.machine.is_empty()).then_some(names.machine.as_ref())
     }
 
     pub fn record_name(&self, id: StructuralTypeId) -> Option<&str> {

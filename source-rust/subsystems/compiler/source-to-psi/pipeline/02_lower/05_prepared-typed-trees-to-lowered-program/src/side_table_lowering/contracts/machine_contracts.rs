@@ -391,7 +391,7 @@ pub(crate) fn lower_machine_contracts_with_signatures(
                         && let Some(reason) =
                             type_equation_mismatch(context, &requires_scope, &fact)
                     {
-                        rendered.pieces = vec![crate::Piece::Text(reason)];
+                        rendered.set_literal(&reason);
                     }
 
                     if requires_clauses[before..].contains(&Proposition::Falsehood)
@@ -574,9 +574,8 @@ pub(crate) fn lower_machine_contracts_with_signatures(
                                 })
                                 .flatten()
                         })
-                        .unwrap_or_else(|| crate::ClauseText {
-                            pieces: vec![crate::Piece::Text(format!("clause {}", index + 1))],
-                            source: None,
+                        .unwrap_or_else(|| {
+                            crate::ClauseText::literal(&format!("clause {}", index + 1), None)
                         })
                 })
                 .collect();
@@ -615,9 +614,8 @@ pub(crate) fn lower_machine_contracts_with_signatures(
                                 .then(|| ensures_texts.get(clause_position).and_then(Option::clone))
                                 .flatten()
                         })
-                        .unwrap_or_else(|| crate::ClauseText {
-                            pieces: vec![crate::Piece::Text(format!("clause {}", index + 1))],
-                            source: None,
+                        .unwrap_or_else(|| {
+                            crate::ClauseText::literal(&format!("clause {}", index + 1), None)
                         })
                 })
                 .collect();
@@ -763,7 +761,7 @@ pub(crate) fn format_domain_membership_statement(
             let mut rendered = String::new();
             for piece in &clause_text.pieces {
                 match piece {
-                    crate::Piece::Text(text) => rendered.push_str(text),
+                    crate::Piece::Text(span) => rendered.push_str(clause_text.piece_text(*span)),
                     crate::Piece::Formal(position) => {
                         if let Some(arg) = effective_arguments.get(*position) {
                             rendered.push_str(arg);
@@ -1403,10 +1401,7 @@ pub(crate) fn lower_state_signature_contracts_with_signatures(
             .collect();
         for (position, (_, text)) in origins.iter_mut().enumerate() {
             clauses.push(text.take().unwrap_or_else(|| {
-                crate::ClauseText::from(vec![crate::Piece::Text(format!(
-                    "clause {}",
-                    position + 1
-                ))])
+                crate::ClauseText::literal(&format!("clause {}", position + 1), None)
             }));
         }
     }

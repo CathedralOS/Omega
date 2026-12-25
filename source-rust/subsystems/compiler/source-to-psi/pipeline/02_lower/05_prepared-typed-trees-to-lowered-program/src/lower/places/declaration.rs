@@ -93,7 +93,7 @@ pub(super) fn foreign_identity(machine: MachineId, detail: impl Into<String>) ->
         reason: RefusalReason::ForeignIdentity,
         site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine),
         source_span: None,
-        detail: detail.into(),
+        detail: detail.into().into_boxed_str(),
         obligation: None,
     }
 }
@@ -1699,7 +1699,7 @@ impl Records<'_> {
             reason: RefusalReason::ForeignIdentity,
             site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine),
             source_span: None,
-            detail: String::from("a scalar place's exact primitive type is not uniquely declared"),
+            detail: Box::from("a scalar place's exact primitive type is not uniquely declared"),
             obligation: None,
         })
     }

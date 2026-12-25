@@ -253,7 +253,7 @@ requires count >= 10u64
                     arrivals: Vec::new(),
                     forms: vec![terminal_check_tables::compilation::GenericForms {
                         template: symbols::SymbolHandle::from_arena_index(0),
-                        name: "entry".to_owned(),
+                        name: Box::from("entry"),
                         forms: Ok(vec![extra]),
                         applies: Some(vec![0]),
                     }],

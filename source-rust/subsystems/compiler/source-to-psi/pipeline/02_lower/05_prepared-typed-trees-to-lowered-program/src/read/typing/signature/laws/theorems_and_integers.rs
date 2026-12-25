@@ -45,7 +45,7 @@ where
         for _ in 0..missing {
             self.signature.entries.push(SignatureEntry {
                 kind: SignatureEntryKind::Scheme,
-                name: name.to_owned(),
+                name: Box::from(name),
             });
         }
     }

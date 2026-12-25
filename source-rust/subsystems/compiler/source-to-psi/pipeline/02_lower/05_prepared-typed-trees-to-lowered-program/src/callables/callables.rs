@@ -215,7 +215,7 @@ impl CallableNamespace {
             source_span: None,
             reason: RefusalReason::Unsupported,
             site: terminal_check_tables::RefusalSite::Machine(context, Construct::Machine),
-            detail: reason.to_owned(),
+            detail: Box::from(reason),
             obligation: None,
         };
         if module.execution.callables != TerminalCallableCatalog::default() {

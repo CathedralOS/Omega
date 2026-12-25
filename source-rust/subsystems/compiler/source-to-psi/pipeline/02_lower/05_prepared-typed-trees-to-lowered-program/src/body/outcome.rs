@@ -1264,6 +1264,9 @@ mod tests {
         .err()
         .expect("out-of-module local_bodies entry must fail");
         assert_eq!(refusal.reason, ForeignIdentity);
-        assert_eq!(refusal.detail, "local body summary outside the module");
+        assert_eq!(
+            refusal.detail.as_ref(),
+            "local body summary outside the module"
+        );
     }
 }

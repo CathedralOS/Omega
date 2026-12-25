@@ -473,7 +473,7 @@ pub(super) fn prove_law(
         let differs = |cause| Failure {
             case: None,
             cause,
-            detail: std::sync::Arc::from(declared.refusal.as_str()),
+            detail: std::sync::Arc::from(declared.refusal.as_ref()),
             call: None,
         };
         let mut same = |arena: &mut TermArena, proved, required| {
@@ -557,7 +557,7 @@ pub(super) fn statement(
     }
     let count = law.formals.len();
     let mut names = law.formal_names.clone();
-    names.resize(count, "?".to_owned());
+    names.resize(count, Box::from("?"));
     let mut within = String::new();
     let mut goal = law.goal;
     if let (
@@ -596,7 +596,7 @@ pub(super) fn statement(
             " in the case `{}`",
             entries
                 .get(constructor as usize)
-                .map_or("?", |entry| entry.name.as_str())
+                .map_or("?", |entry| entry.name.as_ref())
         );
     }
     if let (Some(case), LawProof::AppliedCases { cases, .. }) = (case, &law.proof)
@@ -623,7 +623,7 @@ pub(super) fn statement(
             )
     );
     if (equality.contains('?') || abstract_carrier) && case.is_none() && !law.text.is_empty() {
-        equality.clone_from(&law.text);
+        equality = law.text.to_string();
     }
     if law.text.is_empty() {
         format!(
@@ -644,18 +644,18 @@ pub(super) fn render(
     arena: &TermArena,
     entries: &[SignatureEntry],
     term: TermHandle,
-    names: &[String],
+    names: &[Box<str>],
 ) -> String {
     match arena.get(term) {
         Term::Variable(index) => names
             .len()
             .checked_sub(index as usize + 1)
             .and_then(|position| names.get(position))
-            .cloned()
+            .map(ToString::to_string)
             .unwrap_or_else(|| "?".to_owned()),
         Term::Constant { declaration, .. } => entries
             .get(declaration as usize)
-            .map_or_else(|| "?".to_owned(), |entry| entry.name.clone()),
+            .map_or_else(|| "?".to_owned(), |entry| entry.name.to_string()),
         Term::Apply { .. } => {
             let mut head = term;
             let mut arguments = Vec::new();

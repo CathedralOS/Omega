@@ -92,7 +92,7 @@ fn check_witness(
                 kind: row.kind,
                 site,
                 cause,
-                detail: std::sync::Arc::from(refused.detail.as_str()),
+                detail: std::sync::Arc::from(refused.detail.as_ref()),
                 statement: std::sync::Arc::from(crate::describe::unproved(
                     elaboration,
                     machine,

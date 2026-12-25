@@ -479,7 +479,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         format!("cannot specialize generic boundary application `{name}` with its selected provider")
                     } else {
                         format!("generic boundary application `{name}` has no explicit Build provider selection and no closed implementation")
-                    };
+                    }
+                    .into_boxed_str();
                 }
                 error
             })?;
@@ -1224,7 +1225,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     call_span,
                     formals
                         .iter()
-                        .map(|name| name.as_ref().to_owned())
+                        .map(|name| Box::from(name.as_ref()))
                         .collect(),
                     clauses.clone(),
                 ));
