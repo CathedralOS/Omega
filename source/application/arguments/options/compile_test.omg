@@ -1,3 +1,4 @@
+use {compiler_build_settings}/optimization_requests.omg as rollback;
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/explicit_target_set.omg as sets;
 use compile.omg as pb;
@@ -390,14 +391,24 @@ public machine test_wired_build_flags_and_refusal_twins()
     };
 
     // Positive: --disable-optimization propagates into ProjectBuildRequest.
-    options.disabled_opt_count = 1;
-    options.disabled_opt_arg_indices[0] = 9u64;
+    let named: |rollback|::OptimizationRollbackBuildResult = |rollback|::rollback_add_exact_name(|rollback|::rollback_empty(), "ControlFlowCleanup");
+    assert_true(named.status == |rollback|::ROLLBACK_OK);
+    options.validator_mask = 0;
+    options.every_validator = false;
+    options.optimization_rollback = named.rollback;
     match |pb|::finish_build_arguments(@options) {
-        |pb|::BuildDecision::Build { request } ->
-            assert_true(request.disabled_opt_count == 1u64 && request.disabled_opt_arg_indices[0] == 9u64 && !request.disabled_opt_overflow),
+        |pb|::BuildDecision::Build { request } -> {
+            assert_true(request.optimization_rollback.requested_disabled.mask == named.rollback.requested_disabled.mask);
+            assert_true(|pb|::hosted_build_support(request) in |pb|::HostedBuildSupport::DirectoryMappings);
+        },
         _ -> assert_true(false)
     };
-    options.disabled_opt_count = 0;
+    options.build_dir_mapping_count = 0;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Build { request } -> assert_true(|pb|::hosted_build_support(request) in |pb|::HostedBuildSupport::Supported),
+        _ -> assert_true(false)
+    };
+    options.optimization_rollback = |rollback|::rollback_empty();
 
     // Negative twin: test selectors and work budget require --tests or --compare-tests.
     mutable no_tests: |pb|::BuildOptions = |pb|::BuildOptions { root_arg_index: 2, has_test_selectors: true, .. };
@@ -430,7 +441,7 @@ public machine test_wired_build_flags_and_refusal_twins()
     mutable check_rollback: |pb|::BuildOptions = |pb|::BuildOptions {
         bare: true,
         check_only: true,
-        disabled_opt_count: 1,
+        optimization_rollback: |rollback|::rollback_add_exact_name(|rollback|::rollback_empty(), "ControlFlowCleanup").rollback,
         root_arg_index: 2,
         ..
     };
@@ -439,7 +450,7 @@ public machine test_wired_build_flags_and_refusal_twins()
         _ -> assert_true(false)
     };
     // Positive twin: removing optimization rollback allows --check.
-    check_rollback.disabled_opt_count = 0;
+    check_rollback.optimization_rollback = |rollback|::rollback_empty();
     match |pb|::finish_build_arguments(@check_rollback) {
         |pb|::BuildDecision::Build { request } -> assert_true(request.mode in |pb|::ProjectBuildModeKind::Check),
         _ -> assert_true(false)

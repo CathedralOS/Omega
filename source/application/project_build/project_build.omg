@@ -1,3 +1,5 @@
+use {compiler_build_settings}/optimization_requests.omg as rollback;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use project_build/planning/installed_libraries.omg;
 use project_build/planning/hosted_product.omg;
 use project_build/inputs/hosted_sources.omg;
@@ -7356,6 +7358,7 @@ public machine plan_target(
                 true -> report_standalone_failure(project, @slabs.root.product_pool[..], workspace, manifest_path, prefix, request.verbose, check_error),
                 false -> {
                     let published: bool8 = blocks? emit_source(
+                        |rollback|::rollback_settle(request.optimization_rollback, |selections|::opt_selections_default_enabled()),
                         project,
                         workspace,
                         emission,
@@ -7606,6 +7609,7 @@ machine build_returned_product(
                                 false -> 0u64
                             };
                             let published: bool8 = blocks? emit_source(
+                                |rollback|::rollback_settle(request.optimization_rollback, project.bound.planning.validated.evaluated_settings.optimizations),
                                 project,
                                 workspace,
                                 emission,
@@ -7880,6 +7884,7 @@ machine check_package_with_dependencies(
 }
 
 machine emit_source(
+    settlement: |rollback|::OptimizationRollbackSettlement,
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
@@ -7899,6 +7904,7 @@ machine emit_source(
         |page_slabs|::InstalledPolicyAllocation::Failed -> failure("omega: could not allocate installed policy storage"),
         |page_slabs|::InstalledPolicyAllocation::Ready { storage as owned_policy } -> {
             mutable policy_storage: |vm_pages|::PageBuffer<|entry_candidates|::InstalledProjection> = move owned_policy;
+            emission.optimizations = settlement.effective;
             let ok: bool8 = blocks? emit_source_with_policy(
                 project,
                 workspace,
@@ -7912,7 +7918,26 @@ machine emit_source(
                 bound_pool
             );
             |page_slabs|::release_installed_policy(move policy_storage);
-            ok
+            match ok && settlement.has_receipt {
+                true -> report_rollback(settlement.receipt),
+                false -> ok
+            }
+        }
+    }
+}
+
+machine report_rollback(
+    receipt: |rollback|::OptimizationRollbackReceipt
+) -> bool8
+    reaches |process|::StandardError + |process|::StandardOutput {
+    mutable output: [u8; 8192];
+    let display: |rollback|::DisplayFormatResult = |rollback|::rollback_receipt_format_display(receipt, @mutable output[..]);
+    transition display.ok && display.len <= output.length {
+        false -> failure("omega: cannot format optimization rollback receipt"),
+        true -> {
+            |out|::Console::write("optimizer rollback: ");
+            |out|::Console::write_line(@output[..display.len]);
+            true
         }
     }
 }

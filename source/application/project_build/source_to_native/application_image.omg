@@ -1,4 +1,5 @@
 use {omega}/language/core/collections/slice.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // A default Build selects main in the named file. Use its checked publication
@@ -36,8 +37,7 @@ public data Workspace {
     verification: |verify|::PsiVerifyWorkspace;
     backend_workspace: |native|::Workspace;
     wasm_workspace: |native|::WasmWorkspace;
-    has_optimization_override: bool8;
-    optimization_mask: u128;
+    optimizations: |native|::OptimizationSelections;
     last_written: u64;
 }
 
@@ -244,8 +244,7 @@ machine finish_application(
                 slot.owner,
                 application.entry_machine_id,
                 application.fingerprint,
-                workspace.has_optimization_override,
-                workspace.optimization_mask,
+                workspace.optimizations,
                 @mutable workspace.backend_workspace,
                 @mutable workspace.wasm_workspace,
                 @mutable workspace.verification.ids[..],
@@ -317,8 +316,7 @@ public machine emit_saved_application(
         artifact,
         manifest,
         target,
-        workspace.has_optimization_override,
-        workspace.optimization_mask,
+        |selections|::opt_selections_default_enabled(),
         @mutable workspace.verification.ids[..],
         @mutable workspace.verification.state,
         @mutable workspace.backend_workspace,
@@ -338,8 +336,7 @@ public machine emit_saved_with_slots(
         artifact,
         manifest,
         target,
-        workspace.has_optimization_override,
-        workspace.optimization_mask,
+        |selections|::opt_selections_default_enabled(),
         ids,
         @mutable workspace.verification.state,
         @mutable workspace.backend_workspace,
@@ -378,8 +375,7 @@ machine emit_verified_input(
     artifact: @[u8],
     manifest: [u8; 32],
     target: u8,
-    has_optimization_override: bool8,
-    optimization_mask: u128,
+    optimizations: |native|::OptimizationSelections,
     ids: @mutable [|prefix|::IdentitySlot],
     verification: @mutable |verify|::VerificationState,
     backend: @mutable |native|::Workspace,
@@ -396,29 +392,16 @@ machine emit_verified_input(
                 _ -> Outcome::PublicationFailed
             },
         |refusals|::ArtifactVerifyOutcome::Verified { summary } -> {
-            let emitted: |native|::Emission = match has_optimization_override {
-                true ->
-                    |native|::compile_verified_psi_program_with_optimizations(
-                        target,
-                        |native|::OptimizationSelections { mask: optimization_mask },
-                        @mutable verification.inspection.summary,
-                        @mutable verification.scalar_parameters[..],
-                        @mutable verification.scalar_operations[..],
-                        @mutable verification.scalar_arguments[..],
-                        backend,
-                        image
-                    ),
-                false ->
-                    |native|::compile_verified_psi_program(
-                        target,
-                        @mutable verification.inspection.summary,
-                        @mutable verification.scalar_parameters[..],
-                        @mutable verification.scalar_operations[..],
-                        @mutable verification.scalar_arguments[..],
-                        backend,
-                        image
-                    )
-            };
+            let emitted: |native|::Emission = |native|::compile_verified_psi_program_with_optimizations(
+                target,
+                optimizations,
+                @mutable verification.inspection.summary,
+                @mutable verification.scalar_parameters[..],
+                @mutable verification.scalar_operations[..],
+                @mutable verification.scalar_arguments[..],
+                backend,
+                image
+            );
             native_outcome(emitted, target, summary.entry_machine_id, summary.program_fingerprint, image.length)
         }
     }
@@ -442,8 +425,7 @@ public machine emit_published_image(
                 target,
                 entry,
                 fingerprint,
-                workspace.has_optimization_override,
-                workspace.optimization_mask,
+                |selections|::opt_selections_default_enabled(),
                 @mutable workspace.backend_workspace,
                 @mutable workspace.wasm_workspace,
                 @mutable workspace.verification.ids[..],
@@ -459,8 +441,7 @@ machine emit_image(
     target: u8,
     entry: u64,
     fingerprint: [u8; 32],
-    has_optimization_override: bool8,
-    optimization_mask: u128,
+    optimizations: |native|::OptimizationSelections,
     workspace: @mutable |native|::Workspace,
     wasm_workspace: @mutable |native|::WasmWorkspace,
     ids: @mutable [|prefix|::IdentitySlot],
@@ -469,49 +450,30 @@ machine emit_image(
 ) -> Outcome {
     let emitted: |native|::Emission = match |targets|::profile_is_wasm(target) {
         true ->
-            match has_optimization_override {
-                true ->
-                    |native|::compile_saved_psi_to_wasm_with_optimizations(
-                        artifact,
-                        |closed|::default_load_limits(),
-                        target,
-                        |native|::OptimizationSelections { mask: optimization_mask },
-                        imports,
-                        workspace,
-                        wasm_workspace,
-                        image,
-                        ids,
-                        scratch
-                    ),
-                false ->
-                    |native|::compile_saved_psi_to_wasm(
-                        artifact,
-                        |closed|::default_load_limits(),
-                        target,
-                        imports,
-                        workspace,
-                        wasm_workspace,
-                        image,
-                        ids,
-                        scratch
-                    )
-            },
+            |native|::compile_saved_psi_to_wasm_with_optimizations(
+                artifact,
+                |closed|::default_load_limits(),
+                target,
+                optimizations,
+                imports,
+                workspace,
+                wasm_workspace,
+                image,
+                ids,
+                scratch
+            ),
         false ->
-            match has_optimization_override {
-                true ->
-                    |native|::compile_saved_psi_to_native_with_optimizations(
-                        artifact,
-                        |closed|::default_load_limits(),
-                        target,
-                        |native|::OptimizationSelections { mask: optimization_mask },
-                        imports,
-                        workspace,
-                        image,
-                        ids,
-                        scratch
-                    ),
-                false -> |native|::compile_saved_psi_to_native(artifact, |closed|::default_load_limits(), target, imports, workspace, image, ids, scratch)
-            }
+            |native|::compile_saved_psi_to_native_with_optimizations(
+                artifact,
+                |closed|::default_load_limits(),
+                target,
+                optimizations,
+                imports,
+                workspace,
+                image,
+                ids,
+                scratch
+            )
     };
     native_outcome(emitted, target, entry, fingerprint, image.length)
 }

@@ -1,3 +1,4 @@
+use {compiler_build_settings}/optimization_requests.omg as rollback;
 use arguments/cursor.omg;
 use {cli_options}/build_section.omg as section;
 use {cli_options}/test_selection.omg as filters;
@@ -348,6 +349,25 @@ machine accept_build_value(
                 }
             }
         },
+        kind in BuildValue::DisableOptimization -> {
+            let parsed: |rollback|::OptimizationRollbackBuildResult = |rollback|::rollback_add_exact_name(options.optimization_rollback, value);
+            transition parsed.status {
+                |rollback|::ROLLBACK_OK -> {
+                    options.optimization_rollback = parsed.rollback;
+                    BuildStep::Next
+                },
+                |rollback|::ROLLBACK_ERR_DUPLICATE_RULE ->
+                    BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::DuplicateOptimization }
+                    },
+                _ ->
+                    BuildStep::Stop {
+                        command: |request|::Invocation::BuildUsage {
+                            reason: |compile|::BuildRefusal::UnknownOptimization { length: value.length }
+                        }
+                    }
+            }
+        },
         kind in BuildValue::BuildDirectoryMapping -> {
             let sep: |policies|::OptionalU64 = |policies|::find_directory_mapping_separator(value);
             transition sep.found {
@@ -384,17 +404,6 @@ machine accept_build_value(
                 },
                 BuildValue::Psi -> {
                     options.psi.path_index = index;
-                },
-                BuildValue::DisableOptimization -> {
-                    match options.disabled_opt_count < |compile|::MAX_DISABLED_OPT_ARGS {
-                        true -> {
-                            options.disabled_opt_arg_indices[options.disabled_opt_count] = index;
-                            options.disabled_opt_count = options.disabled_opt_count +| 1u64;
-                        },
-                        false -> {
-                            options.disabled_opt_overflow = true;
-                        }
-                    };
                 },
                 BuildValue::Profile -> {
                     options.profile_arg_index = index;

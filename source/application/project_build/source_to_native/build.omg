@@ -12,6 +12,7 @@ machine build(
     let facade_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade" });
     _ = |dependency|::add(builder, facade_dep, @vm_reach[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade/installed_entry" }), @vm_reach[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/source" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi" }));
     _ = Build::dependency(
