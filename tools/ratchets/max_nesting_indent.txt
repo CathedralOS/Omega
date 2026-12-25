@@ -1270,7 +1270,6 @@
 76 source/subsystems/package-manager/review/build_session/order.omg
 64 source/subsystems/package-manager/review/candidate/bundled_review_store.omg
 56 source/subsystems/package-manager/review/candidate/candidate-review-and-roster/candidate_review_and_roster.omg
-100 source/subsystems/package-manager/review/candidate/candidate.omg
 56 source/subsystems/package-manager/review/candidate/records/occurrences.omg
 68 source/subsystems/package-manager/review/candidate/records/semantic_bindings.omg
 88 source/subsystems/package-manager/review/compare/compare.omg

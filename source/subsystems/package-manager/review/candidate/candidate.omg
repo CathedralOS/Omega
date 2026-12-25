@@ -964,6 +964,37 @@ machine record_action_accounting(
     }
 }
 
+machine verify_occurrence_compile_custody(
+    custody_entries: @[|rs|::SourceCustodyEntry],
+    custody_count: u64,
+    package_id: u32,
+    obs: @OccurrenceCompileObservation,
+    needs_compile_checks: bool8
+) -> |rs|::CustodyVerifyResult
+    reaches none {
+    match {
+        !needs_compile_checks ->
+            |rs|::CustodyVerifyResult {
+                status: |rs|::CUSTODY_OK,
+                compiling_package: package_id,
+                source_package: 0u32,
+                phase: |rs|::PHASE_AFTER_COMPILATION
+            },
+        obs.scope_package_count <= CAND_MAX_SCOPE_PACKAGES -> {
+            let scope_len: u64 = obs.scope_package_count;
+            let scope_slice: @[u32] = @obs.scope_packages[0u64..scope_len];
+            |rs|::verify_selected_source_custody_slice(custody_entries, custody_count, package_id, scope_slice, |rs|::PHASE_AFTER_COMPILATION)
+        },
+        _ ->
+            |rs|::CustodyVerifyResult {
+                status: |rs|::CUSTODY_ERR_CAPACITY,
+                compiling_package: package_id,
+                source_package: 0u32,
+                phase: |rs|::PHASE_AFTER_COMPILATION
+            }
+    }
+}
+
 machine verify_one_occurrence(
     packages: @[CandidatePackageDescriptor],
     custody_entries: @[|rs|::SourceCustodyEntry],
@@ -978,110 +1009,100 @@ machine verify_one_occurrence(
 ) -> AdmitPassResult
     requires retained_count <= states.length
     reaches none {
-    match obs.package_id == occ_plan.package_id && obs.purpose == occ_plan.purpose {
-        false -> AdmitPassResult {
+    match {
+        obs.package_id != occ_plan.package_id || obs.purpose != occ_plan.purpose ->
+            AdmitPassResult {
                 status: CAND_ERR_IDENTITY_MISMATCH,
                 offending_package_id: occ_plan.package_id,
                 detail_code: 3u8
             },
-        true -> {
-            match obs.required_dep_count <= CAND_MAX_REQUIRED_DEPS {
-                false -> AdmitPassResult {
-                        status: CAND_ERR_CAPACITY,
+        obs.required_dep_count > CAND_MAX_REQUIRED_DEPS ->
+            AdmitPassResult {
+                status: CAND_ERR_CAPACITY,
+                offending_package_id: occ_plan.package_id,
+                detail_code: 1u8
+            },
+        _ -> {
+            let dep_status: u8 = verify_required_deps_loop(
+                packages,
+                occ_plan.checked_target_id as u64,
+                @obs.required_deps,
+                obs.required_dep_count,
+                review_pos_product,
+                review_pos_build,
+                states,
+                retained_count,
+                0u64
+            );
+            // Fresh compiles and source-reused compiles must satisfy compiled invariants and source custody.
+            let needs_compile_checks: bool8 = action != RESOLVE_ACTION_CARRY_FORWARD && action != RESOLVE_ACTION_BUNDLED_STORE_HIT;
+            let invariants_ok: bool8 = match needs_compile_checks {
+                true -> |cand_ros|::verify_compiled_occurrence_invariants(obs.compiled_invariants),
+                false -> true
+            };
+            match {
+                dep_status != CAND_OK -> AdmitPassResult {
+                        status: dep_status,
                         offending_package_id: occ_plan.package_id,
-                        detail_code: 1u8
+                        detail_code: 0u8
                     },
-                true -> {
-                    let dep_status: u8 = verify_required_deps_loop(
-                        packages,
-                        occ_plan.checked_target_id as u64,
-                        @obs.required_deps,
-                        obs.required_dep_count,
-                        review_pos_product,
-                        review_pos_build,
-                        states,
-                        retained_count,
-                        0u64
+                !invariants_ok -> AdmitPassResult {
+                        status: CAND_ERR_COMPILED_INVARIANTS,
+                        offending_package_id: occ_plan.package_id,
+                        detail_code: 0u8
+                    },
+                _ -> {
+                    let custody_result: |rs|::CustodyVerifyResult = verify_occurrence_compile_custody(
+                        custody_entries,
+                        custody_count,
+                        occ_plan.package_id,
+                        obs,
+                        needs_compile_checks
                     );
-                    match dep_status != CAND_OK {
-                        true -> AdmitPassResult {
-                                status: dep_status,
+                    match {
+                        custody_result.status != |rs|::CUSTODY_OK ->
+                            AdmitPassResult {
+                                status: CAND_ERR_SOURCE_CUSTODY,
+                                offending_package_id: occ_plan.package_id,
+                                detail_code: custody_result.status
+                            },
+                        !verify_consumption_commitments(obs) ->
+                            AdmitPassResult {
+                                status: CAND_ERR_SOURCE_CONSUMPTION_DRIFT,
                                 offending_package_id: occ_plan.package_id,
                                 detail_code: 0u8
                             },
-                        false -> {
-                            // Fresh compiles and source-reused compiles must satisfy compiled invariants and source custody.
-                            let needs_compile_checks: bool8 = action != RESOLVE_ACTION_CARRY_FORWARD && action != RESOLVE_ACTION_BUNDLED_STORE_HIT;
-                            let invariants_ok: bool8 = match needs_compile_checks {
-                                true -> |cand_ros|::verify_compiled_occurrence_invariants(obs.compiled_invariants),
-                                false -> true
-                            };
-                            match invariants_ok {
-                                false -> AdmitPassResult {
-                                        status: CAND_ERR_COMPILED_INVARIANTS,
-                                        offending_package_id: occ_plan.package_id,
-                                        detail_code: 0u8
-                                    },
-                                true -> {
-                                    let custody_result: |rs|::CustodyVerifyResult = match needs_compile_checks && obs.scope_package_count <= CAND_MAX_SCOPE_PACKAGES {
-                                        true -> {
-                                            let scope_len: u64 = obs.scope_package_count;
-                                            let scope_slice: @[u32] = @obs.scope_packages[0u64..scope_len];
-                                            |rs|::verify_selected_source_custody_slice(
-                                                custody_entries,
-                                                custody_count,
-                                                occ_plan.package_id,
-                                                scope_slice,
-                                                |rs|::PHASE_AFTER_COMPILATION
-                                            )
-                                        },
-                                        false ->
-                                            match needs_compile_checks {
-                                                true ->
-                                                    |rs|::CustodyVerifyResult {
-                                                        status: |rs|::CUSTODY_ERR_CAPACITY,
-                                                        compiling_package: occ_plan.package_id,
-                                                        source_package: 0u32,
-                                                        phase: |rs|::PHASE_AFTER_COMPILATION
-                                                    },
-                                                false ->
-                                                    |rs|::CustodyVerifyResult {
-                                                        status: |rs|::CUSTODY_OK,
-                                                        compiling_package: occ_plan.package_id,
-                                                        source_package: 0u32,
-                                                        phase: |rs|::PHASE_AFTER_COMPILATION
-                                                    }
-                                            }
-                                    };
-                                    match custody_result.status != |rs|::CUSTODY_OK {
-                                        true ->
-                                            AdmitPassResult {
-                                                status: CAND_ERR_SOURCE_CUSTODY,
-                                                offending_package_id: occ_plan.package_id,
-                                                detail_code: custody_result.status
-                                            },
-                                        false ->
-                                            match verify_consumption_commitments(obs) {
-                                                true -> AdmitPassResult {
-                                                        status: CAND_OK,
-                                                        offending_package_id: 0u32,
-                                                        detail_code: 0u8
-                                                    },
-                                                false ->
-                                                    AdmitPassResult {
-                                                        status: CAND_ERR_SOURCE_CONSUMPTION_DRIFT,
-                                                        offending_package_id: occ_plan.package_id,
-                                                        detail_code: 0u8
-                                                    }
-                                            }
-                                    }
-                                }
+                        _ -> AdmitPassResult {
+                                status: CAND_OK,
+                                offending_package_id: 0u32,
+                                detail_code: 0u8
                             }
-                        }
                     }
                 }
             }
         }
+    }
+}
+
+machine record_review_position(
+    review_pos_product: @mutable [u64],
+    review_pos_build: @mutable [u64],
+    package_position: u64,
+    purpose: u8,
+    occurrence_index: u64
+)
+    reaches none {
+    match package_position < review_pos_product.length && package_position < review_pos_build.length {
+        false -> {},
+        true ->
+            match purpose == |rs|::PURPOSE_PRODUCT {
+                true -> {
+                    review_pos_product[package_position] = occurrence_index;
+                },
+                false -> {
+                    review_pos_build[package_position] = occurrence_index;
+                }
+            }
     }
 }
 
@@ -1113,8 +1134,8 @@ machine run_pass_occurrences_loop(
     requires occurrence_count <= occurrences.length, occurrence_count <= reviews_out.length, occurrence_count <= states_out.length, occurrence_count <= audit_summaries.length, occurrence_index <= occurrence_count, prior_count <= prior_states.length
     terminates by occurrence_count - occurrence_index
     reaches none {
-    transition occurrence_index < occurrence_count {
-        false ->
+    match {
+        occurrence_index >= occurrence_count ->
             RetainedPassResult {
                 status: CAND_OK,
                 offending_package_id: 0u32,
@@ -1124,142 +1145,114 @@ machine run_pass_occurrences_loop(
                 service_audit_updated_count: 0u64,
                 accounting: accounting
             },
-        true -> {
-            match occurrence_index < observations.length {
-                false ->
+        occurrence_index >= observations.length ->
+            RetainedPassResult {
+                status: CAND_ERR_IDENTITY_MISMATCH,
+                offending_package_id: occurrences[occurrence_index].package_id,
+                detail_code: 4u8,
+                occurrence_count: occurrence_index,
+                retained_policy_canonical_total: retained_bytes,
+                service_audit_updated_count: 0u64,
+                accounting: accounting
+            },
+        _ -> {
+            let occ_plan: AdmittedOccurrencePlan = occurrences[occurrence_index];
+            let has_matching_prior: bool8 = has_prior && occurrence_index < prior_count;
+            mutable empty_prior_state: RetainedOccurrenceState;
+            let action: u8 = match has_matching_prior {
+                true ->
+                    decide_occurrence_resolution_slices(
+                        occ_plan,
+                        @observations[occurrence_index],
+                        true,
+                        @prior_states[occurrence_index],
+                        bundled_slots,
+                        bundled_count
+                    ),
+                false -> decide_occurrence_resolution_slices(occ_plan, @observations[occurrence_index], false, @empty_prior_state, bundled_slots, bundled_count)
+            };
+            let next_accounting: SourceCompletionAccounting = record_action_accounting(accounting, action, @observations[occurrence_index]);
+            let check_result: AdmitPassResult = verify_one_occurrence(
+                packages,
+                custody_entries,
+                custody_count,
+                occ_plan,
+                @observations[occurrence_index],
+                action,
+                @review_pos_product[..],
+                @review_pos_build[..],
+                @states_out[..],
+                occurrence_index
+            );
+            match check_result.status != CAND_OK {
+                true ->
                     RetainedPassResult {
-                        status: CAND_ERR_IDENTITY_MISMATCH,
-                        offending_package_id: occurrences[occurrence_index].package_id,
-                        detail_code: 4u8,
+                        status: check_result.status,
+                        offending_package_id: check_result.offending_package_id,
+                        detail_code: check_result.detail_code,
                         occurrence_count: occurrence_index,
                         retained_policy_canonical_total: retained_bytes,
                         service_audit_updated_count: 0u64,
-                        accounting: accounting
+                        accounting: next_accounting
                     },
-                true -> {
-                    let occ_plan: AdmittedOccurrencePlan = occurrences[occurrence_index];
-                    let has_matching_prior: bool8 = has_prior && occurrence_index < prior_count;
-                    mutable empty_prior_state: RetainedOccurrenceState;
-                    let action: u8 = match has_matching_prior {
-                        true ->
-                            decide_occurrence_resolution_slices(
-                                occ_plan,
-                                @observations[occurrence_index],
-                                true,
-                                @prior_states[occurrence_index],
-                                bundled_slots,
-                                bundled_count
-                            ),
-                        false ->
-                            decide_occurrence_resolution_slices(
-                                occ_plan,
-                                @observations[occurrence_index],
-                                false,
-                                @empty_prior_state,
-                                bundled_slots,
-                                bundled_count
-                            )
-                    };
-                    let next_accounting: SourceCompletionAccounting = record_action_accounting(accounting, action, @observations[occurrence_index]);
-                    let check_result: AdmitPassResult = verify_one_occurrence(
-                        packages,
-                        custody_entries,
-                        custody_count,
-                        occ_plan,
-                        @observations[occurrence_index],
-                        action,
-                        @review_pos_product[..],
-                        @review_pos_build[..],
-                        @states_out[..],
-                        occurrence_index
+                false -> {
+                    let budget: |occ|::ReservePolicyBytesResult = |occ|::reserve_retained_policy_bytes(
+                        retained_bytes,
+                        observations[occurrence_index].policy_canonical_bytes
                     );
-                    match check_result.status != CAND_OK {
-                        true ->
+                    match budget.ok {
+                        false ->
                             RetainedPassResult {
-                                status: check_result.status,
-                                offending_package_id: check_result.offending_package_id,
-                                detail_code: check_result.detail_code,
+                                status: CAND_ERR_RETAINED_POLICY_BUDGET,
+                                offending_package_id: occ_plan.package_id,
+                                detail_code: 0u8,
                                 occurrence_count: occurrence_index,
                                 retained_policy_canonical_total: retained_bytes,
                                 service_audit_updated_count: 0u64,
                                 accounting: next_accounting
                             },
-                        false -> {
-                            let budget: |occ|::ReservePolicyBytesResult = |occ|::reserve_retained_policy_bytes(
-                                retained_bytes,
-                                observations[occurrence_index].policy_canonical_bytes
+                        true -> {
+                            reviews_out[occurrence_index] = build_review_record(
+                                occ_plan,
+                                @observations[occurrence_index],
+                                has_execution_profile,
+                                execution_profile_id
                             );
-                            match budget.ok {
-                                false ->
-                                    RetainedPassResult {
-                                        status: CAND_ERR_RETAINED_POLICY_BUDGET,
-                                        offending_package_id: occ_plan.package_id,
-                                        detail_code: 0u8,
-                                        occurrence_count: occurrence_index,
-                                        retained_policy_canonical_total: retained_bytes,
-                                        service_audit_updated_count: 0u64,
-                                        accounting: next_accounting
-                                    },
-                                true -> {
-                                    reviews_out[occurrence_index] = build_review_record(
-                                        occ_plan,
-                                        @observations[occurrence_index],
-                                        has_execution_profile,
-                                        execution_profile_id
-                                    );
-                                    $reviews_out_count = occurrence_index + 1u64;
-                                    states_out[occurrence_index] = build_retained_state(
-                                        occ_plan,
-                                        @observations[occurrence_index],
-                                        retain_source_reviews,
-                                        action
-                                    );
-                                    audit_summaries[occurrence_index] = |occ|::RetainedReviewSummary {
-                                        package_id: occ_plan.package_id,
-                                        purpose: occ_plan.purpose,
-                                        service_audit_digest: observations[occurrence_index].service_audit_digest,
-                                        policy_canonical_bytes: observations[occurrence_index].policy_canonical_bytes,
-                                        reencoded_policy_bytes: observations[occurrence_index].reencoded_policy_bytes
-                                    };
-                                    match occ_plan.package_position < review_pos_product.length && occ_plan.package_position < review_pos_build.length {
-                                        true ->
-                                            match occ_plan.purpose == |rs|::PURPOSE_PRODUCT {
-                                                true -> {
-                                                    review_pos_product[occ_plan.package_position] = occurrence_index;
-                                                },
-                                                false -> {
-                                                    review_pos_build[occ_plan.package_position] = occurrence_index;
-                                                }
-                                            },
-                                        false -> {}
-                                    };
-                                    run_pass_occurrences_loop(
-                                        packages,
-                                        custody_entries,
-                                        custody_count,
-                                        occurrences,
-                                        occurrence_count,
-                                        observations,
-                                        has_prior,
-                                        prior_states,
-                                        prior_count,
-                                        bundled_slots,
-                                        bundled_count,
-                                        has_execution_profile,
-                                        execution_profile_id,
-                                        retain_source_reviews,
-                                        reviews_out,
-                                        reviews_out_count,
-                                        states_out,
-                                        review_pos_product,
-                                        review_pos_build,
-                                        audit_summaries,
-                                        occurrence_index + 1u64,
-                                        budget.total_bytes,
-                                        next_accounting
-                                    )
-                                }
-                            }
+                            $reviews_out_count = occurrence_index + 1u64;
+                            states_out[occurrence_index] = build_retained_state(occ_plan, @observations[occurrence_index], retain_source_reviews, action);
+                            audit_summaries[occurrence_index] = |occ|::RetainedReviewSummary {
+                                package_id: occ_plan.package_id,
+                                purpose: occ_plan.purpose,
+                                service_audit_digest: observations[occurrence_index].service_audit_digest,
+                                policy_canonical_bytes: observations[occurrence_index].policy_canonical_bytes,
+                                reencoded_policy_bytes: observations[occurrence_index].reencoded_policy_bytes
+                            };
+                            record_review_position(review_pos_product, review_pos_build, occ_plan.package_position, occ_plan.purpose, occurrence_index);
+                            run_pass_occurrences_loop(
+                                packages,
+                                custody_entries,
+                                custody_count,
+                                occurrences,
+                                occurrence_count,
+                                observations,
+                                has_prior,
+                                prior_states,
+                                prior_count,
+                                bundled_slots,
+                                bundled_count,
+                                has_execution_profile,
+                                execution_profile_id,
+                                retain_source_reviews,
+                                reviews_out,
+                                reviews_out_count,
+                                states_out,
+                                review_pos_product,
+                                review_pos_build,
+                                audit_summaries,
+                                occurrence_index + 1u64,
+                                budget.total_bytes,
+                                next_accounting
+                            )
                         }
                     }
                 }
@@ -1501,6 +1494,158 @@ machine make_error_outcome(
     }
 }
 
+machine finish_discovery_only_review(
+    root_package_id: u32,
+    pass1: RetainedPassResult,
+    pass1_reviews_scratch: @[|rs|::CompilerIssuedPackageReview],
+    pass1_review_count: u64,
+    final_reviews_out: @mutable [|rs|::CompilerIssuedPackageReview],
+    final_review_count_out: @mutable u64
+) -> TwoPassReviewOutcome
+    reaches none {
+    let zero_acc: SourceCompletionAccounting = zero_accounting();
+    match copy_reviews_slice(pass1_reviews_scratch, pass1_review_count, final_reviews_out, final_review_count_out) {
+        false -> make_error_outcome(CAND_ERR_CAPACITY, root_package_id, 5u8, false, 0u64, pass1.accounting, zero_acc),
+        true ->
+            TwoPassReviewOutcome {
+                status: CAND_OK,
+                offending_package_id: 0u32,
+                detail_code: 0u8,
+                ran_bound_pass: false,
+                discovered_binding_count: 0u64,
+                occurrence_count: pass1.occurrence_count,
+                retained_policy_canonical_total: pass1.retained_policy_canonical_total,
+                service_audit_updated_count: pass1.service_audit_updated_count,
+                discovery_accounting: pass1.accounting,
+                bound_accounting: zero_acc,
+                total_accounting: pass1.accounting
+            }
+    }
+}
+
+machine run_bound_review_pass_slices(
+    packages: @[CandidatePackageDescriptor],
+    root_idx: u64,
+    root_package_id: u32,
+    custody_entries: @[|rs|::SourceCustodyEntry],
+    custody_count: u64,
+    target_profile_id: u32,
+    has_execution_profile: bool8,
+    execution_profile_id: u32,
+    bound_observations: @[OccurrenceCompileObservation],
+    bundled_slots: @[|brs|::RetainedReviewSlot],
+    bundled_count: u64,
+    plan_occurrences: @[AdmittedOccurrencePlan],
+    plan_roster_entries: @[|sb|::OccurrenceRosterEntry],
+    occ_count: u64,
+    pass1: RetainedPassResult,
+    discovered_count: u64,
+    discovered_scratch: @[|sb|::ConsumerScopedSemanticBindingReviewInput],
+    binding_groups_out: @mutable [|sb|::ConsumerBindingGroup],
+    binding_group_count_out: @mutable u64,
+    pass1_states_scratch: @[RetainedOccurrenceState],
+    pass2_reviews_scratch: @mutable [|rs|::CompilerIssuedPackageReview],
+    pass2_review_count_out: @mutable u64,
+    pass2_states_scratch: @mutable [RetainedOccurrenceState],
+    final_reviews_out: @mutable [|rs|::CompilerIssuedPackageReview],
+    final_review_count_out: @mutable u64,
+    review_pos_product_scratch: @mutable [u64],
+    review_pos_build_scratch: @mutable [u64],
+    audit_summaries_scratch: @mutable [|occ|::RetainedReviewSummary]
+) -> TwoPassReviewOutcome
+    requires occ_count <= plan_roster_entries.length
+    reaches none {
+    let zero_acc: SourceCompletionAccounting = zero_accounting();
+    match discovered_count <= discovered_scratch.length {
+        false -> make_error_outcome(CAND_ERR_CAPACITY, root_package_id, 4u8, true, discovered_count, pass1.accounting, zero_acc),
+        true -> {
+            let roster_slice: @[|sb|::OccurrenceRosterEntry] = @plan_roster_entries[0u64..occ_count];
+            let found_slice: @[|sb|::ConsumerScopedSemanticBindingReviewInput] = @discovered_scratch[0u64..discovered_count];
+            let group_result: |sb|::SemanticBindingsSliceResult = |sb|::semantic_bindings_by_consumer_into(
+                custody_entries,
+                custody_count,
+                target_profile_id,
+                has_execution_profile,
+                execution_profile_id,
+                roster_slice,
+                found_slice,
+                binding_groups_out
+            );
+            $binding_group_count_out = group_result.group_count;
+            match group_result.status != |sb|::BIND_OK {
+                true ->
+                    make_error_outcome(
+                        CAND_ERR_SEMANTIC_BINDINGS,
+                        group_result.consumer,
+                        group_result.status,
+                        true,
+                        discovered_count,
+                        pass1.accounting,
+                        zero_acc
+                    ),
+                false -> {
+                    let prior_count: u64 = match pass1.occurrence_count <= pass1_states_scratch.length {
+                        true -> pass1.occurrence_count,
+                        false -> pass1_states_scratch.length
+                    };
+                    // Pass 2: bound (`retain_source_reviews = false`, `prior = Pass 1`).
+                    let pass2: RetainedPassResult = run_review_pass_slices(
+                        packages,
+                        root_idx,
+                        custody_entries,
+                        custody_count,
+                        plan_occurrences,
+                        occ_count,
+                        bound_observations,
+                        true,
+                        pass1_states_scratch,
+                        prior_count,
+                        bundled_slots,
+                        bundled_count,
+                        has_execution_profile,
+                        execution_profile_id,
+                        |cand_err|::retain_source_reviews_for_pass(false),
+                        pass2_reviews_scratch,
+                        pass2_review_count_out,
+                        pass2_states_scratch,
+                        review_pos_product_scratch,
+                        review_pos_build_scratch,
+                        audit_summaries_scratch
+                    );
+                    match {
+                        pass2.status != CAND_OK ->
+                            make_error_outcome(
+                                pass2.status,
+                                pass2.offending_package_id,
+                                pass2.detail_code,
+                                true,
+                                discovered_count,
+                                pass1.accounting,
+                                pass2.accounting
+                            ),
+                        !copy_reviews_slice(@pass2_reviews_scratch[..], $pass2_review_count_out, final_reviews_out, final_review_count_out) ->
+                            make_error_outcome(CAND_ERR_CAPACITY, root_package_id, 5u8, true, discovered_count, pass1.accounting, pass2.accounting),
+                        _ ->
+                            TwoPassReviewOutcome {
+                                status: CAND_OK,
+                                offending_package_id: 0u32,
+                                detail_code: 0u8,
+                                ran_bound_pass: true,
+                                discovered_binding_count: discovered_count,
+                                occurrence_count: pass2.occurrence_count,
+                                retained_policy_canonical_total: pass2.retained_policy_canonical_total,
+                                service_audit_updated_count: pass2.service_audit_updated_count,
+                                discovery_accounting: pass1.accounting,
+                                bound_accounting: pass2.accounting,
+                                total_accounting: merge_accounting(pass1.accounting, pass2.accounting)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Unbounded caller-slice port of `candidate.rs::review_resolved_packages` + `review_candidate`.
 public machine review_resolved_packages_two_pass_slices(
     session_open: bool8,
@@ -1539,248 +1684,121 @@ public machine review_resolved_packages_two_pass_slices(
 ) -> TwoPassReviewOutcome
     reaches none {
     let zero_acc: SourceCompletionAccounting = zero_accounting();
-    match session_open {
-        false -> make_error_outcome(CAND_ERR_SESSION_CLOSED, 0u32, 0u8, false, 0u64, zero_acc, zero_acc),
-        true ->
-            match packages.length > masks.length {
-                true -> make_error_outcome(CAND_ERR_CAPACITY, 0u32, 3u8, false, 0u64, zero_acc, zero_acc),
-                false -> {
-                    let admit: AdmitPassResult = admit_review_pass_slices(
+    match {
+        !session_open -> make_error_outcome(CAND_ERR_SESSION_CLOSED, 0u32, 0u8, false, 0u64, zero_acc, zero_acc),
+        packages.length > masks.length -> make_error_outcome(CAND_ERR_CAPACITY, 0u32, 3u8, false, 0u64, zero_acc, zero_acc),
+        _ -> {
+            let admit: AdmitPassResult = admit_review_pass_slices(
+                packages,
+                root_idx,
+                edges,
+                dep_first_order,
+                target_profile_id,
+                has_execution_profile,
+                execution_profile_id,
+                masks,
+                worklist,
+                plan_occurrences,
+                plan_roster_entries,
+                plan_occurrence_count_out
+            );
+            let occ_count: u64 = $plan_occurrence_count_out;
+            match {
+                admit.status != CAND_OK -> make_error_outcome(admit.status, admit.offending_package_id, admit.detail_code, false, 0u64, zero_acc, zero_acc),
+                occ_count > plan_occurrences.length || occ_count > plan_roster_entries.length ->
+                    make_error_outcome(CAND_ERR_CAPACITY, 0u32, 3u8, false, 0u64, zero_acc, zero_acc),
+                _ -> {
+                    // Pass 1: discovery (`retain_source_reviews = true`).
+                    let pass1: RetainedPassResult = run_review_pass_slices(
                         packages,
                         root_idx,
-                        edges,
-                        dep_first_order,
-                        target_profile_id,
+                        custody_entries,
+                        custody_count,
+                        @plan_occurrences[..],
+                        occ_count,
+                        discovery_observations,
+                        false,
+                        @pass2_states_scratch[..],
+                        0u64,
+                        bundled_slots,
+                        bundled_count,
                         has_execution_profile,
                         execution_profile_id,
-                        masks,
-                        worklist,
-                        plan_occurrences,
-                        plan_roster_entries,
-                        plan_occurrence_count_out
+                        |cand_err|::retain_source_reviews_for_pass(true),
+                        pass1_reviews_scratch,
+                        pass1_review_count_out,
+                        pass1_states_scratch,
+                        review_pos_product_scratch,
+                        review_pos_build_scratch,
+                        audit_summaries_scratch
                     );
-                    match admit.status != CAND_OK {
-                        true -> make_error_outcome(admit.status, admit.offending_package_id, admit.detail_code, false, 0u64, zero_acc, zero_acc),
+                    match pass1.status != CAND_OK {
+                        true -> make_error_outcome(pass1.status, pass1.offending_package_id, pass1.detail_code, false, 0u64, pass1.accounting, zero_acc),
                         false -> {
-                            let occ_count: u64 = $plan_occurrence_count_out;
-                            match occ_count > plan_occurrences.length || occ_count > plan_roster_entries.length {
-                                true -> make_error_outcome(CAND_ERR_CAPACITY, 0u32, 3u8, false, 0u64, zero_acc, zero_acc),
-                                false -> {
-                                    // Pass 1: discovery (`retain_source_reviews = true`).
-                                    let pass1: RetainedPassResult = run_review_pass_slices(
-                                        packages,
-                                        root_idx,
-                                        custody_entries,
-                                        custody_count,
-                                        @plan_occurrences[..],
-                                        occ_count,
-                                        discovery_observations,
+                            let root_package_id: u32 = match root_idx < packages.length {
+                                true -> packages[root_idx].package_id,
+                                false -> 0u32
+                            };
+                            let discovered_result: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(
+                                @pass1_reviews_scratch[..],
+                                $pass1_review_count_out,
+                                root_package_id,
+                                discovered_scratch
+                            );
+                            match discovered_result.status != |sb|::BIND_OK {
+                                true ->
+                                    make_error_outcome(
+                                        CAND_ERR_SEMANTIC_BINDINGS,
+                                        discovered_result.consumer,
+                                        discovered_result.status,
                                         false,
-                                        @pass2_states_scratch[..],
                                         0u64,
-                                        bundled_slots,
-                                        bundled_count,
-                                        has_execution_profile,
-                                        execution_profile_id,
-                                        |cand_err|::retain_source_reviews_for_pass(true),
-                                        pass1_reviews_scratch,
-                                        pass1_review_count_out,
-                                        pass1_states_scratch,
-                                        review_pos_product_scratch,
-                                        review_pos_build_scratch,
-                                        audit_summaries_scratch
-                                    );
-                                    match pass1.status != CAND_OK {
-                                        true ->
-                                            make_error_outcome(
-                                                pass1.status,
-                                                pass1.offending_package_id,
-                                                pass1.detail_code,
-                                                false,
-                                                0u64,
-                                                pass1.accounting,
-                                                zero_acc
-                                            ),
-                                        false -> {
-                                            let root_package_id: u32 = match root_idx < packages.length {
-                                                true -> packages[root_idx].package_id,
-                                                false -> 0u32
-                                            };
-                                            let discovered_result: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(
+                                        pass1.accounting,
+                                        zero_acc
+                                    ),
+                                false -> {
+                                    let pass_plan: |cand_err|::CandidatePassPlan = |cand_err|::select_candidate_pass_plan(discovered_result.count);
+                                    match pass_plan {
+                                        |cand_err|::CandidatePassPlan::ReturnDiscoveryDirectly ->
+                                            finish_discovery_only_review(
+                                                root_package_id,
+                                                pass1,
                                                 @pass1_reviews_scratch[..],
                                                 $pass1_review_count_out,
+                                                final_reviews_out,
+                                                final_review_count_out
+                                            ),
+                                        |cand_err|::CandidatePassPlan::RunBoundPass ->
+                                            run_bound_review_pass_slices(
+                                                packages,
+                                                root_idx,
                                                 root_package_id,
-                                                discovered_scratch
-                                            );
-                                            match discovered_result.status != |sb|::BIND_OK {
-                                                true ->
-                                                    make_error_outcome(
-                                                        CAND_ERR_SEMANTIC_BINDINGS,
-                                                        discovered_result.consumer,
-                                                        discovered_result.status,
-                                                        false,
-                                                        0u64,
-                                                        pass1.accounting,
-                                                        zero_acc
-                                                    ),
-                                                false -> {
-                                                    let pass_plan: |cand_err|::CandidatePassPlan = |cand_err|::select_candidate_pass_plan(discovered_result.count);
-                                                    match pass_plan {
-                                                        |cand_err|::CandidatePassPlan::ReturnDiscoveryDirectly -> {
-                                                            match copy_reviews_slice(
-                                                                    @pass1_reviews_scratch[..],
-                                                                    $pass1_review_count_out,
-                                                                    final_reviews_out,
-                                                                    final_review_count_out
-                                                                ) {
-                                                                false ->
-                                                                    make_error_outcome(
-                                                                        CAND_ERR_CAPACITY,
-                                                                        root_package_id,
-                                                                        5u8,
-                                                                        false,
-                                                                        0u64,
-                                                                        pass1.accounting,
-                                                                        zero_acc
-                                                                    ),
-                                                                true ->
-                                                                    TwoPassReviewOutcome {
-                                                                        status: CAND_OK,
-                                                                        offending_package_id: 0u32,
-                                                                        detail_code: 0u8,
-                                                                        ran_bound_pass: false,
-                                                                        discovered_binding_count: 0u64,
-                                                                        occurrence_count: pass1.occurrence_count,
-                                                                        retained_policy_canonical_total: pass1.retained_policy_canonical_total,
-                                                                        service_audit_updated_count: pass1.service_audit_updated_count,
-                                                                        discovery_accounting: pass1.accounting,
-                                                                        bound_accounting: zero_acc,
-                                                                        total_accounting: pass1.accounting
-                                                                    }
-                                                            }
-                                                        },
-                                                        |cand_err|::CandidatePassPlan::RunBoundPass -> {
-                                                            match discovered_result.count <= discovered_scratch.length {
-                                                                false ->
-                                                                    make_error_outcome(
-                                                                        CAND_ERR_CAPACITY,
-                                                                        root_package_id,
-                                                                        4u8,
-                                                                        true,
-                                                                        discovered_result.count,
-                                                                        pass1.accounting,
-                                                                        zero_acc
-                                                                    ),
-                                                                true -> {
-                                                                    let roster_slice: @[|sb|::OccurrenceRosterEntry] = @plan_roster_entries[0u64..occ_count];
-                                                                    let found_slice: @[|sb|::ConsumerScopedSemanticBindingReviewInput] = @discovered_scratch[0u64..discovered_result.count];
-                                                                    let group_result: |sb|::SemanticBindingsSliceResult = |sb|::semantic_bindings_by_consumer_into(
-                                                                        custody_entries,
-                                                                        custody_count,
-                                                                        target_profile_id,
-                                                                        has_execution_profile,
-                                                                        execution_profile_id,
-                                                                        roster_slice,
-                                                                        found_slice,
-                                                                        binding_groups_out
-                                                                    );
-                                                                    $binding_group_count_out = group_result.group_count;
-                                                                    match group_result.status != |sb|::BIND_OK {
-                                                                        true ->
-                                                                            make_error_outcome(
-                                                                                CAND_ERR_SEMANTIC_BINDINGS,
-                                                                                group_result.consumer,
-                                                                                group_result.status,
-                                                                                true,
-                                                                                discovered_result.count,
-                                                                                pass1.accounting,
-                                                                                zero_acc
-                                                                            ),
-                                                                        false -> {
-                                                                            let prior_count: u64 = match pass1.occurrence_count <= pass1_states_scratch.length {
-                                                                                true -> pass1.occurrence_count,
-                                                                                false -> pass1_states_scratch.length
-                                                                            };
-                                                                            // Pass 2: bound (`retain_source_reviews = false`, `prior = Pass 1`).
-                                                                            let pass2: RetainedPassResult = run_review_pass_slices(
-                                                                                packages,
-                                                                                root_idx,
-                                                                                custody_entries,
-                                                                                custody_count,
-                                                                                @plan_occurrences[..],
-                                                                                occ_count,
-                                                                                bound_observations,
-                                                                                true,
-                                                                                @pass1_states_scratch[..],
-                                                                                prior_count,
-                                                                                bundled_slots,
-                                                                                bundled_count,
-                                                                                has_execution_profile,
-                                                                                execution_profile_id,
-                                                                                |cand_err|::retain_source_reviews_for_pass(false),
-                                                                                pass2_reviews_scratch,
-                                                                                pass2_review_count_out,
-                                                                                pass2_states_scratch,
-                                                                                review_pos_product_scratch,
-                                                                                review_pos_build_scratch,
-                                                                                audit_summaries_scratch
-                                                                            );
-                                                                            match pass2.status != CAND_OK {
-                                                                                true ->
-                                                                                    make_error_outcome(
-                                                                                        pass2.status,
-                                                                                        pass2.offending_package_id,
-                                                                                        pass2.detail_code,
-                                                                                        true,
-                                                                                        discovered_result.count,
-                                                                                        pass1.accounting,
-                                                                                        pass2.accounting
-                                                                                    ),
-                                                                                false ->
-                                                                                    match copy_reviews_slice(
-                                                                                            @pass2_reviews_scratch[..],
-                                                                                            $pass2_review_count_out,
-                                                                                            final_reviews_out,
-                                                                                            final_review_count_out
-                                                                                        ) {
-                                                                                        false ->
-                                                                                            make_error_outcome(
-                                                                                                CAND_ERR_CAPACITY,
-                                                                                                root_package_id,
-                                                                                                5u8,
-                                                                                                true,
-                                                                                                discovered_result.count,
-                                                                                                pass1.accounting,
-                                                                                                pass2.accounting
-                                                                                            ),
-                                                                                        true ->
-                                                                                            TwoPassReviewOutcome {
-                                                                                                status: CAND_OK,
-                                                                                                offending_package_id: 0u32,
-                                                                                                detail_code: 0u8,
-                                                                                                ran_bound_pass: true,
-                                                                                                discovered_binding_count: discovered_result.count,
-                                                                                                occurrence_count: pass2.occurrence_count,
-                                                                                                retained_policy_canonical_total: pass2.retained_policy_canonical_total,
-                                                                                                service_audit_updated_count: pass2.service_audit_updated_count,
-                                                                                                discovery_accounting: pass1.accounting,
-                                                                                                bound_accounting: pass2.accounting,
-                                                                                                total_accounting: merge_accounting(
-                                                                                                    pass1.accounting,
-                                                                                                    pass2.accounting
-                                                                                                )
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                                custody_entries,
+                                                custody_count,
+                                                target_profile_id,
+                                                has_execution_profile,
+                                                execution_profile_id,
+                                                bound_observations,
+                                                bundled_slots,
+                                                bundled_count,
+                                                @plan_occurrences[..],
+                                                @plan_roster_entries[..],
+                                                occ_count,
+                                                pass1,
+                                                discovered_result.count,
+                                                @discovered_scratch[..],
+                                                binding_groups_out,
+                                                binding_group_count_out,
+                                                @pass1_states_scratch[..],
+                                                pass2_reviews_scratch,
+                                                pass2_review_count_out,
+                                                pass2_states_scratch,
+                                                final_reviews_out,
+                                                final_review_count_out,
+                                                review_pos_product_scratch,
+                                                review_pos_build_scratch,
+                                                audit_summaries_scratch
+                                            )
                                     }
                                 }
                             }
@@ -1788,6 +1806,7 @@ public machine review_resolved_packages_two_pass_slices(
                     }
                 }
             }
+        }
     }
 }
 
