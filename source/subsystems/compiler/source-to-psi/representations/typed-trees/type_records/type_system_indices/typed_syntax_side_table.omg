@@ -7968,7 +7968,19 @@ public machine closed_stored_application(
                         false -> structured_argument(resolved, pool, receiver) == receiver,
                         true -> {
                             let start: u64 = closure.checked;
-                            let result: u32 = scan_closed_argument(resolved, pool, clos_closed_mut_slice(closure), start, limit, false);
+                            let result: u32 = scan_closed_argument(
+                                resolved,
+                                pool,
+                                pool_kind_slice(pool),
+                                pool_data_a_slice(pool),
+                                pool_data_b_slice(pool),
+                                pool_data_c_slice(pool),
+                                pool_args_slice(pool),
+                                clos_closed_mut_slice(closure),
+                                start,
+                                limit,
+                                false
+                            );
                             closure.checked = limit;
                             result == receiver
                         }
@@ -7986,6 +7998,11 @@ machine closed_argument(
     boundary: bool8
 ) -> u32
     reaches |vm|::OsPageMemory {
+    let kinds: @[u8] = pool_kind_slice(pool);
+    let data_a: @[u32] = pool_data_a_slice(pool);
+    let data_b: @[u32] = pool_data_b_slice(pool);
+    let data_c: @[u32] = pool_data_c_slice(pool);
+    let args: @[u32] = pool_args_slice(pool);
     let kind: u8 = type_kind(pool, ty);
     let limit: u64 = ty as u64;
     transition {
@@ -7993,15 +8010,20 @@ machine closed_argument(
             TYPE_NONE,
         limit <= 256u64 -> {
             mutable closed_small: [bool8; 256];
-            scan_closed_argument(resolved, pool, @mutable closed_small[..], 0, limit, boundary)
+            scan_closed_argument(resolved, pool, kinds, data_a, data_b, data_c, args, @mutable closed_small[..], 0, limit, boundary)
         },
-        _ -> closed_argument_large(resolved, pool, limit, boundary)
+        _ -> closed_argument_large(resolved, pool, kinds, data_a, data_b, data_c, args, limit, boundary)
     }
 
     // Allocate only `limit` bytes instead of probing a 64 KiB `MAX_TYPES` stack buffer.
     machine closed_argument_large(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         pool: @TypePool,
+        kinds: @[u8],
+        data_a: @[u32],
+        data_b: @[u32],
+        data_c: @[u32],
+        args: @[u32],
         limit: u64,
         boundary: bool8
     ) -> u32
@@ -8012,7 +8034,7 @@ machine closed_argument(
             |dyn|::CreateOutcome::Ok { buffer } -> {
                 mutable closed: |dyn|::DynamicBuffer<bool8> = move buffer;
                 let closed_view: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable closed);
-                let result: u32 = scan_closed_argument(resolved, pool, closed_view, 0, limit, boundary);
+                let result: u32 = scan_closed_argument(resolved, pool, kinds, data_a, data_b, data_c, args, closed_view, 0, limit, boundary);
                 |dyn|::release::<bool8>(move closed);
                 result
             }
@@ -8023,6 +8045,11 @@ machine closed_argument(
 machine scan_closed_argument(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     pool: @TypePool,
+    kinds: @[u8],
+    data_a: @[u32],
+    data_b: @[u32],
+    data_c: @[u32],
+    args: @[u32],
     closed: @mutable [bool8],
     slot: u64,
     limit: u64,
@@ -8030,10 +8057,22 @@ machine scan_closed_argument(
 ) -> u32
     requires slot < limit && limit <= MAX_TYPES && limit <= closed.length
     terminates by limit - slot {
-    let kind: u8 = pool_kind_get(pool, slot);
-    let left: u64 = pool_data_a_get(pool, slot) as u64;
-    let right: u32 = pool_data_b_get(pool, slot);
-    let count: u32 = pool_data_c_get(pool, slot);
+    let kind: u8 = match slot < kinds.length {
+        true -> kinds[slot],
+        false -> 0u8
+    };
+    let left: u64 = match slot < data_a.length {
+        true -> data_a[slot] as u64,
+        false -> 0u64
+    };
+    let right: u32 = match slot < data_b.length {
+        true -> data_b[slot],
+        false -> 0u32
+    };
+    let count: u32 = match slot < data_c.length {
+        true -> data_c[slot],
+        false -> 0u32
+    };
     let child: bool8 = left > 0 && left <= slot && closed[left - 1];
     let owner: u8 = match boundary && slot + 1 == limit {
         true -> |symbols|::KIND_TRAIT,
@@ -8046,20 +8085,98 @@ machine scan_closed_argument(
         kind == TY_KIND_ARRAY -> child && (array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal),
         kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE ->
             left > 0 && left <= |symbols|::MAX_SYMBOLS && left <= (resolved.symbol_count as u64) && |symbols|::symbol_kind_get(resolved, left - 1) == owner
-                && |symbols|::type_parameters_get(resolved, left - 1).count == count && arguments(pool, @closed[..slot], right as u64, count as u64),
+                && |symbols|::type_parameters_get(resolved, left - 1).count == count && arguments(
+                args,
+                pool.args_count as u64,
+                @closed[..slot],
+                right as u64,
+                count as u64
+            ),
         _ -> kind == TY_KIND_INT || kind == TY_KIND_FLOAT || kind == TY_KIND_UNIT || kind == TY_KIND_BOOL || kind == TY_KIND_STR || kind == TY_KIND_NEVER
     };
     closed[slot] = valid;
     let target: u64 = limit - 1;
+    let target_kind: u8 = match target < kinds.length {
+        true -> kinds[target],
+        false -> 0u8
+    };
+    let target_a: u32 = match target < data_a.length {
+        true -> data_a[target],
+        false -> 0u32
+    };
+    let target_b: u32 = match target < data_b.length {
+        true -> data_b[target],
+        false -> 0u32
+    };
+    let target_c: u32 = match target < data_c.length {
+        true -> data_c[target],
+        false -> 0u32
+    };
     transition {
-        valid && same_type(pool, slot, pool_kind_get(pool, target), pool_data_a_get(pool, target), pool_data_b_get(pool, target), pool_data_c_get(pool, target)) ->
-            (slot + 1) as u32,
+        valid && same_type_slices(pool, kinds, data_a, data_b, data_c, args, slot, target_kind, target_a, target_b, target_c) -> (slot + 1) as u32,
         slot + 1 >= limit -> TYPE_NONE,
-        _ -> scan_closed_argument(resolved, pool, closed, slot + 1, limit, boundary)
+        _ -> scan_closed_argument(resolved, pool, kinds, data_a, data_b, data_c, args, closed, slot + 1, limit, boundary)
+    }
+
+    machine same_type_slices(
+        pool: @TypePool,
+        kinds: @[u8],
+        data_a: @[u32],
+        data_b: @[u32],
+        data_c: @[u32],
+        args: @[u32],
+        slot: u64,
+        kind: u8,
+        left: u32,
+        right: u32,
+        count: u32
+    ) -> bool8
+        requires slot < MAX_TYPES {
+        let s_kind: u8 = match slot < kinds.length {
+            true -> kinds[slot],
+            false -> 0u8
+        };
+        let s_a: u32 = match slot < data_a.length {
+            true -> data_a[slot],
+            false -> 0u32
+        };
+        let s_b: u32 = match slot < data_b.length {
+            true -> data_b[slot],
+            false -> 0u32
+        };
+        let s_c: u32 = match slot < data_c.length {
+            true -> data_c[slot],
+            false -> 0u32
+        };
+        transition {
+            s_kind != kind -> false,
+            kind == TY_KIND_MACHINE -> s_c == count && s_b == right && same_arguments_slices(args, pool.args_count as u64, s_a, left, right),
+            kind == TY_KIND_GENERIC_INSTANCE -> s_a == left && s_c == count && same_arguments_slices(args, pool.args_count as u64, s_b, right, count),
+            _ -> s_a == left && s_b == right && s_c == count
+        }
+    }
+
+    machine same_arguments_slices(
+        args: @[u32],
+        args_count: u64,
+        left: u32,
+        right: u32,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining {
+        let left_slot: u64 = left as u64;
+        let right_slot: u64 = right as u64;
+        transition {
+            remaining == 0u32 -> true,
+            left_slot >= args.length || left_slot >= args_count || right_slot >= args.length || right_slot >= args_count -> false,
+            args[left_slot] != args[right_slot] -> false,
+            _ -> same_arguments_slices(args, args_count, left +| 1u32, right +| 1u32, remaining - 1u32)
+        }
     }
 
     machine arguments(
-        pool: @TypePool,
+        args: @[u32],
+        args_count: u64,
         closed: @[bool8],
         index: u64,
         remaining: u64
@@ -8067,12 +8184,22 @@ machine scan_closed_argument(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            index >= pool.args.length || index >= (pool.args_count as u64) -> false,
+            index >= args.length || index >= args_count -> false,
             _ -> {
-                let id: u64 = pool_args_get(pool, index) as u64;
-                transition id > 0 && id <= closed.length && closed[id - 1] {
-                    true -> arguments(pool, closed, index + 1, remaining - 1),
-                    false -> false
+                let id: u64 = args[index] as u64;
+                transition id > 0u64 {
+                    false -> false,
+                    true -> {
+                        let slot: u64 = id - 1u64;
+                        transition slot < closed.length {
+                            false -> false,
+                            true ->
+                                match closed[slot] {
+                                    true -> arguments(args, args_count, closed, index + 1, remaining - 1),
+                                    false -> false
+                                }
+                        }
+                    }
                 }
             }
         }
@@ -8618,44 +8745,69 @@ public machine find_generic_instance(
     let count: u64 = args.length;
     transition limit <= MAX_TYPES && count <= MAX_TYPE_ARGS {
         false -> TYPE_NONE,
-        true ->
+        true -> {
+            let kinds: @[u8] = pool_kind_slice(pool);
+            let data_a: @[u32] = pool_data_a_slice(pool);
+            let data_b: @[u32] = pool_data_b_slice(pool);
+            let data_c: @[u32] = pool_data_c_slice(pool);
+            let pool_args: @[u32] = pool_args_slice(pool);
+            let args_used: u64 = pool.args_count as u64;
             match pool.indexed_count == pool.count && pool.epoch != 0u16 {
                 true -> {
+                    let hashes: @[u32] = pool_hashes_slice(pool);
+                    let buckets: @[u32] = pool_buckets_slice(pool);
                     let seed: u64 = mix_type_hash(TY_KIND_GENERIC_INSTANCE as u64);
                     let accumulator: u64 = mix_type_hash(mix_type_hash(seed ^ (owner as u64)) ^ count);
                     let full: u64 = hash_type_words(accumulator, args, 0u64);
                     let hash: u32 = ((full ^ (full >> 32u64)) & 4294967295u64) as u32;
-                    probe(pool, owner, args, hash, limit, (hash as u64) & TYPE_HASH_MASK, 0u64)
+                    probe(
+                        kinds,
+                        data_a,
+                        data_b,
+                        data_c,
+                        pool_args,
+                        hashes,
+                        buckets,
+                        pool.epoch as u32,
+                        args_used,
+                        owner,
+                        args,
+                        hash,
+                        limit,
+                        (hash as u64) & TYPE_HASH_MASK,
+                        0u64
+                    )
                 },
-                false -> scan(pool, owner, args, 0u64, limit)
+                false -> scan(kinds, data_a, data_b, data_c, pool_args, args_used, owner, args, 0u64, limit)
             }
+        }
     }
 
     machine matches_args(
-        pool: @TypePool,
+        pool_args: @[u32],
+        args_used: u64,
         start: u64,
         args: @[u32]
     ) -> bool8 {
         let count: u64 = args.length;
-        let used: u64 = pool.args_count as u64;
-        transition start <= pool.args.length && count <= pool.args.length - start && start + count <= used {
+        transition start <= pool_args.length && count <= pool_args.length - start && start + count <= args_used {
             false -> false,
-            true -> compare(pool, start, args, 0u64)
+            true -> compare(pool_args, start, args, 0u64)
         }
 
         machine compare(
-            pool: @TypePool,
+            pool_args: @[u32],
             start: u64,
             args: @[u32],
             offset: u64
         ) -> bool8
-            requires offset <= args.length && start <= pool.args.length && args.length <= pool.args.length - start
+            requires offset <= args.length && start <= pool_args.length && args.length <= pool_args.length - start
             terminates by args.length - offset {
             transition offset < args.length {
                 false -> true,
                 true ->
-                    match pool_args_get(pool, start + offset) == args[offset] {
-                        true -> compare(pool, start, args, offset + 1u64),
+                    match pool_args[start + offset] == args[offset] {
+                        true -> compare(pool_args, start, args, offset + 1u64),
                         false -> false
                     }
             }
@@ -8663,7 +8815,15 @@ public machine find_generic_instance(
     }
 
     machine probe(
-        pool: @TypePool,
+        kinds: @[u8],
+        data_a: @[u32],
+        data_b: @[u32],
+        data_c: @[u32],
+        pool_args: @[u32],
+        hashes: @[u32],
+        buckets: @[u32],
+        epoch: u32,
+        args_used: u64,
         owner: u32,
         args: @[u32],
         hash: u32,
@@ -8676,19 +8836,40 @@ public machine find_generic_instance(
         transition steps == TYPE_HASH_BUCKETS {
             true -> TYPE_NONE,
             false -> {
-                let entry: u16 = type_bucket_entry(pool, bucket);
+                let word: u32 = match bucket < buckets.length {
+                    true -> buckets[bucket],
+                    false -> 0u32
+                };
+                let entry: u16 = match (word >> 16u32) == epoch {
+                    true -> (word & 65535u32) as u16,
+                    false -> 0u16
+                };
                 transition entry == 0u16 {
                     true -> TYPE_NONE,
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
-                        transition slot < limit && pool_hashes_get(pool, slot) == hash && pool_kind_get(pool, slot) == TY_KIND_GENERIC_INSTANCE
-                                && pool_data_a_get(pool, slot) == owner && (pool_data_c_get(pool, slot) as u64) == args.length && matches_args(
-                                pool,
-                                pool_data_b_get(pool, slot) as u64,
-                                args
-                            ) {
+                        transition slot < limit && slot < hashes.length && slot < kinds.length && slot < data_a.length && slot < data_b.length
+                                && slot < data_c.length && hashes[slot] == hash && kinds[slot] == TY_KIND_GENERIC_INSTANCE && data_a[slot] == owner
+                                && (data_c[slot] as u64) == args.length && matches_args(pool_args, args_used, data_b[slot] as u64, args) {
                             true -> entry as u32,
-                            false -> probe(pool, owner, args, hash, limit, (bucket + 1u64) & TYPE_HASH_MASK, steps + 1u64)
+                            false ->
+                                probe(
+                                    kinds,
+                                    data_a,
+                                    data_b,
+                                    data_c,
+                                    pool_args,
+                                    hashes,
+                                    buckets,
+                                    epoch,
+                                    args_used,
+                                    owner,
+                                    args,
+                                    hash,
+                                    limit,
+                                    (bucket + 1u64) & TYPE_HASH_MASK,
+                                    steps + 1u64
+                                )
                         }
                     }
                 }
@@ -8697,7 +8878,12 @@ public machine find_generic_instance(
     }
 
     machine scan(
-        pool: @TypePool,
+        kinds: @[u8],
+        data_a: @[u32],
+        data_b: @[u32],
+        data_c: @[u32],
+        pool_args: @[u32],
+        args_used: u64,
         owner: u32,
         args: @[u32],
         slot: u64,
@@ -8708,10 +8894,10 @@ public machine find_generic_instance(
         transition slot < limit {
             false -> TYPE_NONE,
             true ->
-                match pool_kind_get(pool, slot) == TY_KIND_GENERIC_INSTANCE && pool_data_a_get(pool, slot) == owner && (pool_data_c_get(pool, slot) as u64) == args.length
-                        && matches_args(pool, pool_data_b_get(pool, slot) as u64, args) {
+                match slot < kinds.length && slot < data_a.length && slot < data_b.length && slot < data_c.length && kinds[slot] == TY_KIND_GENERIC_INSTANCE
+                        && data_a[slot] == owner && (data_c[slot] as u64) == args.length && matches_args(pool_args, args_used, data_b[slot] as u64, args) {
                     true -> (slot + 1u64) as u32,
-                    false -> scan(pool, owner, args, slot + 1u64, limit)
+                    false -> scan(kinds, data_a, data_b, data_c, pool_args, args_used, owner, args, slot + 1u64, limit)
                 }
         }
     }

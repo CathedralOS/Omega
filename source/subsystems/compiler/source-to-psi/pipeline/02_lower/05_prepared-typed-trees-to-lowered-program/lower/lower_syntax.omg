@@ -151,7 +151,7 @@ data LowerWorkItem [copy] {
     aux_u32: u32;
 }
 
-data LowerWorkOverflow [linear] {
+data LowerWorkOverflow {
     case Inline;
     case Spilled(buf: |dyn|::DynamicBuffer<LowerWorkItem>);
 }
@@ -186,10 +186,19 @@ machine lower_work_stack_release(
         overflow,
         len as _
     } = move stack;
-    match move overflow {
-        LowerWorkOverflow::Inline -> {},
-        LowerWorkOverflow::Spilled { buf } -> |dyn|::release::<LowerWorkItem>(move buf)
-    };
+    release_overflow(move overflow);
+
+    machine release_overflow(
+        overflow: LowerWorkOverflow
+    )
+        reaches |vm|::OsPageMemory {
+        match move overflow {
+            LowerWorkOverflow::Inline -> {},
+            LowerWorkOverflow::Spilled { buf } -> {
+                |dyn|::release::<LowerWorkItem>(move buf);
+            }
+        }
+    }
 }
 
 machine swap_work_overflow(
@@ -203,23 +212,41 @@ machine swap_work_overflow(
 }
 
 machine work_stack_get(
-    stack: @LowerWorkStack,
+    stack: @mutable LowerWorkStack,
     index: u64
-) -> LowerWorkItem {
+) -> LowerWorkItem
+    reaches |vm|::OsPageMemory {
     transition index < WORKLIST_INLINE_CAP {
         true -> stack.inline_items[index],
-        false ->
-            match @stack.overflow {
+        false -> {
+            let prev: LowerWorkOverflow = swap_work_overflow(@mutable stack.overflow, LowerWorkOverflow::Inline);
+            match move prev {
                 LowerWorkOverflow::Inline -> LowerWorkItem { .. },
                 LowerWorkOverflow::Spilled { buf } -> {
                     let off: u64 = index - WORKLIST_INLINE_CAP;
-                    let slice: @[LowerWorkItem] = |dyn|::as_slice::<LowerWorkItem>(@buf);
-                    match off < slice.length {
-                        true -> slice[off],
-                        false -> LowerWorkItem { .. }
-                    }
+                    let result: LowerWorkItem = read_overflow_item(@buf, off);
+                    let discarded: LowerWorkOverflow = swap_work_overflow(@mutable stack.overflow, LowerWorkOverflow::Spilled { buf: move buf });
+                    match move discarded {
+                        LowerWorkOverflow::Inline -> {},
+                        LowerWorkOverflow::Spilled { buf as old_buf } -> {
+                            |dyn|::release::<LowerWorkItem>(move old_buf);
+                        }
+                    };
+                    result
                 }
             }
+        }
+    }
+
+    machine read_overflow_item(
+        buf: @|dyn|::DynamicBuffer<LowerWorkItem>,
+        off: u64
+    ) -> LowerWorkItem {
+        let slice: @[LowerWorkItem] = |dyn|::as_slice::<LowerWorkItem>(buf);
+        match off < slice.length {
+            true -> slice[off],
+            false -> LowerWorkItem { .. }
+        }
     }
 }
 
@@ -239,49 +266,74 @@ machine work_stack_set(
             transition off >= 4294967294u64 {
                 true -> false,
                 false -> {
-                    let is_inline: bool8 = match @stack.overflow {
-                        LowerWorkOverflow::Inline -> true,
-                        LowerWorkOverflow::Spilled { .. } -> false
-                    };
-                    let ready: bool8 = match is_inline {
-                        false -> true,
-                        true ->
+                    let prev: LowerWorkOverflow = swap_work_overflow(@mutable stack.overflow, LowerWorkOverflow::Inline);
+                    match move prev {
+                        LowerWorkOverflow::Inline ->
                             match |dyn|::allocate_zeroed::<LowerWorkItem>(off + 1u64) {
                                 |dyn|::CreateOutcome::Failed -> false,
                                 |dyn|::CreateOutcome::Ok { buffer } -> {
-                                    let prev: LowerWorkOverflow = swap_work_overflow(@mutable stack.overflow, LowerWorkOverflow::Spilled { buf: move buffer });
-                                    match move prev {
-                                        LowerWorkOverflow::Inline -> true,
+                                    mutable buf: |dyn|::DynamicBuffer<LowerWorkItem> = move buffer;
+                                    let written: bool8 = write_overflow_item(@mutable buf, off, item);
+                                    let discarded: LowerWorkOverflow = swap_work_overflow(@mutable stack.overflow, LowerWorkOverflow::Spilled { buf: move buf });
+                                    match move discarded {
+                                        LowerWorkOverflow::Inline -> {},
                                         LowerWorkOverflow::Spilled { buf as old_buf } -> {
                                             |dyn|::release::<LowerWorkItem>(move old_buf);
-                                            true
                                         }
-                                    }
+                                    };
+                                    written
                                 }
-                            }
-                    };
-                    transition !ready {
-                        true -> false,
-                        false ->
-                            match @mutable stack.overflow {
-                                LowerWorkOverflow::Inline -> false,
-                                LowerWorkOverflow::Spilled { buf } ->
-                                    match |dyn|::ensure_len_zeroed_in_place::<LowerWorkItem>(@mutable buf, off + 1u64) {
-                                        false -> false,
-                                        true -> {
-                                            let slice: @mutable [LowerWorkItem] = |dyn|::as_mut_slice::<LowerWorkItem>(@mutable buf);
-                                            match off < slice.length {
-                                                false -> false,
-                                                true -> {
-                                                    slice[off] = item;
-                                                    true
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
+                            },
+                        LowerWorkOverflow::Spilled { buf as existing } -> {
+                            mutable buf: |dyn|::DynamicBuffer<LowerWorkItem> = move existing;
+                            let written: bool8 = grow_and_write_overflow(@mutable buf, off, item);
+                            store_overflow(stack, move buf);
+                            written
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    machine store_overflow(
+        stack: @mutable LowerWorkStack,
+        buf: |dyn|::DynamicBuffer<LowerWorkItem>
+    )
+        reaches |vm|::OsPageMemory {
+        let discarded: LowerWorkOverflow = swap_work_overflow(@mutable stack.overflow, LowerWorkOverflow::Spilled { buf: move buf });
+        match move discarded {
+            LowerWorkOverflow::Inline -> {},
+            LowerWorkOverflow::Spilled { buf as old_buf } -> {
+                |dyn|::release::<LowerWorkItem>(move old_buf);
+            }
+        }
+    }
+
+    machine grow_and_write_overflow(
+        buf: @mutable |dyn|::DynamicBuffer<LowerWorkItem>,
+        off: u64,
+        item: LowerWorkItem
+    ) -> bool8
+        requires off < 4294967294u64
+        reaches |vm|::OsPageMemory {
+        match |dyn|::ensure_len_zeroed_in_place::<LowerWorkItem>(buf, off + 1u64) {
+            false -> false,
+            true -> write_overflow_item(buf, off, item)
+        }
+    }
+
+    machine write_overflow_item(
+        buf: @mutable |dyn|::DynamicBuffer<LowerWorkItem>,
+        off: u64,
+        item: LowerWorkItem
+    ) -> bool8 {
+        let slice: @mutable [LowerWorkItem] = |dyn|::as_mut_slice::<LowerWorkItem>(buf);
+        match off < slice.length {
+            false -> false,
+            true -> {
+                slice[off] = item;
+                true
             }
         }
     }
@@ -1098,7 +1150,7 @@ machine next_work(
     stack: @mutable LowerWorkStack,
     top: u64
 ) -> LowerWorkItem {
-    let cursor: LowerWorkItem = work_stack_get(@($stack), top);
+    let cursor: LowerWorkItem = work_stack_get(stack, top);
     let index: u32 = cursor.handle.arena_index;
     match cursor.remaining > 1 && index < 4294967295 {
         true -> {

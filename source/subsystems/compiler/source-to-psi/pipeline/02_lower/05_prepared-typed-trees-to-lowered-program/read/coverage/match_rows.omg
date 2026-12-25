@@ -869,7 +869,7 @@ machine bind_guard_large(
     transition axis < matrix.axes {
         true -> {
             let guard_slice: @[|guards|::Test] = |dyn|::as_slice::<|guards|::Test>(@matrix.guards);
-            transition axis < guard_slice.length && |guards|::same(table, resolved, typed, test, guard_slice[axis]) {
+            transition axis <= 4294967294u64 && axis < guard_slice.length && |guards|::same(table, resolved, typed, test, guard_slice[axis]) {
                 true -> {
                     let refusal: u8 = |coverage|::constrain(matrix, axis as u32, 0, test.expected);
                     match refusal == 0 {

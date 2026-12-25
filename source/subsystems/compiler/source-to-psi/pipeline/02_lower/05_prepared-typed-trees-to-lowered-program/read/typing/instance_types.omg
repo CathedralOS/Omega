@@ -462,23 +462,93 @@ machine implementation_image(
     candidate: u64,
     limit: u64
 ) -> u32
-    requires source < limit && candidate <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
-    terminates by limit - candidate {
-    transition candidate < limit {
-        false -> |tside|::TYPE_NONE,
-        true -> {
-            let same: bool8 = |tside|::pool_kind_get(@typed.pool, candidate) == |tside|::pool_kind_get(@typed.pool, source) && |tside|::pool_data_a_get(
-                @typed.pool,
-                candidate
-            ) == |tside|::pool_data_a_get(@typed.pool, source) && |tside|::pool_data_c_get(@typed.pool, candidate) == |tside|::pool_data_c_get(
-                @typed.pool,
-                source
-            );
-            transition {
-                same && matching_indices(resolved, typed, prepared, spec, destination, |tside|::pool_data_b_get(@typed.pool, source) as u64, |tside|::pool_data_b_get(@typed.pool, candidate) as u64, |tside|::pool_data_c_get(@typed.pool, source) as u64) ->
-                    (candidate + 1) as u32,
-                spec == destination -> |tside|::TYPE_NONE,
-                _ -> implementation_image(resolved, typed, prepared, spec, destination, source, candidate + 1, limit)
+    requires source < limit && candidate <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS {
+    let kinds: @[u8] = |tside|::pool_kind_slice(@typed.pool);
+    let data_a: @[u32] = |tside|::pool_data_a_slice(@typed.pool);
+    let data_b: @[u32] = |tside|::pool_data_b_slice(@typed.pool);
+    let data_c: @[u32] = |tside|::pool_data_c_slice(@typed.pool);
+    let args: @[u32] = |tside|::pool_args_slice(@typed.pool);
+    let src_kind: u8 = match source < kinds.length {
+        true -> kinds[source],
+        false -> 0u8
+    };
+    let src_a: u32 = match source < data_a.length {
+        true -> data_a[source],
+        false -> 0u32
+    };
+    let src_b: u64 = match source < data_b.length {
+        true -> data_b[source] as u64,
+        false -> 0u64
+    };
+    let src_c: u32 = match source < data_c.length {
+        true -> data_c[source],
+        false -> 0u32
+    };
+    scan(resolved, typed, prepared, kinds, data_a, data_b, data_c, args, spec, destination, src_kind, src_a, src_b, src_c, candidate, limit)
+
+    machine scan(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        kinds: @[u8],
+        data_a: @[u32],
+        data_b: @[u32],
+        data_c: @[u32],
+        args: @[u32],
+        spec: u64,
+        destination: u64,
+        src_kind: u8,
+        src_a: u32,
+        src_b: u64,
+        src_c: u32,
+        candidate: u64,
+        limit: u64
+    ) -> u32
+        requires candidate <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
+        terminates by limit - candidate {
+        transition candidate < limit {
+            false -> |tside|::TYPE_NONE,
+            true -> {
+                let c_kind: u8 = match candidate < kinds.length {
+                    true -> kinds[candidate],
+                    false -> 0u8
+                };
+                let c_a: u32 = match candidate < data_a.length {
+                    true -> data_a[candidate],
+                    false -> 0u32
+                };
+                let c_c: u32 = match candidate < data_c.length {
+                    true -> data_c[candidate],
+                    false -> 0u32
+                };
+                let c_b: u64 = match candidate < data_b.length {
+                    true -> data_b[candidate] as u64,
+                    false -> 0u64
+                };
+                transition {
+                    c_kind == src_kind && c_a == src_a && c_c == src_c && matching_indices(resolved, typed, prepared, args, spec, destination, src_b, c_b, src_c as u64) ->
+                        (candidate + 1) as u32,
+                    spec == destination -> |tside|::TYPE_NONE,
+                    _ ->
+                        scan(
+                            resolved,
+                            typed,
+                            prepared,
+                            kinds,
+                            data_a,
+                            data_b,
+                            data_c,
+                            args,
+                            spec,
+                            destination,
+                            src_kind,
+                            src_a,
+                            src_b,
+                            src_c,
+                            candidate + 1,
+                            limit
+                        )
+                }
             }
         }
     }
@@ -569,6 +639,7 @@ machine matching_indices(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
+    args: @[u32],
     spec: u64,
     destination: u64,
     left: u64,
@@ -579,13 +650,12 @@ machine matching_indices(
     terminates by remaining {
     transition {
         remaining == 0 -> true,
-        left >= typed.pool.args.length || left >= typed.pool.args_count as u64 || right >= typed.pool.args.length || right >= typed.pool.args_count as u64 ->
-            false,
+        left >= args.length || left >= typed.pool.args_count as u64 || right >= args.length || right >= typed.pool.args_count as u64 -> false,
         _ -> {
-            let original: ProviderArgument = provider_argument(resolved, typed, prepared, spec, |tside|::pool_args_get(@typed.pool, left));
-            let image: ProviderArgument = provider_argument(resolved, typed, prepared, destination, |tside|::pool_args_get(@typed.pool, right));
+            let original: ProviderArgument = provider_argument(resolved, typed, prepared, spec, args[left]);
+            let image: ProviderArgument = provider_argument(resolved, typed, prepared, destination, args[right]);
             transition original.ty != |tside|::TYPE_NONE && original.ty == image.ty && original.integer == image.integer && original.value == image.value {
-                true -> matching_indices(resolved, typed, prepared, spec, destination, left + 1, right + 1, remaining - 1),
+                true -> matching_indices(resolved, typed, prepared, args, spec, destination, left + 1, right + 1, remaining - 1),
                 false -> false
             }
         }
@@ -637,6 +707,7 @@ machine compatible_erased_arg(
 
 machine compatible_erased_args(
     pool: @|tside|::TypePool,
+    args: @[u32],
     base: u64,
     mapped: @[u32],
     offset: u64
@@ -647,12 +718,8 @@ machine compatible_erased_args(
         true -> true,
         false -> {
             let slot: u64 = base +| offset;
-            transition slot < pool.args.length && slot < (pool.args_count as u64) && compatible_erased_arg(
-                    pool,
-                    |tside|::pool_args_get(pool, slot),
-                    mapped[offset]
-                ) {
-                true -> compatible_erased_args(pool, base, mapped, offset + 1u64),
+            transition slot < args.length && slot < (pool.args_count as u64) && compatible_erased_arg(pool, args[slot], mapped[offset]) {
+                true -> compatible_erased_args(pool, args, base, mapped, offset + 1u64),
                 false -> false
             }
         }
@@ -666,21 +733,37 @@ machine find_compatible_erased_instance(
     slot: u64,
     limit: u64
 ) -> u32
-    requires slot <= limit && limit <= |tside|::MAX_TYPES
-    terminates by limit - slot {
-    transition slot == limit {
-        true -> |tside|::TYPE_NONE,
-        false -> {
-            let matches: bool8 = |tside|::pool_kind_get(pool, slot) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::pool_data_a_get(pool, slot) == owner
-                && (|tside|::pool_data_c_get(pool, slot) as u64) == mapped.length && compatible_erased_args(
-                pool,
-                |tside|::pool_data_b_get(pool, slot) as u64,
-                mapped,
-                0u64
-            );
-            transition matches {
-                true -> (slot + 1u64) as u32,
-                false -> find_compatible_erased_instance(pool, owner, mapped, slot + 1u64, limit)
+    requires slot <= limit && limit <= |tside|::MAX_TYPES {
+    let kinds: @[u8] = |tside|::pool_kind_slice(pool);
+    let data_a: @[u32] = |tside|::pool_data_a_slice(pool);
+    let data_b: @[u32] = |tside|::pool_data_b_slice(pool);
+    let data_c: @[u32] = |tside|::pool_data_c_slice(pool);
+    let args: @[u32] = |tside|::pool_args_slice(pool);
+    scan(pool, kinds, data_a, data_b, data_c, args, owner, mapped, slot, limit)
+
+    machine scan(
+        pool: @|tside|::TypePool,
+        kinds: @[u8],
+        data_a: @[u32],
+        data_b: @[u32],
+        data_c: @[u32],
+        args: @[u32],
+        owner: u32,
+        mapped: @[u32],
+        slot: u64,
+        limit: u64
+    ) -> u32
+        requires slot <= limit && limit <= |tside|::MAX_TYPES
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> |tside|::TYPE_NONE,
+            false -> {
+                let matches: bool8 = slot < kinds.length && slot < data_a.length && slot < data_b.length && slot < data_c.length && kinds[slot] == |tside|::TY_KIND_GENERIC_INSTANCE
+                    && data_a[slot] == owner && (data_c[slot] as u64) == mapped.length && compatible_erased_args(pool, args, data_b[slot] as u64, mapped, 0u64);
+                transition matches {
+                    true -> (slot + 1u64) as u32,
+                    false -> scan(pool, kinds, data_a, data_b, data_c, args, owner, mapped, slot + 1u64, limit)
+                }
             }
         }
     }

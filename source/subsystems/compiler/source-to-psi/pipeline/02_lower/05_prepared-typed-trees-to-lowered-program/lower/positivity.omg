@@ -89,7 +89,8 @@ machine find_row(
 }
 
 machine arguments(
-    pool: @|types|::TypePool,
+    args: @[u32],
+    args_count: u64,
     rows: @mutable [PendingRow],
     pending: @mutable Pending,
     first: u64,
@@ -99,9 +100,9 @@ machine arguments(
     terminates by remaining {
     transition {
         remaining == 0 -> true,
-        first >= pool.args.length || first >= (pool.args_count as u64) -> false,
-        !enqueue(rows, pending, |types|::pool_args_get(pool, first), input) -> false,
-        _ -> arguments(pool, rows, pending, first + 1u64, remaining - 1u64, input)
+        first >= args.length || first >= args_count -> false,
+        !enqueue(rows, pending, args[first], input) -> false,
+        _ -> arguments(args, args_count, rows, pending, first + 1u64, remaining - 1u64, input)
     }
 }
 
@@ -130,34 +131,74 @@ machine leaf(
     }
 }
 
+machine slice_kind(
+    kinds: @[u8],
+    pool_count: u64,
+    type_id: u32
+) -> u8 {
+    transition type_id == |types|::TYPE_NONE {
+        true -> 0u8,
+        false -> {
+            let slot: u64 = (type_id - 1u32) as u64;
+            transition slot < pool_count && slot < kinds.length {
+                true -> kinds[slot],
+                false -> 0u8
+            }
+        }
+    }
+}
+
+machine slice_u32(
+    values: @[u32],
+    pool_count: u64,
+    type_id: u32
+) -> u32 {
+    transition type_id == |types|::TYPE_NONE {
+        true -> 0u32,
+        false -> {
+            let slot: u64 = (type_id - 1u32) as u64;
+            transition slot < pool_count && slot < values.length {
+                true -> values[slot],
+                false -> 0u32
+            }
+        }
+    }
+}
+
 machine visit(
-    pool: @|types|::TypePool,
+    kinds: @[u8],
+    data_a: @[u32],
+    data_b: @[u32],
+    data_c: @[u32],
+    args: @[u32],
+    pool_count: u64,
+    args_count: u64,
     rows: @mutable [PendingRow],
     pending: @mutable Pending,
     owner: u32,
     subject: u32,
     input: bool8
 ) -> u8 {
-    let kind: u8 = |types|::type_kind(pool, subject);
-    let first: u32 = |types|::type_data_a(pool, subject);
-    let second: u32 = |types|::type_data_b(pool, subject);
-    let third: u32 = |types|::type_data_c(pool, subject);
+    let kind: u8 = slice_kind(kinds, pool_count, subject);
+    let first: u32 = slice_u32(data_a, pool_count, subject);
+    let second: u32 = slice_u32(data_b, pool_count, subject);
+    let third: u32 = slice_u32(data_c, pool_count, subject);
     transition {
         input && first == owner && (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) -> |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
         _ -> {
             let valid: bool8 = match kind {
                 |types|::TY_KIND_MACHINE -> {
-                    match third != 0 && |types|::type_kind(pool, third) == |types|::TY_KIND_DATA && |types|::type_data_a(pool, third) == owner {
+                    match third != 0 && slice_kind(kinds, pool_count, third) == |types|::TY_KIND_DATA && slice_u32(data_a, pool_count, third) == owner {
                         true -> {
                             pending.recursive_result = true;
                         },
                         false -> {}
                     };
                     // A second function input cannot restore strict positivity.
-                    (third == 0 || enqueue(rows, pending, third, input)) && arguments(pool, rows, pending, first as u64, second as u64, true)
+                    (third == 0 || enqueue(rows, pending, third, input)) && arguments(args, args_count, rows, pending, first as u64, second as u64, true)
                 },
-                |types|::TY_KIND_TUPLE -> arguments(pool, rows, pending, first as u64, second as u64, input),
-                |types|::TY_KIND_GENERIC_INSTANCE -> arguments(pool, rows, pending, second as u64, third as u64, input),
+                |types|::TY_KIND_TUPLE -> arguments(args, args_count, rows, pending, first as u64, second as u64, input),
+                |types|::TY_KIND_GENERIC_INSTANCE -> arguments(args, args_count, rows, pending, second as u64, third as u64, input),
                 |types|::TY_KIND_REFERENCE -> enqueue(rows, pending, first, input),
                 |types|::TY_KIND_SLICE -> enqueue(rows, pending, first, input),
                 |types|::TY_KIND_ARRAY -> enqueue(rows, pending, first, input),
@@ -183,35 +224,55 @@ public machine occurrences(
     field_type: u32
 ) -> Occurrences
     reaches |vm|::OsPageMemory {
-    transition leaf(|types|::type_kind(pool, field_type)) {
+    let kinds: @[u8] = |types|::pool_kind_slice(pool);
+    let pool_count: u64 = pool.count as u64;
+    transition leaf(slice_kind(kinds, pool_count, field_type)) {
         true -> Occurrences { refusal: |ir|::LOWER_REFUSAL_NONE, .. },
-        false -> inspect(pool, owner, field_type)
+        false -> {
+            let data_a: @[u32] = |types|::pool_data_a_slice(pool);
+            let data_b: @[u32] = |types|::pool_data_b_slice(pool);
+            let data_c: @[u32] = |types|::pool_data_c_slice(pool);
+            let args: @[u32] = |types|::pool_args_slice(pool);
+            inspect(kinds, data_a, data_b, data_c, args, pool_count, pool.args_count as u64, owner, field_type)
+        }
     }
 }
 
 machine inspect(
-    pool: @|types|::TypePool,
+    kinds: @[u8],
+    data_a: @[u32],
+    data_b: @[u32],
+    data_c: @[u32],
+    args: @[u32],
+    pool_count: u64,
+    args_count: u64,
     owner: u32,
     field_type: u32
 ) -> Occurrences
     reaches |vm|::OsPageMemory {
     mutable rows: [PendingRow; SMALL_PENDING_ROWS];
     mutable pending: Pending;
-    let result: Occurrences = begin(pool, @mutable rows[..], @mutable pending, owner, field_type);
+    let result: Occurrences = begin(kinds, data_a, data_b, data_c, args, pool_count, args_count, @mutable rows[..], @mutable pending, owner, field_type);
     transition pending.table_full {
-        true -> inspect_all_types(pool, owner, field_type),
+        true -> inspect_all_types(kinds, data_a, data_b, data_c, args, pool_count, args_count, owner, field_type),
         false -> result
     }
 
     // Allocate exact-sized `2 * pool.count` rows (capped at `LIMIT`) instead of a 1 MiB stack frame.
     machine inspect_all_types(
-        pool: @|types|::TypePool,
+        kinds: @[u8],
+        data_a: @[u32],
+        data_b: @[u32],
+        data_c: @[u32],
+        args: @[u32],
+        pool_count: u64,
+        args_count: u64,
         owner: u32,
         field_type: u32
     ) -> Occurrences
         reaches |vm|::OsPageMemory {
-        let pool_entries: u64 = match (pool.count as u64) <= |types|::MAX_TYPES {
-            true -> pool.count as u64,
+        let pool_entries: u64 = match pool_count <= |types|::MAX_TYPES {
+            true -> pool_count,
             false -> |types|::MAX_TYPES
         };
         let row_count: u64 = match pool_entries == 0u64 {
@@ -223,7 +284,19 @@ machine inspect(
             |dyn|::CreateOutcome::Ok { buffer } -> {
                 mutable rows: |dyn|::DynamicBuffer<PendingRow> = move buffer;
                 mutable pending: Pending;
-                let outcome: Occurrences = begin(pool, |dyn|::as_mut_slice::<PendingRow>(@mutable rows), @mutable pending, owner, field_type);
+                let outcome: Occurrences = begin(
+                    kinds,
+                    data_a,
+                    data_b,
+                    data_c,
+                    args,
+                    pool_count,
+                    args_count,
+                    |dyn|::as_mut_slice::<PendingRow>(@mutable rows),
+                    @mutable pending,
+                    owner,
+                    field_type
+                );
                 |dyn|::release::<PendingRow>(move rows);
                 outcome
             }
@@ -231,7 +304,13 @@ machine inspect(
     }
 
     machine begin(
-        pool: @|types|::TypePool,
+        kinds: @[u8],
+        data_a: @[u32],
+        data_b: @[u32],
+        data_c: @[u32],
+        args: @[u32],
+        pool_count: u64,
+        args_count: u64,
         rows: @mutable [PendingRow],
         pending: @mutable Pending,
         owner: u32,
@@ -240,14 +319,20 @@ machine inspect(
         transition enqueue(rows, pending, field_type, false) {
             true -> {
                 let first: u32 = pending.last;
-                walk(pool, rows, pending, owner, first, LIMIT)
+                walk(kinds, data_a, data_b, data_c, args, pool_count, args_count, rows, pending, owner, first, LIMIT)
             },
             false -> Occurrences { refusal: |ir|::LOWER_REFUSAL_INVALID_HANDLE, .. }
         }
     }
 
     machine walk(
-        pool: @|types|::TypePool,
+        kinds: @[u8],
+        data_a: @[u32],
+        data_b: @[u32],
+        data_c: @[u32],
+        args: @[u32],
+        pool_count: u64,
+        args_count: u64,
         rows: @mutable [PendingRow],
         pending: @mutable Pending,
         owner: u32,
@@ -265,12 +350,12 @@ machine inspect(
             _ -> {
                 let role: u64 = (rows[slot].key as u64) -| 1u64;
                 let subject: u32 = (role / 2u64 + 1u64) as u32;
-                let refusal: u8 = visit(pool, rows, pending, owner, subject, role % 2u64 == 1u64);
+                let refusal: u8 = visit(kinds, data_a, data_b, data_c, args, pool_count, args_count, rows, pending, owner, subject, role % 2u64 == 1u64);
                 transition refusal == |ir|::LOWER_REFUSAL_NONE {
                     true -> {
                         // The visit may have added the next row.
                         let next: u32 = next_position(@rows[..], slot);
-                        walk(pool, rows, pending, owner, next, remaining - 1u64)
+                        walk(kinds, data_a, data_b, data_c, args, pool_count, args_count, rows, pending, owner, next, remaining - 1u64)
                     },
                     false -> Occurrences { refusal: refusal, .. }
                 }
@@ -589,15 +674,41 @@ machine field_needs_cross_check(
         owner: u32,
         field_type: u32
     ) -> bool8 {
+        let kinds: @[u8] = |types|::pool_kind_slice(pool);
+        let data_a: @[u32] = |types|::pool_data_a_slice(pool);
+        let data_b: @[u32] = |types|::pool_data_b_slice(pool);
+        let data_c: @[u32] = |types|::pool_data_c_slice(pool);
+        let args: @[u32] = |types|::pool_args_slice(pool);
         transition enqueue(rows, pending, field_type, false) {
             false -> false,
-            true -> walk_scan(resolved, pool, rows, pending, owner, pending.last, SMALL_PENDING_ROWS)
+            true ->
+                walk_scan(
+                    resolved,
+                    kinds,
+                    data_a,
+                    data_b,
+                    data_c,
+                    args,
+                    pool.count as u64,
+                    pool.args_count as u64,
+                    rows,
+                    pending,
+                    owner,
+                    pending.last,
+                    SMALL_PENDING_ROWS
+                )
         }
     }
 
     machine walk_scan(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
-        pool: @|types|::TypePool,
+        kinds: @[u8],
+        data_a: @[u32],
+        data_b: @[u32],
+        data_c: @[u32],
+        args: @[u32],
+        pool_count: u64,
+        args_count: u64,
         rows: @mutable [PendingRow],
         pending: @mutable Pending,
         owner: u32,
@@ -611,19 +722,28 @@ machine field_needs_cross_check(
             _ -> {
                 let role: u64 = (rows[slot].key as u64) -| 1u64;
                 let subject: u32 = (role / 2u64 + 1u64) as u32;
-                let kind: u8 = |types|::type_kind(pool, subject);
-                let first: u32 = |types|::type_data_a(pool, subject);
-                let second: u32 = |types|::type_data_b(pool, subject);
-                let third: u32 = |types|::type_data_c(pool, subject);
+                let kind: u8 = slice_kind(kinds, pool_count, subject);
+                let first: u32 = slice_u32(data_a, pool_count, subject);
+                let second: u32 = slice_u32(data_b, pool_count, subject);
+                let third: u32 = slice_u32(data_c, pool_count, subject);
                 transition {
                     kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_GENERIC_PARAM -> true,
                     kind == |types|::TY_KIND_DATA && first != owner && is_data_symbol(resolved, first) -> true,
                     _ -> {
                         let ok: bool8 = match kind == |types|::TY_KIND_MACHINE {
-                            true -> (third == 0 || enqueue(rows, pending, third, false)) && arguments(pool, rows, pending, first as u64, second as u64, false),
+                            true ->
+                                (third == 0 || enqueue(rows, pending, third, false)) && arguments(
+                                    args,
+                                    args_count,
+                                    rows,
+                                    pending,
+                                    first as u64,
+                                    second as u64,
+                                    false
+                                ),
                             false ->
                                 match kind == |types|::TY_KIND_TUPLE {
-                                    true -> arguments(pool, rows, pending, first as u64, second as u64, false),
+                                    true -> arguments(args, args_count, rows, pending, first as u64, second as u64, false),
                                     false ->
                                         match kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY {
                                             true -> enqueue(rows, pending, first, false),
@@ -633,7 +753,22 @@ machine field_needs_cross_check(
                         };
                         transition !ok || pending.table_full {
                             true -> pending.table_full,
-                            false -> walk_scan(resolved, pool, rows, pending, owner, rows[slot].next, remaining - 1u64)
+                            false ->
+                                walk_scan(
+                                    resolved,
+                                    kinds,
+                                    data_a,
+                                    data_b,
+                                    data_c,
+                                    args,
+                                    pool_count,
+                                    args_count,
+                                    rows,
+                                    pending,
+                                    owner,
+                                    rows[slot].next,
+                                    remaining - 1u64
+                                )
                         }
                     }
                 }
@@ -676,16 +811,45 @@ machine visit_param_polarity_field(
     field_type: u32
 ) {
     mutable pending: Pending;
+    let kinds: @[u8] = |types|::pool_kind_slice(pool);
+    let data_a: @[u32] = |types|::pool_data_a_slice(pool);
+    let data_b: @[u32] = |types|::pool_data_b_slice(pool);
+    let data_c: @[u32] = |types|::pool_data_c_slice(pool);
+    let args: @[u32] = |types|::pool_args_slice(pool);
     match enqueue(rows, @mutable pending, field_type, false) {
         false -> {
             state.full = true;
         },
-        true -> walk(resolved, pool, params, state, rows, @mutable pending, pending.last, LIMIT)
+        true ->
+            walk(
+                resolved,
+                pool,
+                kinds,
+                data_a,
+                data_b,
+                data_c,
+                args,
+                pool.count as u64,
+                pool.args_count as u64,
+                params,
+                state,
+                rows,
+                @mutable pending,
+                pending.last,
+                LIMIT
+            )
     }
 
     machine walk(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         pool: @|types|::TypePool,
+        kinds: @[u8],
+        data_a: @[u32],
+        data_b: @[u32],
+        data_c: @[u32],
+        args: @[u32],
+        pool_count: u64,
+        args_count: u64,
         params: @mutable [NonPosParamRow],
         state: @mutable GraphState,
         rows: @mutable [PendingRow],
@@ -701,13 +865,13 @@ machine visit_param_polarity_field(
                 let role: u64 = (rows[slot].key as u64) -| 1u64;
                 let subject: u32 = (role / 2u64 + 1u64) as u32;
                 let input: bool8 = role % 2u64 == 1u64;
-                let kind: u8 = |types|::type_kind(pool, subject);
-                let first: u32 = |types|::type_data_a(pool, subject);
-                let second: u32 = |types|::type_data_b(pool, subject);
-                let third: u32 = |types|::type_data_c(pool, subject);
-                step_polarity_kind(resolved, pool, params, state, rows, pending, kind, first, second, third, input);
+                let kind: u8 = slice_kind(kinds, pool_count, subject);
+                let first: u32 = slice_u32(data_a, pool_count, subject);
+                let second: u32 = slice_u32(data_b, pool_count, subject);
+                let third: u32 = slice_u32(data_c, pool_count, subject);
+                step_polarity_kind(resolved, pool, args, args_count, params, state, rows, pending, kind, first, second, third, input);
                 let next: u32 = rows[slot].next;
-                walk(resolved, pool, params, state, rows, pending, next, remaining - 1u64)
+                walk(resolved, pool, kinds, data_a, data_b, data_c, args, pool_count, args_count, params, state, rows, pending, next, remaining - 1u64)
             }
         }
     }
@@ -715,6 +879,8 @@ machine visit_param_polarity_field(
     machine step_polarity_kind(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         pool: @|types|::TypePool,
+        args: @[u32],
+        args_count: u64,
         params: @mutable [NonPosParamRow],
         state: @mutable GraphState,
         rows: @mutable [PendingRow],
@@ -728,7 +894,15 @@ machine visit_param_polarity_field(
         let is_ref_like: bool8 = kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
         match kind == |types|::TY_KIND_MACHINE {
             true -> {
-                let _ok: bool8 = (third == 0 || enqueue(rows, pending, third, input)) && arguments(pool, rows, pending, first as u64, second as u64, true);
+                let _ok: bool8 = (third == 0 || enqueue(rows, pending, third, input)) && arguments(
+                    args,
+                    args_count,
+                    rows,
+                    pending,
+                    first as u64,
+                    second as u64,
+                    true
+                );
                 match pending.table_full {
                     true -> {
                         state.full = true;
@@ -739,7 +913,7 @@ machine visit_param_polarity_field(
             false ->
                 match kind == |types|::TY_KIND_TUPLE {
                     true -> {
-                        let _ok: bool8 = arguments(pool, rows, pending, first as u64, second as u64, input);
+                        let _ok: bool8 = arguments(args, args_count, rows, pending, first as u64, second as u64, input);
                         match pending.table_full {
                             true -> {
                                 state.full = true;
@@ -857,17 +1031,51 @@ machine collect_field_edges(
     field_type: u32
 ) -> u8 {
     mutable pending: Pending;
+    let kinds: @[u8] = |types|::pool_kind_slice(pool);
+    let data_a: @[u32] = |types|::pool_data_a_slice(pool);
+    let data_b: @[u32] = |types|::pool_data_b_slice(pool);
+    let data_c: @[u32] = |types|::pool_data_c_slice(pool);
+    let args: @[u32] = |types|::pool_args_slice(pool);
     match enqueue(rows, @mutable pending, field_type, false) {
         false -> {
             state.full = true;
             |ir|::LOWER_REFUSAL_NONE
         },
-        true -> walk(resolved, pool, params, heads, edges, neg_edges, state, rows, @mutable pending, owner, field_slot, pending.last, LIMIT)
+        true ->
+            walk(
+                resolved,
+                pool,
+                kinds,
+                data_a,
+                data_b,
+                data_c,
+                args,
+                pool.count as u64,
+                pool.args_count as u64,
+                params,
+                heads,
+                edges,
+                neg_edges,
+                state,
+                rows,
+                @mutable pending,
+                owner,
+                field_slot,
+                pending.last,
+                LIMIT
+            )
     }
 
     machine walk(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         pool: @|types|::TypePool,
+        kinds: @[u8],
+        data_a: @[u32],
+        data_b: @[u32],
+        data_c: @[u32],
+        args: @[u32],
+        pool_count: u64,
+        args_count: u64,
         params: @[NonPosParamRow],
         heads: @mutable [DataHeadRow],
         edges: @mutable [DataEdgeRow],
@@ -888,10 +1096,10 @@ machine collect_field_edges(
                 let role: u64 = (rows[slot].key as u64) -| 1u64;
                 let subject: u32 = (role / 2u64 + 1u64) as u32;
                 let input: bool8 = role % 2u64 == 1u64;
-                let kind: u8 = |types|::type_kind(pool, subject);
-                let first: u32 = |types|::type_data_a(pool, subject);
-                let second: u32 = |types|::type_data_b(pool, subject);
-                let third: u32 = |types|::type_data_c(pool, subject);
+                let kind: u8 = slice_kind(kinds, pool_count, subject);
+                let first: u32 = slice_u32(data_a, pool_count, subject);
+                let second: u32 = slice_u32(data_b, pool_count, subject);
+                let third: u32 = slice_u32(data_c, pool_count, subject);
                 let edge_refusal: u8 = match (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && is_data_symbol(resolved, first) {
                     true -> record_data_edge(heads, edges, neg_edges, state, owner, first, input, field_slot),
                     false -> |ir|::LOWER_REFUSAL_NONE
@@ -899,9 +1107,30 @@ machine collect_field_edges(
                 transition edge_refusal != |ir|::LOWER_REFUSAL_NONE || state.full {
                     true -> edge_refusal,
                     false -> {
-                        step_edge_kind(pool, params, state, rows, pending, kind, first, second, third, input);
+                        step_edge_kind(pool, args, args_count, params, state, rows, pending, kind, first, second, third, input);
                         let next: u32 = rows[slot].next;
-                        walk(resolved, pool, params, heads, edges, neg_edges, state, rows, pending, owner, field_slot, next, remaining - 1u64)
+                        walk(
+                            resolved,
+                            pool,
+                            kinds,
+                            data_a,
+                            data_b,
+                            data_c,
+                            args,
+                            pool_count,
+                            args_count,
+                            params,
+                            heads,
+                            edges,
+                            neg_edges,
+                            state,
+                            rows,
+                            pending,
+                            owner,
+                            field_slot,
+                            next,
+                            remaining - 1u64
+                        )
                     }
                 }
             }
@@ -910,6 +1139,8 @@ machine collect_field_edges(
 
     machine step_edge_kind(
         pool: @|types|::TypePool,
+        args: @[u32],
+        args_count: u64,
         params: @[NonPosParamRow],
         state: @mutable GraphState,
         rows: @mutable [PendingRow],
@@ -923,7 +1154,15 @@ machine collect_field_edges(
         let is_ref_like: bool8 = kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
         match kind == |types|::TY_KIND_MACHINE {
             true -> {
-                let _ok: bool8 = (third == 0 || enqueue(rows, pending, third, input)) && arguments(pool, rows, pending, first as u64, second as u64, true);
+                let _ok: bool8 = (third == 0 || enqueue(rows, pending, third, input)) && arguments(
+                    args,
+                    args_count,
+                    rows,
+                    pending,
+                    first as u64,
+                    second as u64,
+                    true
+                );
                 match pending.table_full {
                     true -> {
                         state.full = true;
@@ -934,7 +1173,7 @@ machine collect_field_edges(
             false ->
                 match kind == |types|::TY_KIND_TUPLE {
                     true -> {
-                        let _ok: bool8 = arguments(pool, rows, pending, first as u64, second as u64, input);
+                        let _ok: bool8 = arguments(args, args_count, rows, pending, first as u64, second as u64, input);
                         match pending.table_full {
                             true -> {
                                 state.full = true;
@@ -964,7 +1203,13 @@ machine collect_field_edges(
                                             false -> {}
                                         };
                                     },
-                                    false -> {}
+                                    false ->
+                                        match kind {
+                                            0u8 | |types|::TY_KIND_UNIT | |types|::TY_KIND_BOOL | |types|::TY_KIND_NEVER | |types|::TY_KIND_STR | |types|::TY_KIND_INT | |types|::TY_KIND_FLOAT | |types|::TY_KIND_UNTYPED_INT | |types|::TY_KIND_UNTYPED_FLOAT | |types|::TY_KIND_DATA | |types|::TY_KIND_GENERIC_PARAM | |types|::TY_KIND_MATHEMATICAL_SORT | |types|::TY_KIND_MATHEMATICAL_INTEGER | |types|::TY_KIND_POLICY_INTEGER | |types|::TY_KIND_CONST_INTEGER | |types|::TY_KIND_CONST_IMPLEMENTATION | |types|::TY_KIND_INPUT_INDEX | |types|::TY_KIND_ATOMIC -> {},
+                                            _ -> {
+                                                state.full = true;
+                                            }
+                                        }
                                 }
                         }
                 }
