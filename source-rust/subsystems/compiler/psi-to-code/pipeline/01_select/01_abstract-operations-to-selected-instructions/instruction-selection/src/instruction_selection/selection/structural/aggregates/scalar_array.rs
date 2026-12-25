@@ -18,10 +18,40 @@ pub(crate) struct ByteSliceArrayAlias {
     pub(crate) base_offset: u32,  // Constant byte offset of element 0 within `sequence`.
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PackedChunkSource {
+    pub(crate) place: PlaceId,
+    pub(crate) byte_offset: u32,
+    pub(crate) deref_referent: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PackedChunkArrayCopy {
+    pub(crate) operation: OperationId,
+    pub(crate) chunk_bytes: u32,
+    pub(crate) chunk_count: u8,
+    pub(crate) use_zmm_join: bool,
+    pub(crate) chunks: [PackedChunkSource; 4],
+}
+
+pub(crate) struct PackedChunkCopyContext<'a> {
+    pub(crate) source: &'a crate::instruction_selection::native_geometry::NativeFunction<'a>,
+    pub(crate) place_aliasing: &'a PlaceAliasingFacts,
+    pub(crate) publication: Option<&'a NativeFunctionPublication>,
+    pub(crate) vector_ssa: &'a super::super::vector_ssa::VectorSsaPlan,
+    pub(crate) wide_features:
+        Option<crate::instruction_selection::selection::scalar_graph::WideFeatures<'a>>,
+    pub(crate) deployment_features: target::X86FeatureSet,
+    pub(crate) target_env: target::NativeTarget,
+    pub(crate) constraints: &'a selected_instructions::SelectedConstraintKeys,
+    pub(crate) allow_vector128_copy: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct ByteSliceArrayAliasPlan {
     aliases: Vec<ByteSliceArrayAlias>, // Sorted by `operation` for binary search during selection.
-    elidable_reads: Vec<OperationId>, // Sorted, deduped `ByteSequenceRead` ops rendered dead when their array aliases.
+    packed_chunk_copies: Vec<PackedChunkArrayCopy>, // Sorted by `operation` for binary search during selection.
+    elidable_reads: Vec<OperationId>, // Sorted, deduped scalar/byte-slice read ops rendered dead when their array aliases or copies in packed chunks.
 }
 
 const IMMUTABLE_SEQ_INLINE_BITS: usize = 256;
@@ -417,7 +447,292 @@ impl ByteSliceArrayAliasPlan {
         elidable_reads.dedup();
         Self {
             aliases,
+            packed_chunk_copies: Vec::new(),
             elidable_reads,
+        }
+    }
+
+    /// Identify 16-, 32-, or 64-byte `EstablishScalarArray` operations built
+    /// purely from contiguous constant-offset `StructuralScalarFieldRead` /
+    /// `PrimitiveScalarRead` chunks in the same block (such as SIMD `low`,
+    /// `high`, and `from_halves` constructors) so selection emits packed chunk
+    /// transfers directly and elides the dead scalar lane reads.
+    pub(crate) fn analyze_packed_chunk_copies(&mut self, ctx: PackedChunkCopyContext<'_>) {
+        if ctx.source.structural.is_none() || !ctx.allow_vector128_copy {
+            return;
+        }
+        let arch = ctx.target_env.architecture;
+        let has_128 = matches!(
+            arch,
+            target::Architecture::X86_64 | target::Architecture::Aarch64
+        ) && ctx.constraints.packed_load_128.is_some()
+            && ctx.constraints.packed_store_128.is_some();
+        let has_256 = arch == target::Architecture::X86_64
+            && ctx.constraints.packed_load_256.is_some()
+            && ctx.constraints.packed_store_256.is_some();
+        let has_512_join = has_256
+            && ctx.constraints.packed_store_512.is_some()
+            && ctx.constraints.packed_insert_high_256_of_512_reg.is_some();
+        if !has_128 && !has_256 {
+            return;
+        }
+
+        #[derive(Clone, Copy)]
+        struct BlockScalarRead {
+            value: ValueId,
+            operation: OperationId,
+            place: PlaceId,
+            byte_offset: u32,
+            byte_width: u8,
+            scalar_type: ClosedScalarType,
+            deref_referent: bool,
+        }
+
+        let base_features = ctx.deployment_features.with_implied();
+        let mut block_reads: Vec<BlockScalarRead> = Vec::new();
+        let mut matched: Vec<BlockScalarRead> = Vec::new();
+        let mut added_elidable = false;
+
+        for (block_index, block) in ctx.source.blocks.iter().enumerate() {
+            block_reads.clear();
+            let block_features = ctx
+                .wide_features
+                .map_or(base_features, |wf| wf.at(block_index))
+                .with_implied();
+            let block_has_256 = has_256 && block_features.contains(target::X86TargetFeature::Avx2);
+            let block_has_512_join =
+                has_512_join && block_features.contains(target::X86TargetFeature::Avx512f);
+
+            for row in &block.instructions {
+                if let Kind::StructuralScalarFieldRead { .. } | Kind::PrimitiveScalarRead { .. } =
+                    &row.kind
+                {
+                    let indices_empty = if let Kind::PrimitiveScalarRead { indices, .. } = &row.kind
+                    {
+                        indices.is_empty()
+                    } else {
+                        true
+                    };
+                    if !indices_empty || !row.ownership.is_empty() {
+                        continue;
+                    }
+                    let Some(def) = row.result else {
+                        continue;
+                    };
+                    let Some((read_place, byte_offset, pointer_slots)) =
+                        crate::instruction_selection::selection::primitive_local_input::read_geometry(
+                            ctx.source, row,
+                        )
+                    else {
+                        continue;
+                    };
+                    if !pointer_slots.is_empty() {
+                        continue;
+                    }
+                    if ctx.vector_ssa.spec(read_place).is_none()
+                        && ctx.place_aliasing.is_fragment_eligible(read_place)
+                        && crate::instruction_selection::selection::reference_input::root_type(
+                            ctx.source, read_place,
+                        )
+                        .and_then(|root_ty| ctx.source.geometry().shape(root_ty).ok())
+                        .is_none_or(|shape| shape.byte_size <= 16)
+                    {
+                        continue;
+                    }
+                    if ctx.vector_ssa.spec(read_place).is_none()
+                        && crate::instruction_selection::selection::reference_input::uniform_block_parameter_scalar_codec(
+                            ctx.source,
+                            read_place,
+                        )
+                        .is_some()
+                    {
+                        continue;
+                    }
+                    let Some(codec) =
+                        crate::instruction_selection::selection::primitive_local_input::read_storage_codec(
+                            ctx.source, row,
+                        )
+                    else {
+                        continue;
+                    };
+                    let Some(canonical) =
+                        runtime_abi::ScalarStorageCodec::from_scalar(def.scalar_type.as_checking())
+                    else {
+                        continue;
+                    };
+                    if codec != canonical || !matches!(codec.byte_size(), 1 | 2 | 4 | 8) {
+                        continue;
+                    }
+                    let byte_width = codec.byte_size();
+                    let deref_referent = matches!(
+                        &row.kind,
+                        Kind::StructuralScalarFieldRead { source, .. }
+                            if matches!(
+                                source.path.first(),
+                                Some(terminal_psi::StructuralPathSegment::Referent)
+                            )
+                    );
+                    block_reads.push(BlockScalarRead {
+                        value: def.value,
+                        operation: row.operation,
+                        place: read_place,
+                        byte_offset,
+                        byte_width,
+                        scalar_type: def.scalar_type,
+                        deref_referent,
+                    });
+                    continue;
+                }
+
+                if let Kind::EstablishScalarArray {
+                    result,
+                    elements,
+                    storage,
+                } = &row.kind
+                {
+                    let total_bytes = storage.shape().byte_size;
+                    if !block_reads.is_empty()
+                        && ctx.vector_ssa.spec(result.place).is_none()
+                        && result.claims.is_empty()
+                        && result.qualification_establishments.is_empty()
+                        && ctx
+                            .publication
+                            .and_then(|pub_fn| pub_fn.byte_literal(row.operation))
+                            .is_none()
+                        && self.alias(row.operation).is_none()
+                        && matches!(total_bytes, 16 | 32 | 64)
+                        && elements.len() >= 2
+                        && let Some((0, lane_width)) = storage.element_offset(0)
+                        && matches!(lane_width, 1 | 2 | 4 | 8)
+                        && u32::try_from(elements.len())
+                            .ok()
+                            .and_then(|count| count.checked_mul(u32::from(lane_width)))
+                            == Some(total_bytes)
+                        && runtime_abi::ScalarStorageCodec::from_scalar(
+                            storage.element().as_checking(),
+                        )
+                        .is_some_and(|codec| codec.byte_size() == lane_width)
+                        && (0..elements.len()).all(|ordinal| {
+                            storage.element_offset(ordinal)
+                                == Some(((ordinal as u32) * u32::from(lane_width), lane_width))
+                        })
+                    {
+                        matched.clear();
+                        let mut all_found = true;
+                        for &element in elements {
+                            if let Some(&read) = block_reads
+                                .iter()
+                                .rev()
+                                .find(|entry| entry.value == element)
+                                && read.scalar_type == storage.element()
+                                && read.byte_width == lane_width
+                                && read.place != result.place
+                            {
+                                matched.push(read);
+                            } else {
+                                all_found = false;
+                                break;
+                            }
+                        }
+                        if all_found {
+                            let mut candidate_widths = [0u32; 2];
+                            let mut candidate_len = 0usize;
+                            if block_has_256 && total_bytes >= 32 {
+                                candidate_widths[candidate_len] = 32;
+                                candidate_len += 1;
+                            }
+                            if has_128 {
+                                candidate_widths[candidate_len] = 16;
+                                candidate_len += 1;
+                            }
+                            for &chunk_bytes in &candidate_widths[..candidate_len] {
+                                let chunk_count = (total_bytes / chunk_bytes) as usize;
+                                let elems_per_chunk =
+                                    (chunk_bytes / u32::from(lane_width)) as usize;
+                                if chunk_count == 0
+                                    || chunk_count > 4
+                                    || chunk_count * elems_per_chunk != matched.len()
+                                {
+                                    continue;
+                                }
+                                let mut chunks = [PackedChunkSource {
+                                    place: result.place,
+                                    byte_offset: 0,
+                                    deref_referent: false,
+                                }; 4];
+                                let mut valid = true;
+                                for (chunk_idx, slot) in
+                                    chunks.iter_mut().take(chunk_count).enumerate()
+                                {
+                                    let slice = &matched[chunk_idx * elems_per_chunk
+                                        ..(chunk_idx + 1) * elems_per_chunk];
+                                    let first = slice[0];
+                                    if !slice.iter().enumerate().all(|(lane, read)| {
+                                        read.place == first.place
+                                            && read.deref_referent == first.deref_referent
+                                            && first
+                                                .byte_offset
+                                                .checked_add((lane as u32) * u32::from(lane_width))
+                                                == Some(read.byte_offset)
+                                    }) {
+                                        valid = false;
+                                        break;
+                                    }
+                                    if let Some(src_spec) = ctx.vector_ssa.spec(first.place)
+                                        && (src_spec.chunk_bytes != chunk_bytes
+                                            || !first
+                                                .byte_offset
+                                                .is_multiple_of(src_spec.chunk_bytes)
+                                            || first.byte_offset >= src_spec.total_bytes)
+                                    {
+                                        valid = false;
+                                        break;
+                                    }
+                                    *slot = PackedChunkSource {
+                                        place: first.place,
+                                        byte_offset: first.byte_offset,
+                                        deref_referent: first.deref_referent,
+                                    };
+                                }
+                                if valid {
+                                    let use_zmm_join = total_bytes == 64
+                                        && chunk_bytes == 32
+                                        && chunk_count == 2
+                                        && block_has_512_join;
+                                    self.packed_chunk_copies.push(PackedChunkArrayCopy {
+                                        operation: row.operation,
+                                        chunk_bytes,
+                                        chunk_count: chunk_count as u8,
+                                        use_zmm_join,
+                                        chunks,
+                                    });
+                                    self.elidable_reads
+                                        .extend(matched.iter().map(|read| read.operation));
+                                    added_elidable = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                if !instruction_preserves_scalar_reads(&row.kind) {
+                    block_reads.clear();
+                }
+            }
+        }
+
+        if !self
+            .packed_chunk_copies
+            .is_sorted_by_key(|copy| copy.operation)
+        {
+            self.packed_chunk_copies
+                .sort_unstable_by_key(|copy| copy.operation);
+        }
+        if added_elidable {
+            self.elidable_reads.sort_unstable();
+            self.elidable_reads.dedup();
         }
     }
 
@@ -430,16 +745,318 @@ impl ByteSliceArrayAliasPlan {
     }
 
     #[inline]
+    pub(crate) fn packed_chunk_copy(&self, operation: OperationId) -> Option<PackedChunkArrayCopy> {
+        self.packed_chunk_copies
+            .binary_search_by_key(&operation, |copy| copy.operation)
+            .ok()
+            .map(|copy_index| self.packed_chunk_copies[copy_index])
+    }
+
+    #[inline]
     pub(crate) fn is_aliased_array(&self, operation: OperationId) -> bool {
         self.aliases
             .binary_search_by_key(&operation, |alias_entry| alias_entry.operation)
             .is_ok()
+            || self
+                .packed_chunk_copies
+                .binary_search_by_key(&operation, |copy| copy.operation)
+                .is_ok()
     }
 
     #[inline]
     pub(crate) fn is_elidable_read(&self, operation: OperationId) -> bool {
         self.elidable_reads.binary_search(&operation).is_ok()
     }
+}
+
+/// Fail-closed predicate for instructions that cannot mutate any existing
+/// in-block scalar read source place.
+fn instruction_preserves_scalar_reads(kind: &Kind) -> bool {
+    match kind {
+        Kind::EstablishRecord { .. }
+        | Kind::EstablishReference { .. }
+        | Kind::EstablishAccessReference { .. }
+        | Kind::AccessLifecycle { .. }
+        | Kind::EstablishActivationClaim { .. }
+        | Kind::ReleaseActivationClaim { .. }
+        | Kind::SplitActivationClaim { .. }
+        | Kind::MergeActivationClaim { .. }
+        | Kind::BorrowAt { .. }
+        | Kind::UpgradeMutability { .. }
+        | Kind::EstablishZeroedStructural { .. }
+        | Kind::EstablishStructuralLocal { .. }
+        | Kind::EstablishPrimitiveLocal { .. }
+        | Kind::EstablishStructuralArray { .. }
+        | Kind::EstablishScalarArray { .. }
+        | Kind::EstablishCase { .. }
+        | Kind::EstablishElementView { .. }
+        | Kind::EstablishByteSequenceLiteral { .. }
+        | Kind::EstablishTrivialAffineLocal { .. }
+        | Kind::ElementViewFixedArray { .. }
+        | Kind::ElementViewSubslice { .. }
+        | Kind::ElementViewLength { .. }
+        | Kind::ByteSequenceSubslice { .. }
+        | Kind::ByteSequenceLength { .. }
+        | Kind::ByteSequenceRead { .. }
+        | Kind::ByteSequencePredicate { .. }
+        | Kind::ByteSequenceEqual { .. }
+        | Kind::StructuralByteSequenceFieldRead { .. }
+        | Kind::StructuralByteSequenceFieldLength { .. }
+        | Kind::StructuralCaseMembership { .. }
+        | Kind::StructuralLeafCopy { .. }
+        | Kind::StructuralScalarFieldRead { .. }
+        | Kind::PrimitiveScalarRead { .. }
+        | Kind::ElementViewRead { .. }
+        | Kind::ReleaseReference { .. }
+        | Kind::DecomposeStructuralValue { .. }
+        | Kind::ObserveStorageLocation { .. }
+        | Kind::ProgramImageAddress { .. }
+        | Kind::MachineAddress { .. }
+        | Kind::PackedIntegerUnary { .. }
+        | Kind::PackedIntegerBinary { .. }
+        | Kind::PackedIntegerTernary { .. }
+        | Kind::PackedFloatUnary { .. }
+        | Kind::PackedFloatBinary { .. }
+        | Kind::PackedFloatTernary { .. }
+        | Kind::Constant(_)
+        | Kind::BooleanNot { .. }
+        | Kind::IntegerWiden { .. }
+        | Kind::ScalarRepresentationView { .. }
+        | Kind::IntegerExactCast { .. }
+        | Kind::SaturatingBinary { .. }
+        | Kind::TrappingBinary { .. }
+        | Kind::TrappingConvert { .. }
+        | Kind::WrappingRemainder { .. }
+        | Kind::WrappingDivide { .. }
+        | Kind::WrappingAdd { .. }
+        | Kind::WrappingSubtract { .. }
+        | Kind::WrappingMultiply { .. }
+        | Kind::WrappingShiftLeft { .. }
+        | Kind::WrappingShiftRight { .. }
+        | Kind::ExactShiftLeft { .. }
+        | Kind::ExactShiftRight { .. }
+        | Kind::ExactBinary { .. }
+        | Kind::BitwiseAnd { .. }
+        | Kind::BitwiseOr { .. }
+        | Kind::BitwiseXor { .. }
+        | Kind::BitwiseNot { .. }
+        | Kind::BitOp { .. }
+        | Kind::Compare { .. }
+        | Kind::IeeeFloatCompare { .. }
+        | Kind::IeeeFloatClassify { .. }
+        | Kind::NearestIeeeFloatArithmetic { .. }
+        | Kind::FloatResultPolicy { .. } => true,
+        Kind::InstallStaticInterrupt { .. }
+        | Kind::StaticInterrupt { .. }
+        | Kind::CoreResidentStore { .. }
+        | Kind::CoreResidentLoad { .. }
+        | Kind::CoreResidentProject { .. }
+        | Kind::EstablishNativeCodeLayout { .. }
+        | Kind::ActivateTaskRegister { .. }
+        | Kind::ReloadSegmentDescriptors { .. }
+        | Kind::ReadSegmentSelector { .. }
+        | Kind::ReadTaskRegister { .. }
+        | Kind::GlobalDescriptorTable { .. }
+        | Kind::FxState { .. }
+        | Kind::RegisterAccess { .. }
+        | Kind::PortWrite { .. }
+        | Kind::AccessorScalarAccess { .. }
+        | Kind::AtomicFence { .. }
+        | Kind::SelectMachine { .. }
+        | Kind::AtomicAccess { .. }
+        | Kind::EstablishByteSequenceConcatenation { .. }
+        | Kind::PrimitiveLocalStore { .. }
+        | Kind::ByteSequenceStore { .. }
+        | Kind::StructuralByteSequenceFieldStore { .. }
+        | Kind::StructuralByteViewFieldStore { .. }
+        | Kind::StructuralByteSequenceFieldByteStore { .. }
+        | Kind::WriteOnlyPrimitiveStore { .. }
+        | Kind::HostedWriteByteI32 { .. }
+        | Kind::AlphaConsoleReadByte { .. }
+        | Kind::AlphaConsoleWriteByte { .. }
+        | Kind::StructuralScalarFieldStore { .. }
+        | Kind::StoreStructuralField { .. }
+        | Kind::ByteSequenceWrite { .. }
+        | Kind::ElementViewWrite { .. }
+        | Kind::Call(_)
+        | Kind::BoundarySettlement(_)
+        | Kind::NormalizedForeignCall(_) => false,
+    }
+}
+
+fn emit_packed_chunk_array_copy(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+    slot: selected_instructions::LocalStorageSlotId,
+    dest_place: PlaceId,
+    dest_pointer: selected_instructions::VirtualRegisterId,
+    copy: PackedChunkArrayCopy,
+) -> Result<(), SelectedInstructionError> {
+    let origin = selected_instructions::SelectedMemoryAccessOrigin::Operation(row.operation);
+    let prov = super::super::provenance_for(builder, row);
+    let (load_key, width_bits) = match copy.chunk_bytes {
+        16 => (
+            builder
+                .constraints
+                .packed_load_128
+                .ok_or_else(SelectedInstructionError::custody)?,
+            128u16,
+        ),
+        32 => (
+            builder
+                .constraints
+                .packed_load_256
+                .ok_or_else(SelectedInstructionError::custody)?,
+            256u16,
+        ),
+        _ => return Err(SelectedInstructionError::custody()),
+    };
+    let count = usize::from(copy.chunk_count);
+    let mut chunk_regs = [selected_instructions::VirtualRegisterId(0); 4];
+    for (chunk_idx, chunk) in copy.chunks.iter().take(count).enumerate() {
+        if let Some(reg) =
+            builder
+                .transport
+                .packed_vector_chunk(chunk.place, chunk.byte_offset, copy.chunk_bytes)
+        {
+            chunk_regs[chunk_idx] = reg;
+            continue;
+        }
+        let empty_slots: [target_vocabulary::TargetCasePointerSlot; 0] = [];
+        let (base_opt, _) = super::super::runtime_address::projection_origin(
+            source,
+            builder,
+            row,
+            chunk.place,
+            chunk.byte_offset,
+            &empty_slots,
+        )?;
+        let base_ptr = base_opt.ok_or_else(SelectedInstructionError::custody)?;
+        let src_ptr = if chunk.deref_referent {
+            super::super::reference::load(builder, row, chunk.place, base_ptr)?
+        } else {
+            base_ptr
+        };
+        let (input, displacement) = if super::super::admits_memory_displacement(
+            builder,
+            chunk.byte_offset,
+            copy.chunk_bytes,
+        ) {
+            (src_ptr, chunk.byte_offset)
+        } else {
+            super::super::displaced_memory_pointer(
+                builder,
+                chunk.place,
+                src_ptr,
+                chunk.byte_offset,
+                copy.chunk_bytes,
+                prov.clone(),
+            )?
+        };
+        let value =
+            super::super::vector_ssa::alloc_vector_register(builder, load_key, 1, width_bits)?;
+        super::super::runtime_address::footprint_at_origin(
+            builder,
+            origin,
+            chunk.place,
+            chunk.byte_offset,
+            copy.chunk_bytes,
+            &[],
+            super::super::runtime_address::Written::None,
+        )?;
+        let load_kind = match copy.chunk_bytes {
+            16 => selected_instructions::SelectedInstructionKind::PackedLoad128 {
+                byte_offset: displacement,
+            },
+            32 => selected_instructions::SelectedInstructionKind::PackedLoad256 {
+                byte_offset: displacement,
+            },
+            _ => return Err(SelectedInstructionError::custody()),
+        };
+        builder.emit(load_kind, load_key, &[input, value], prov.clone())?;
+        chunk_regs[chunk_idx] = value;
+    }
+
+    if copy.use_zmm_join {
+        let insert_key = builder
+            .constraints
+            .packed_insert_high_256_of_512_reg
+            .ok_or_else(SelectedInstructionError::custody)?;
+        let store_key = builder
+            .constraints
+            .packed_store_512
+            .ok_or_else(SelectedInstructionError::custody)?;
+        let wide = super::super::vector_ssa::alloc_vector_register(builder, insert_key, 2, 512)?;
+        builder.emit(
+            selected_instructions::SelectedInstructionKind::PackedInsertHigh256Of512Reg,
+            insert_key,
+            &[chunk_regs[0], chunk_regs[1], wide],
+            prov.clone(),
+        )?;
+        super::super::memory_at_origin(
+            builder,
+            origin,
+            dest_place,
+            0,
+            64,
+            selected_instructions::SelectedMemoryAccessRole::WriteLocal { slot },
+        )?;
+        builder.emit(
+            selected_instructions::SelectedInstructionKind::PackedStore512 { byte_offset: 0 },
+            store_key,
+            &[dest_pointer, wide],
+            prov,
+        )?;
+        return Ok(());
+    }
+
+    let store_key = match copy.chunk_bytes {
+        16 => builder
+            .constraints
+            .packed_store_128
+            .ok_or_else(SelectedInstructionError::custody)?,
+        32 => builder
+            .constraints
+            .packed_store_256
+            .ok_or_else(SelectedInstructionError::custody)?,
+        _ => return Err(SelectedInstructionError::custody()),
+    };
+    for (chunk_idx, &chunk_reg) in chunk_regs.iter().take(count).enumerate() {
+        let dst_offset = (chunk_idx as u32) * copy.chunk_bytes;
+        let (output, displacement) =
+            if super::super::admits_memory_displacement(builder, dst_offset, copy.chunk_bytes) {
+                (dest_pointer, dst_offset)
+            } else {
+                super::super::displaced_memory_pointer(
+                    builder,
+                    dest_place,
+                    dest_pointer,
+                    dst_offset,
+                    copy.chunk_bytes,
+                    prov.clone(),
+                )?
+            };
+        super::super::memory_at_origin(
+            builder,
+            origin,
+            dest_place,
+            dst_offset,
+            copy.chunk_bytes,
+            selected_instructions::SelectedMemoryAccessRole::WriteLocal { slot },
+        )?;
+        let store_kind = match copy.chunk_bytes {
+            16 => selected_instructions::SelectedInstructionKind::PackedStore128 {
+                byte_offset: displacement,
+            },
+            32 => selected_instructions::SelectedInstructionKind::PackedStore256 {
+                byte_offset: displacement,
+            },
+            _ => return Err(SelectedInstructionError::custody()),
+        };
+        builder.emit(store_kind, store_key, &[output, chunk_reg], prov.clone())?;
+    }
+    Ok(())
 }
 
 pub(crate) fn establish(
@@ -572,6 +1189,18 @@ pub(crate) fn establish(
         shape.alignment,
     );
     let pointer = local_storage::address(builder, row, slot, 0, shape.byte_size.max(1), true)?;
+    if let Some(copy) = builder
+        .transport
+        .byte_slice_aliases
+        .packed_chunk_copy(row.operation)
+    {
+        emit_packed_chunk_array_copy(source, row, builder, slot, established.place, pointer, copy)?;
+        builder
+            .transport
+            .pointers
+            .push((established.place, pointer));
+        return Ok(());
+    }
     if super::super::vector_ssa::emit_splat_into_stack_slot(
         builder,
         row,

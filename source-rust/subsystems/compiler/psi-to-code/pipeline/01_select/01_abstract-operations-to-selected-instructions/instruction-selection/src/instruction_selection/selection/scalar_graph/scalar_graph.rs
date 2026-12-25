@@ -313,11 +313,12 @@ pub(crate) fn select_function(
         source,
         has_non_escaping_vector_places,
     );
-    let byte_slice_aliases = structural::aggregates::scalar_array::ByteSliceArrayAliasPlan::analyze(
-        source,
-        &place_aliasing,
-        publication,
-    );
+    let mut byte_slice_aliases =
+        structural::aggregates::scalar_array::ByteSliceArrayAliasPlan::analyze(
+            source,
+            &place_aliasing,
+            publication,
+        );
     let mut escaped_address_places: Vec<semantic_vocabulary::PlaceId> = place_facts
         .iter()
         .filter(|fact| fact.escapes_address)
@@ -337,6 +338,19 @@ pub(crate) fn select_function(
         &place_aliasing,
         publication,
         &byte_slice_aliases,
+    );
+    byte_slice_aliases.analyze_packed_chunk_copies(
+        structural::aggregates::scalar_array::PackedChunkCopyContext {
+            source,
+            place_aliasing: &place_aliasing,
+            publication,
+            vector_ssa: &vector_ssa,
+            wide_features,
+            deployment_features: input.x86_deployment_features,
+            target_env: environment.target(),
+            constraints,
+            allow_vector128_copy: input.allow_vector128_copy,
+        },
     );
     let proved_ranges = &input.plan().proved_value_ranges;
     let scoped_ranges = arithmetic::scoped_ranges::ScopedValueRanges::analyze_with_scratch(
@@ -873,26 +887,44 @@ pub(crate) fn select_function(
                     .extend(operation.work.iter().copied());
                 continue;
             }
-            if let LegalizedScalarInstructionKind::ByteSequenceRead { obligation, .. } =
-                operation.kind
-                && builder
-                    .transport
-                    .byte_slice_aliases
-                    .is_elidable_read(operation.operation)
+            if builder
+                .transport
+                .byte_slice_aliases
+                .is_elidable_read(operation.operation)
                 && let Some(result) = operation.result
                 && !builder.required_values.contains(&result.value)
             {
-                builder
-                    .pending_provenance
-                    .operations
-                    .push(operation.operation);
-                builder.pending_provenance.values.push(result.value);
-                builder.pending_provenance.obligations.push(obligation);
-                builder
-                    .pending_provenance
-                    .work
-                    .extend(operation.work.iter().copied());
-                continue;
+                if let LegalizedScalarInstructionKind::ByteSequenceRead { obligation, .. } =
+                    operation.kind
+                {
+                    builder
+                        .pending_provenance
+                        .operations
+                        .push(operation.operation);
+                    builder.pending_provenance.values.push(result.value);
+                    builder.pending_provenance.obligations.push(obligation);
+                    builder
+                        .pending_provenance
+                        .work
+                        .extend(operation.work.iter().copied());
+                    continue;
+                }
+                if matches!(
+                    operation.kind,
+                    LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
+                        | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
+                ) {
+                    builder
+                        .pending_provenance
+                        .operations
+                        .push(operation.operation);
+                    builder.pending_provenance.values.push(result.value);
+                    builder
+                        .pending_provenance
+                        .work
+                        .extend(operation.work.iter().copied());
+                    continue;
+                }
             }
             if immediate_constants.is_folded_constant(operation) {
                 continue;

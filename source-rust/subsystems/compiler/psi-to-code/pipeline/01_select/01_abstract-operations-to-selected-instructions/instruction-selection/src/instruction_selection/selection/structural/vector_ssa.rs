@@ -2246,6 +2246,7 @@ impl VectorSsaPlan {
 
                 // Verify every mention of `place` across the entire function.
                 if reject_reason.is_none() {
+                    let mut staged_reads_per_chunk = [0u32; MAX_VECTOR_CHUNKS];
                     for &(_, block_u32, inst_u32) in place_aliasing.mentions_of(place) {
                         let block_index = block_u32 as usize;
                         if !block_admits_chunk(block_index, spec.chunk_bytes) {
@@ -2292,6 +2293,21 @@ impl VectorSsaPlan {
                         ) {
                             reject_reason = Some(reason);
                             break;
+                        }
+                        if let Some(chunk_index) = staged_scalar_lane_read_chunk(
+                            source,
+                            target_env,
+                            inst,
+                            place,
+                            spec,
+                            constraints,
+                        ) {
+                            staged_reads_per_chunk[chunk_index] =
+                                staged_reads_per_chunk[chunk_index].saturating_add(1);
+                            if staged_reads_per_chunk[chunk_index] > 1 {
+                                reject_reason = Some(VectorMemoryReason::UnsupportedScalarLaneRead);
+                                break;
+                            }
                         }
                     }
                 }
@@ -2396,13 +2412,14 @@ pub(super) use admission::{argument_projects_vector_chunk_bytes, argument_projec
 use admission::{
     element_view_stride, instruction_admits_vector_place, is_defining_mention,
     multi_field_vector_record_sources, ordinary_vector_leaf_copy_path, packed_op_uses_zmm,
-    projected_element_view_window, supports_broadcast_gpr, supports_materialize_zero,
-    terminator_admits_vector_place, terminator_structural_successors, vector_slice_compatible,
+    projected_element_view_window, staged_scalar_lane_read_chunk, supports_broadcast_gpr,
+    supports_materialize_zero, terminator_admits_vector_place, terminator_structural_successors,
+    vector_slice_compatible,
 };
 #[cfg(test)]
 use emission::avx2_packed_input_chunk_bytes;
 pub(crate) use emission::{
-    emit_gpr64_pair_into_packed_vectors, emit_load_into_packed_vectors,
+    alloc_vector_register, emit_gpr64_pair_into_packed_vectors, emit_load_into_packed_vectors,
     emit_splat_into_packed_vectors, emit_splat_into_stack_slot, emit_store_from_packed_vectors,
     emit_zero_into_packed_vectors, load_chunks_from_memory, vector_scalar_type,
 };
