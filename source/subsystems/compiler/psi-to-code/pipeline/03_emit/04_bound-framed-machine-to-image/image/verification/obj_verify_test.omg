@@ -247,6 +247,14 @@ public machine test_verify_elf64_valid_and_tampered_twins(
     write_u64_le(@mutable bufs.elf_buf[..], 24u64, 4260352u64); // e_entry = 0x410200
     require_true(|ov|::verify_elf64_image(@bufs.elf_buf[..]).error == |ov|::VERIFY_ERR_INVALID_ENTRY_POINT);
 
+    // RISC-V 64 (EM_RISCV = 243) verifies cleanly; unknown machine fails closed.
+    fill_minimal_elf64_x64(@mutable bufs.elf_buf[..]);
+    write_u16_le(@mutable bufs.elf_buf[..], 18u64, 243u16);
+    let rv_summary: |ov|::VerifiedImageResult = |ov|::verify_elf64_image(@bufs.elf_buf[..]);
+    require_true(rv_summary.error == |ov|::VERIFY_OK && rv_summary.architecture == |tp|::ARCH_RISCV64);
+    write_u16_le(@mutable bufs.elf_buf[..], 18u64, 999u16);
+    require_true(|ov|::verify_elf64_image(@bufs.elf_buf[..]).error == |ov|::VERIFY_ERR_UNSUPPORTED_MACHINE);
+
     // Truncated and bad-magic headers fail closed.
     require_true(|ov|::verify_binary_image(@bufs.elf_buf[0u64..3u64]).error == |ov|::VERIFY_ERR_TRUNCATED_HEADER);
     bufs.elf_buf[0u64] = 0u8;

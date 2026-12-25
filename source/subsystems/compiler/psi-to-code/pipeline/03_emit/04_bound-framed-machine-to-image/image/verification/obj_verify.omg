@@ -470,14 +470,18 @@ public machine verify_elf64_image(
                 // ELFCLASS64 = 2, ELFDATA2LSB = 1, EV_CURRENT = 1.
                 _ if bytes[4u64] != 2u8 || bytes[5u64] != 1u8 || bytes[6u64] != 1u8 -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
                 _ if e_type != 2u16 && e_type != 3u16 -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
-                _ if e_mach_r.value != 62u16 && e_mach_r.value != 183u16 -> verify_err(VERIFY_ERR_UNSUPPORTED_MACHINE),
+                _ if e_mach_r.value != 62u16 && e_mach_r.value != 183u16 && e_mach_r.value != 243u16 -> verify_err(VERIFY_ERR_UNSUPPORTED_MACHINE),
                 _ if e_ehsize < 64u64 || e_phnum == 0u64 || e_phentsize != 56u64 -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
                 _ if e_phoff > bytes.length -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
                 _ if ph_bytes > bytes.length - e_phoff -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
                 _ -> {
                     let arch: u8 = match e_mach_r.value == 62u16 {
                         true -> |tp|::ARCH_X86_64,
-                        false -> |tp|::ARCH_AARCH64
+                        false ->
+                            match e_mach_r.value == 183u16 {
+                                true -> |tp|::ARCH_AARCH64,
+                                false -> |tp|::ARCH_RISCV64
+                            }
                     };
                     let init_covered: bool8 = e_type == 3u16 && e_entry_r.value == 0u64;
                     let scan: ElfLoadScan = elf_scan_program_headers(bytes, e_phoff, e_phoff, e_phnum, e_entry_r.value, 0u64, 0u64, init_covered);

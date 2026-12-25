@@ -1,0 +1,2027 @@
+// 1:1 port of the remaining `targets/isa-riscv64/selection/structural.rs`
+// lowering helpers over flat caller-owned type/field/binding/case tables:
+// - View-descriptor identification and dereferencing
+// - Referent, array-stride, and field-offset resolution (records & sums)
+// - Canonical structural path lowering with coalesced offset flushing
+// - Record field initialization (scalar and structural fields)
+// - Cyclic-safe staged structural block-parameter binding emission
+// - Tagged and ZeroSentinel structural case dispatch with payload loads
+// - Byte-sequence data pointer lowering (BoundedOwned vs descriptor load)
+
+use encoding.omg as enc;
+use binding.omg as bnd;
+use program.omg as prog;
+use selection/float.omg as fsel;
+use selection/call.omg as csel;
+use selection/block.omg as bsel;
+use selection/structural.omg as ssel;
+
+public const RV_STRUCT_OK: u8 = 0u8;
+public const RV_STRUCT_ERR_MISSING_TYPE: u8 = 1u8;
+public const RV_STRUCT_ERR_MISSING_FIELD: u8 = 2u8;
+public const RV_STRUCT_ERR_MISSING_CASE: u8 = 3u8;
+public const RV_STRUCT_ERR_INVALID_SHAPE: u8 = 4u8;
+public const RV_STRUCT_ERR_INVALID_TAG_WIDTH: u8 = 5u8;
+public const RV_STRUCT_ERR_OVERFLOW: u8 = 6u8;
+public const RV_STRUCT_ERR_CAPACITY: u8 = 7u8;
+public const RV_STRUCT_ERR_INVALID_SEGMENT: u8 = 8u8;
+public const RV_STRUCT_ERR_INVALID_KIND: u8 = 9u8;
+
+public const TYPE_SHAPE_OPAQUE: u8 = 0u8;
+public const TYPE_SHAPE_REFERENCE: u8 = 1u8;
+public const TYPE_SHAPE_ELEMENT_VIEW: u8 = 2u8;
+public const TYPE_SHAPE_BYTE_SEQ_BORROWED_VIEW: u8 = 3u8;
+public const TYPE_SHAPE_BYTE_SEQ_BOUNDED_VIEW: u8 = 4u8;
+public const TYPE_SHAPE_BYTE_SEQ_BOUNDED_OWNED: u8 = 5u8;
+public const TYPE_SHAPE_FIXED_ARRAY: u8 = 6u8;
+public const TYPE_SHAPE_RECORD: u8 = 7u8;
+public const TYPE_SHAPE_SUM: u8 = 8u8;
+public const TYPE_SHAPE_SCALAR: u8 = 9u8;
+
+public const PLACE_KIND_OWNED: u8 = 0u8;
+public const PLACE_KIND_INDIRECT_POINTER: u8 = 1u8;
+
+public const CANON_SEG_FIELD: u8 = 0u8;
+public const CANON_SEG_CASE: u8 = 1u8;
+public const CANON_SEG_FIXED_INDEX: u8 = 2u8;
+public const CANON_SEG_REFERENT: u8 = 3u8;
+
+public const FIELD_INIT_UNINITIALIZED: u8 = 0u8;
+public const FIELD_INIT_SCALAR: u8 = 1u8;
+public const FIELD_INIT_STRUCTURAL: u8 = 2u8;
+
+public const SUM_DISC_TAGGED: u8 = 0u8;
+public const SUM_DISC_ZERO_SENTINEL: u8 = 1u8;
+
+public const BYTE_SEQ_OP_WHOLE: u8 = 0u8;
+public const BYTE_SEQ_OP_FIELD: u8 = 1u8;
+
+const I64_MAX_VAL: i64 = 9223372036854775807i64;
+const U32_MAX_U64: u64 = 4294967295u64;
+const U64_MAX_VAL: u64 = 18446744073709551615u64;
+const RV_NO_TYPE: u64 = 18446744073709551615u64;
+
+machine u64_bits_to_i64(
+    bits: u64
+) -> i64 {
+    match bits <= 9223372036854775807u64 {
+        true -> bits as i64,
+        false -> (-9223372036854775807i64 - 1i64) + ((bits - 9223372036854775808u64) as i64)
+    }
+}
+
+public data RvLocalSlotDesc [copy] {
+    place_id: u64;
+    slot_index: u64;
+    place_kind: u8;
+    has_structural_type: bool8;
+    structural_type_id: u64;
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data RvTypeDecl [copy] {
+    type_id: u64;
+    shape_kind: u8;
+    referent_or_elem_type: u64;
+    has_referent_or_elem: bool8;
+    byte_size: u32;
+    alignment: u32;
+    has_scalar_array_stride: bool8;
+    scalar_array_stride: u32;
+}
+
+public data RvFieldDecl [copy] {
+    owner_type_id: u64;
+    has_case_id: bool8;
+    case_id: u64;
+    field_id: u64;
+    identity_index: u64;
+    byte_offset: u32;
+    byte_size: u32;
+    has_structural_type: bool8;
+    field_structural_type: u64;
+    is_erased: bool8;
+}
+
+public data RvTypeResolveResult [copy] {
+    status: u8;
+    found: bool8;
+    type_id: u64;
+}
+
+public data RvStrideResult [copy] {
+    status: u8;
+    stride: u32;
+    has_element_type: bool8;
+    element_type_id: u64;
+}
+
+public data RvFieldResolveResult [copy] {
+    status: u8;
+    byte_offset: u32;
+    byte_size: u32;
+    has_structural_type: bool8;
+    field_structural_type: u64;
+}
+
+public data RvCanonicalSegment [copy] {
+    kind: u8;
+    target_id: u64;
+}
+
+public data RvPathEmitResult [copy] {
+    status: u8;
+    emitted_count: u64;
+    has_current_type: bool8;
+    current_type_id: u64;
+}
+
+public data RvFieldInitializer [copy] {
+    field_id: u64;
+    value_kind: u8;
+    scalar_value_id: u64;
+    scalar_kind: u8;
+    scalar_bits: u16;
+    source_place_id: u64;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data RvStructuralBindingDesc [copy] {
+    parameter_place_id: u64;
+    argument_place_id: u64;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data RvStagedBindingRecord [copy] {
+    dst_slot_index: u64;
+    dst_place_kind: u8;
+    temp_slot_index: u64;
+    byte_size: u32;
+}
+
+public data RvCasePayloadDesc [copy] {
+    parameter_value_id: u64;
+    field_byte_offset: u32;
+    scalar_kind: u8;
+    scalar_bits: u16;
+    is_signed: bool8;
+}
+
+public data RvCaseArmDesc [copy] {
+    case_tag: u64;
+    target_block_id: u64;
+    payload_start: u64;
+    payload_len: u64;
+    binding_start: u64;
+    binding_len: u64;
+}
+
+public data RvSumCaseSpec [copy] {
+    machine_id: i64;
+    source_place_id: u64;
+    path_start: u64;
+    path_len: u64;
+    byte_offset: u32;
+    base_slot_index: u64;
+    tag_byte_offset: u32;
+    tag_byte_size: u32;
+    discriminant_kind: u8;
+    label_base: u64;
+}
+
+public data RvEmitCountResult [copy] {
+    status: u8;
+    emitted_count: u64;
+}
+
+public data RvByteSeqOperand [copy] {
+    kind: u8;
+    source_place_id: u64;
+    path_start: u64;
+    path_len: u64;
+    field_id: u64;
+    length_value_id: u64;
+}
+
+public data RvByteSeqPtrResult [copy] {
+    status: u8;
+    emitted_count: u64;
+    length_value_id: u64;
+}
+
+machine fixed_int_reg(
+    register: u8
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: register
+    }
+}
+
+machine value_reg(
+    value_id: u64
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec { value_id: value_id, kind: |bnd|::REG_VALUE, reg_num: 0u8 }
+}
+
+machine param_reg(
+    value_id: u64
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec {
+        value_id: value_id,
+        kind: |bsel|::REG_PARAMETER,
+        reg_num: 0u8
+    }
+}
+
+machine make_inst(
+    operation: u8,
+    dest: |bnd|::RvRegSpec,
+    left: |bnd|::RvRegSpec,
+    right: |bnd|::RvRegSpec,
+    imm: i64,
+    slot_index: u64,
+    aux0: u8,
+    aux1: u8
+) -> |bnd|::RvSelectedInst {
+    |bnd|::RvSelectedInst {
+        imm: imm,
+        slot_index: slot_index,
+        dest: dest,
+        left: left,
+        right: right,
+        third: fixed_int_reg(|enc|::RV_ZERO),
+        op: operation,
+        aux0: aux0,
+        aux1: aux1,
+        aux2: 0u8
+    }
+}
+
+machine push_inst(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    inst: |bnd|::RvSelectedInst
+) -> RvEmitCountResult
+    requires count <= out.length
+    ensures result.emitted_count <= out.length {
+    transition count < out.length {
+        true -> {
+            out[count] = inst;
+            RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: count + 1u64 }
+        },
+        false -> RvEmitCountResult { status: RV_STRUCT_ERR_CAPACITY, emitted_count: count }
+    }
+}
+
+machine find_type_index(
+    types: @[RvTypeDecl],
+    type_id: u64,
+    index: u64
+) -> u64
+    requires index <= types.length
+    terminates by types.length - index {
+    transition index < types.length {
+        false -> types.length,
+        true -> {
+            transition types[index].type_id == type_id {
+                true -> index,
+                false -> find_type_index(types, type_id, index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_slot_index(
+    slots: @[RvLocalSlotDesc],
+    place_id: u64,
+    index: u64
+) -> u64
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
+        false -> slots.length,
+        true -> {
+            transition slots[index].place_id == place_id {
+                true -> index,
+                false -> find_slot_index(slots, place_id, index + 1u64)
+            }
+        }
+    }
+}
+
+machine shape_is_view_descriptor(
+    shape_kind: u8
+) -> bool8 {
+    shape_kind == TYPE_SHAPE_ELEMENT_VIEW || shape_kind == TYPE_SHAPE_BYTE_SEQ_BORROWED_VIEW || shape_kind == TYPE_SHAPE_BYTE_SEQ_BOUNDED_VIEW
+}
+
+// 1:1 port of `Selector::is_view_descriptor_type`.
+public machine rv_is_view_descriptor_type(
+    types: @[RvTypeDecl],
+    type_id: u64
+) -> bool8 {
+    let idx: u64 = find_type_index(types, type_id, 0u64);
+    match idx < types.length {
+        false -> false,
+        true -> shape_is_view_descriptor(types[idx].shape_kind)
+    }
+}
+
+// 1:1 port of `Selector::is_view_or_byte_sequence_place`.
+public machine rv_is_view_or_byte_sequence_place(
+    types: @[RvTypeDecl],
+    slot: RvLocalSlotDesc
+) -> bool8 {
+    match slot.has_structural_type {
+        false -> false,
+        true -> rv_is_view_descriptor_type(types, slot.structural_type_id)
+    }
+}
+
+// 1:1 port of `Selector::deref_if_view_descriptor`.
+public machine rv_deref_if_view_descriptor_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    types: @[RvTypeDecl],
+    type_id: u64,
+    addr: |bnd|::RvRegSpec
+) -> RvEmitCountResult
+    requires count <= out.length
+    ensures result.emitted_count <= out.length {
+    match rv_is_view_descriptor_type(types, type_id) {
+        false -> RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: count },
+        true -> push_inst(out, count, make_inst(|bnd|::OP_LOAD, addr, addr, fixed_int_reg(|enc|::RV_ZERO), 0i64, 0u64, |enc|::ACCESS_DOUBLE, 0u8))
+    }
+}
+
+// 1:1 port of `Selector::address_of_place`.
+public machine rv_select_address_of_place_desc_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    slot: RvLocalSlotDesc,
+    destination: |bnd|::RvRegSpec
+) -> RvEmitCountResult
+    requires count <= out.length
+    ensures result.emitted_count <= out.length {
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    match slot.place_kind == PLACE_KIND_OWNED {
+        true -> push_inst(out, count, make_inst(|bnd|::OP_ADDRESS_LOCAL, destination, zero, zero, 0i64, slot.slot_index, 0u8, 0u8)),
+        false ->
+            match slot.place_kind == PLACE_KIND_INDIRECT_POINTER {
+                true -> push_inst(out, count, make_inst(|bnd|::OP_LOAD_LOCAL, destination, zero, zero, 0i64, slot.slot_index, 0u8, 0u8)),
+                false -> RvEmitCountResult { status: RV_STRUCT_ERR_INVALID_KIND, emitted_count: count }
+            }
+    }
+}
+
+// 1:1 port of `Selector::resolve_referent_type`.
+public machine rv_resolve_referent_type(
+    types: @[RvTypeDecl],
+    type_id: u64
+) -> RvTypeResolveResult {
+    let idx: u64 = find_type_index(types, type_id, 0u64);
+    match idx < types.length {
+        false -> RvTypeResolveResult {
+                status: RV_STRUCT_ERR_MISSING_TYPE,
+                found: false,
+                type_id: RV_NO_TYPE
+            },
+        true -> {
+            let decl: RvTypeDecl = types[idx];
+            match (decl.shape_kind == TYPE_SHAPE_REFERENCE || decl.shape_kind == TYPE_SHAPE_ELEMENT_VIEW) && decl.has_referent_or_elem {
+                true -> RvTypeResolveResult {
+                        status: RV_STRUCT_OK,
+                        found: true,
+                        type_id: decl.referent_or_elem_type
+                    },
+                false -> RvTypeResolveResult { status: RV_STRUCT_OK, found: false, type_id: RV_NO_TYPE }
+            }
+        }
+    }
+}
+
+machine aligned_stride_u32(
+    byte_size: u32,
+    alignment: u32
+) -> u32 {
+    let eff_align: u64 = match alignment > 0u32 {
+        true -> alignment as u64,
+        false -> 1u64
+    };
+    let size_u64: u64 = byte_size as u64;
+    let rem: u64 = size_u64 % eff_align;
+    let padded: u64 = match rem == 0u64 {
+        true -> size_u64,
+        false ->
+            match eff_align - rem <= U32_MAX_U64 - size_u64 {
+                true -> size_u64 + (eff_align - rem),
+                false -> U32_MAX_U64
+            }
+    };
+    padded as u32
+}
+
+// 1:1 port of `Selector::resolve_array_stride_and_element`.
+public machine rv_resolve_array_stride_and_element(
+    types: @[RvTypeDecl],
+    type_id: u64
+) -> RvStrideResult {
+    let idx: u64 = find_type_index(types, type_id, 0u64);
+    transition idx >= types.length {
+        true -> RvStrideResult {
+                status: RV_STRUCT_ERR_MISSING_TYPE,
+                stride: 0u32,
+                has_element_type: false,
+                element_type_id: RV_NO_TYPE
+            },
+        false -> resolve_array_decl(types, types[idx])
+    }
+
+    machine resolve_array_decl(
+        types: @[RvTypeDecl],
+        decl: RvTypeDecl
+    ) -> RvStrideResult {
+        let is_byte_seq: bool8 = decl.shape_kind == TYPE_SHAPE_BYTE_SEQ_BORROWED_VIEW || decl.shape_kind == TYPE_SHAPE_BYTE_SEQ_BOUNDED_VIEW || decl.shape_kind == TYPE_SHAPE_BYTE_SEQ_BOUNDED_OWNED;
+        transition decl.has_scalar_array_stride {
+            true -> RvStrideResult {
+                    status: RV_STRUCT_OK,
+                    stride: decl.scalar_array_stride,
+                    has_element_type: false,
+                    element_type_id: RV_NO_TYPE
+                },
+            false -> resolve_array_non_scalar(types, decl, is_byte_seq)
+        }
+    }
+
+    machine resolve_array_non_scalar(
+        types: @[RvTypeDecl],
+        decl: RvTypeDecl,
+        is_byte_seq: bool8
+    ) -> RvStrideResult {
+        transition is_byte_seq {
+            true -> RvStrideResult {
+                    status: RV_STRUCT_OK,
+                    stride: 1u32,
+                    has_element_type: false,
+                    element_type_id: RV_NO_TYPE
+                },
+            false -> {
+                let is_indexed: bool8 = (decl.shape_kind == TYPE_SHAPE_FIXED_ARRAY || decl.shape_kind == TYPE_SHAPE_ELEMENT_VIEW) && decl.has_referent_or_elem;
+                transition !is_indexed {
+                    true -> RvStrideResult {
+                            status: RV_STRUCT_ERR_INVALID_SHAPE,
+                            stride: 0u32,
+                            has_element_type: false,
+                            element_type_id: RV_NO_TYPE
+                        },
+                    false -> {
+                        let elem_idx: u64 = find_type_index(types, decl.referent_or_elem_type, 0u64);
+                        transition elem_idx >= types.length {
+                            true -> RvStrideResult {
+                                    status: RV_STRUCT_ERR_MISSING_TYPE,
+                                    stride: 0u32,
+                                    has_element_type: false,
+                                    element_type_id: RV_NO_TYPE
+                                },
+                            false -> {
+                                let elem: RvTypeDecl = types[elem_idx];
+                                RvStrideResult {
+                                    status: RV_STRUCT_OK,
+                                    stride: aligned_stride_u32(elem.byte_size, elem.alignment),
+                                    has_element_type: true,
+                                    element_type_id: elem.type_id
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_field_loop(
+    fields: @[RvFieldDecl],
+    owner_type_id: u64,
+    has_case_id: bool8,
+    case_id: u64,
+    match_by_identity: bool8,
+    target_key: u64,
+    index: u64
+) -> RvFieldResolveResult
+    requires index <= fields.length
+    terminates by fields.length - index {
+    transition index < fields.length {
+        false ->
+            RvFieldResolveResult {
+                status: RV_STRUCT_ERR_MISSING_FIELD,
+                byte_offset: 0u32,
+                byte_size: 0u32,
+                has_structural_type: false,
+                field_structural_type: RV_NO_TYPE
+            },
+        true -> {
+            let member: RvFieldDecl = fields[index];
+            let case_ok: bool8 = match has_case_id {
+                true -> !member.has_case_id || member.case_id == case_id,
+                false -> !member.has_case_id
+            };
+            let key_ok: bool8 = match match_by_identity {
+                true -> member.identity_index == target_key,
+                false -> member.field_id == target_key
+            };
+            match !member.is_erased && member.owner_type_id == owner_type_id && case_ok && key_ok {
+                true ->
+                    RvFieldResolveResult {
+                        status: RV_STRUCT_OK,
+                        byte_offset: member.byte_offset,
+                        byte_size: member.byte_size,
+                        has_structural_type: member.has_structural_type,
+                        field_structural_type: member.field_structural_type
+                    },
+                false -> find_field_loop(fields, owner_type_id, has_case_id, case_id, match_by_identity, target_key, index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `Selector::resolve_field_offset_and_type`.
+public machine rv_resolve_field_offset_and_type(
+    types: @[RvTypeDecl],
+    fields: @[RvFieldDecl],
+    owner_type_id: u64,
+    has_case_id: bool8,
+    case_id: u64,
+    field_id: u64
+) -> RvFieldResolveResult {
+    let type_idx: u64 = find_type_index(types, owner_type_id, 0u64);
+    match type_idx < types.length {
+        false ->
+            RvFieldResolveResult {
+                status: RV_STRUCT_ERR_MISSING_TYPE,
+                byte_offset: 0u32,
+                byte_size: 0u32,
+                has_structural_type: false,
+                field_structural_type: RV_NO_TYPE
+            },
+        true -> {
+            let shape: u8 = types[type_idx].shape_kind;
+            match shape == TYPE_SHAPE_RECORD || shape == TYPE_SHAPE_SUM {
+                false ->
+                    RvFieldResolveResult {
+                        status: RV_STRUCT_ERR_INVALID_SHAPE,
+                        byte_offset: 0u32,
+                        byte_size: 0u32,
+                        has_structural_type: false,
+                        field_structural_type: RV_NO_TYPE
+                    },
+                true -> find_field_loop(fields, owner_type_id, has_case_id, case_id, false, field_id, 0u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `Selector::resolve_field_by_identity`.
+public machine rv_resolve_field_by_identity(
+    types: @[RvTypeDecl],
+    fields: @[RvFieldDecl],
+    owner_type_id: u64,
+    has_case_id: bool8,
+    case_id: u64,
+    identity_index: u64
+) -> RvFieldResolveResult {
+    let type_idx: u64 = find_type_index(types, owner_type_id, 0u64);
+    match type_idx < types.length {
+        false ->
+            RvFieldResolveResult {
+                status: RV_STRUCT_ERR_MISSING_TYPE,
+                byte_offset: 0u32,
+                byte_size: 0u32,
+                has_structural_type: false,
+                field_structural_type: RV_NO_TYPE
+            },
+        true -> {
+            let shape: u8 = types[type_idx].shape_kind;
+            match shape == TYPE_SHAPE_RECORD || shape == TYPE_SHAPE_SUM {
+                false ->
+                    RvFieldResolveResult {
+                        status: RV_STRUCT_ERR_INVALID_SHAPE,
+                        byte_offset: 0u32,
+                        byte_size: 0u32,
+                        has_structural_type: false,
+                        field_structural_type: RV_NO_TYPE
+                    },
+                true -> find_field_loop(fields, owner_type_id, has_case_id, case_id, true, identity_index, 0u64)
+            }
+        }
+    }
+}
+
+machine flush_pending_offset(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    destination: |bnd|::RvRegSpec,
+    pending_offset: i64
+) -> RvEmitCountResult
+    requires count <= out.length
+    ensures result.emitted_count <= out.length {
+    transition pending_offset == 0i64 {
+        true -> RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: count },
+        false -> push_inst(out, count, make_inst(|bnd|::OP_ADD_IMM, destination, destination, fixed_int_reg(|enc|::RV_ZERO), pending_offset, 0u64, 0u8, 0u8))
+    }
+}
+
+// 1:1 port of `Selector::address_of_canonical_path` with coalesced
+// `pending_offset` flushing on signed overflow or referent dereference.
+public machine rv_select_canonical_path_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    slots: @[RvLocalSlotDesc],
+    types: @[RvTypeDecl],
+    fields: @[RvFieldDecl],
+    place_id: u64,
+    segments: @[RvCanonicalSegment],
+    destination: |bnd|::RvRegSpec
+) -> RvPathEmitResult
+    requires count <= out.length
+    ensures result.emitted_count <= out.length {
+    let slot_idx: u64 = find_slot_index(slots, place_id, 0u64);
+    transition slot_idx < slots.length {
+        false -> RvPathEmitResult {
+                status: RV_STRUCT_ERR_MISSING_TYPE,
+                emitted_count: count,
+                has_current_type: false,
+                current_type_id: RV_NO_TYPE
+            },
+        true -> {
+            let slot: RvLocalSlotDesc = slots[slot_idx];
+            let base_res: RvEmitCountResult = rv_select_address_of_place_desc_into(out, count, slot, destination);
+            transition base_res.status != RV_STRUCT_OK {
+                true ->
+                    RvPathEmitResult {
+                        status: base_res.status,
+                        emitted_count: base_res.emitted_count,
+                        has_current_type: false,
+                        current_type_id: RV_NO_TYPE
+                    },
+                false ->
+                    walk_segments(
+                        out,
+                        base_res.emitted_count,
+                        types,
+                        fields,
+                        segments,
+                        0u64,
+                        destination,
+                        slot.has_structural_type,
+                        slot.structural_type_id,
+                        false,
+                        0u64,
+                        0i64
+                    )
+            }
+        }
+    }
+
+    machine step_field_segment(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        types: @[RvTypeDecl],
+        fields: @[RvFieldDecl],
+        segments: @[RvCanonicalSegment],
+        seg_index: u64,
+        destination: |bnd|::RvRegSpec,
+        has_type: bool8,
+        cur_type: u64,
+        has_case: bool8,
+        cur_case: u64,
+        pending_offset: i64,
+        field_id: u64
+    ) -> RvPathEmitResult
+        requires cur_count <= out.length && seg_index < segments.length
+        ensures result.emitted_count <= out.length {
+        transition !has_type {
+            true -> RvPathEmitResult {
+                    status: RV_STRUCT_ERR_MISSING_TYPE,
+                    emitted_count: cur_count,
+                    has_current_type: false,
+                    current_type_id: RV_NO_TYPE
+                },
+            false -> {
+                let field_res: RvFieldResolveResult = rv_resolve_field_offset_and_type(types, fields, cur_type, has_case, cur_case, field_id);
+                transition field_res.status != RV_STRUCT_OK {
+                    true -> RvPathEmitResult {
+                            status: field_res.status,
+                            emitted_count: cur_count,
+                            has_current_type: false,
+                            current_type_id: RV_NO_TYPE
+                        },
+                    false -> {
+                        let delta: i64 = field_res.byte_offset as i64;
+                        let fits: bool8 = pending_offset <= I64_MAX_VAL - delta;
+                        let next_res: RvEmitCountResult = match fits {
+                            true -> RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: cur_count },
+                            false -> flush_pending_offset(out, cur_count, destination, pending_offset)
+                        };
+                        let next_pending: i64 = match fits {
+                            true -> pending_offset + delta,
+                            false -> delta
+                        };
+                        transition next_res.status != RV_STRUCT_OK {
+                            true ->
+                                RvPathEmitResult {
+                                    status: next_res.status,
+                                    emitted_count: next_res.emitted_count,
+                                    has_current_type: false,
+                                    current_type_id: RV_NO_TYPE
+                                },
+                            false ->
+                                walk_segments(
+                                    out,
+                                    next_res.emitted_count,
+                                    types,
+                                    fields,
+                                    segments,
+                                    seg_index + 1u64,
+                                    destination,
+                                    field_res.has_structural_type,
+                                    field_res.field_structural_type,
+                                    false,
+                                    0u64,
+                                    next_pending
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_index_segment(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        types: @[RvTypeDecl],
+        fields: @[RvFieldDecl],
+        segments: @[RvCanonicalSegment],
+        seg_index: u64,
+        destination: |bnd|::RvRegSpec,
+        has_type: bool8,
+        cur_type: u64,
+        pending_offset: i64,
+        fixed_index: u64
+    ) -> RvPathEmitResult
+        requires cur_count <= out.length && seg_index < segments.length
+        ensures result.emitted_count <= out.length {
+        transition !has_type {
+            true -> RvPathEmitResult {
+                    status: RV_STRUCT_ERR_MISSING_TYPE,
+                    emitted_count: cur_count,
+                    has_current_type: false,
+                    current_type_id: RV_NO_TYPE
+                },
+            false -> {
+                let stride_res: RvStrideResult = rv_resolve_array_stride_and_element(types, cur_type);
+                transition stride_res.status != RV_STRUCT_OK {
+                    true -> RvPathEmitResult {
+                            status: stride_res.status,
+                            emitted_count: cur_count,
+                            has_current_type: false,
+                            current_type_id: RV_NO_TYPE
+                        },
+                    false -> {
+                        let stride_u64: u64 = stride_res.stride as u64;
+                        let mul_ok: bool8 = stride_u64 == 0u64 || fixed_index <= (I64_MAX_VAL as u64) / stride_u64;
+                        let prod_u64: u64 = fixed_index *% stride_u64;
+                        transition !mul_ok || prod_u64 >(I64_MAX_VAL as u64) {
+                            true ->
+                                RvPathEmitResult {
+                                    status: RV_STRUCT_ERR_OVERFLOW,
+                                    emitted_count: cur_count,
+                                    has_current_type: false,
+                                    current_type_id: RV_NO_TYPE
+                                },
+                            false -> {
+                                let byte_off: i64 = prod_u64 as i64;
+                                let fits: bool8 = pending_offset >= 0i64 && pending_offset <= I64_MAX_VAL - byte_off;
+                                let next_res: RvEmitCountResult = match fits {
+                                    true -> RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: cur_count },
+                                    false -> flush_pending_offset(out, cur_count, destination, pending_offset)
+                                };
+                                let next_pending: i64 = match fits {
+                                    true -> pending_offset +% byte_off,
+                                    false -> byte_off
+                                };
+                                transition next_res.status != RV_STRUCT_OK {
+                                    true ->
+                                        RvPathEmitResult {
+                                            status: next_res.status,
+                                            emitted_count: next_res.emitted_count,
+                                            has_current_type: false,
+                                            current_type_id: RV_NO_TYPE
+                                        },
+                                    false ->
+                                        walk_segments(
+                                            out,
+                                            next_res.emitted_count,
+                                            types,
+                                            fields,
+                                            segments,
+                                            seg_index + 1u64,
+                                            destination,
+                                            stride_res.has_element_type,
+                                            stride_res.element_type_id,
+                                            false,
+                                            0u64,
+                                            next_pending
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_referent_segment(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        types: @[RvTypeDecl],
+        fields: @[RvFieldDecl],
+        segments: @[RvCanonicalSegment],
+        seg_index: u64,
+        destination: |bnd|::RvRegSpec,
+        has_type: bool8,
+        cur_type: u64,
+        pending_offset: i64
+    ) -> RvPathEmitResult
+        requires cur_count <= out.length && seg_index < segments.length
+        ensures result.emitted_count <= out.length {
+        let flushed: RvEmitCountResult = flush_pending_offset(out, cur_count, destination, pending_offset);
+        transition flushed.status != RV_STRUCT_OK {
+            true -> RvPathEmitResult {
+                    status: flushed.status,
+                    emitted_count: flushed.emitted_count,
+                    has_current_type: false,
+                    current_type_id: RV_NO_TYPE
+                },
+            false -> {
+                let loaded: RvEmitCountResult = push_inst(
+                    out,
+                    flushed.emitted_count,
+                    make_inst(|bnd|::OP_LOAD, destination, destination, fixed_int_reg(|enc|::RV_ZERO), 0i64, 0u64, |enc|::ACCESS_DOUBLE, 0u8)
+                );
+                transition loaded.status != RV_STRUCT_OK {
+                    true ->
+                        RvPathEmitResult {
+                            status: loaded.status,
+                            emitted_count: loaded.emitted_count,
+                            has_current_type: false,
+                            current_type_id: RV_NO_TYPE
+                        },
+                    false -> {
+                        let ref_res: RvTypeResolveResult = match has_type {
+                            true -> rv_resolve_referent_type(types, cur_type),
+                            false -> RvTypeResolveResult { status: RV_STRUCT_OK, found: false, type_id: RV_NO_TYPE }
+                        };
+                        walk_segments(
+                            out,
+                            loaded.emitted_count,
+                            types,
+                            fields,
+                            segments,
+                            seg_index + 1u64,
+                            destination,
+                            ref_res.found,
+                            ref_res.type_id,
+                            false,
+                            0u64,
+                            0i64
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_segments(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        types: @[RvTypeDecl],
+        fields: @[RvFieldDecl],
+        segments: @[RvCanonicalSegment],
+        seg_index: u64,
+        destination: |bnd|::RvRegSpec,
+        has_type: bool8,
+        cur_type: u64,
+        has_case: bool8,
+        cur_case: u64,
+        pending_offset: i64
+    ) -> RvPathEmitResult
+        requires cur_count <= out.length && seg_index <= segments.length
+        ensures result.emitted_count <= out.length
+        terminates by segments.length - seg_index {
+        transition seg_index < segments.length {
+            false -> {
+                let flushed: RvEmitCountResult = flush_pending_offset(out, cur_count, destination, pending_offset);
+                RvPathEmitResult {
+                    status: flushed.status,
+                    emitted_count: flushed.emitted_count,
+                    has_current_type: has_type,
+                    current_type_id: cur_type
+                }
+            },
+            true -> {
+                let seg: RvCanonicalSegment = segments[seg_index];
+                match seg.kind {
+                    0u8 ->
+                        step_field_segment(
+                            out,
+                            cur_count,
+                            types,
+                            fields,
+                            segments,
+                            seg_index,
+                            destination,
+                            has_type,
+                            cur_type,
+                            has_case,
+                            cur_case,
+                            pending_offset,
+                            seg.target_id
+                        ),
+                    1u8 ->
+                        walk_segments(
+                            out,
+                            cur_count,
+                            types,
+                            fields,
+                            segments,
+                            seg_index + 1u64,
+                            destination,
+                            has_type,
+                            cur_type,
+                            true,
+                            seg.target_id,
+                            pending_offset
+                        ),
+                    2u8 ->
+                        step_index_segment(out, cur_count, types, fields, segments, seg_index, destination, has_type, cur_type, pending_offset, seg.target_id),
+                    3u8 -> step_referent_segment(out, cur_count, types, fields, segments, seg_index, destination, has_type, cur_type, pending_offset),
+                    _ ->
+                        RvPathEmitResult {
+                            status: RV_STRUCT_ERR_INVALID_SEGMENT,
+                            emitted_count: cur_count,
+                            has_current_type: false,
+                            current_type_id: RV_NO_TYPE
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `Selector::init_record_fields`.
+public machine rv_select_init_record_fields_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    slots: @[RvLocalSlotDesc],
+    types: @[RvTypeDecl],
+    fields: @[RvFieldDecl],
+    segments_pool: @[RvCanonicalSegment],
+    dest_addr: |bnd|::RvRegSpec,
+    owner_type_id: u64,
+    has_case_id: bool8,
+    case_id: u64,
+    initializers: @[RvFieldInitializer],
+    label_base: u64
+) -> RvEmitCountResult
+    requires count <= out.length
+    ensures result.emitted_count <= out.length {
+    init_loop(out, count, slots, types, fields, segments_pool, dest_addr, owner_type_id, has_case_id, case_id, initializers, 0u64, label_base)
+
+    machine emit_structural_field_init(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        slots: @[RvLocalSlotDesc],
+        types: @[RvTypeDecl],
+        fields: @[RvFieldDecl],
+        segments_pool: @[RvCanonicalSegment],
+        dest_addr: |bnd|::RvRegSpec,
+        owner_type_id: u64,
+        has_case_id: bool8,
+        case_id: u64,
+        initializers: @[RvFieldInitializer],
+        index: u64,
+        cur_label: u64,
+        init: RvFieldInitializer,
+        field_res: RvFieldResolveResult
+    ) -> RvEmitCountResult
+        requires cur_count <= out.length && index < initializers.length
+        ensures result.emitted_count <= out.length {
+        transition init.path_start > segments_pool.length || init.path_len > segments_pool.length - init.path_start {
+            true -> RvEmitCountResult { status: RV_STRUCT_ERR_CAPACITY, emitted_count: cur_count },
+            false -> {
+                transition field_res.byte_size == 0u32 {
+                    true ->
+                        init_loop(
+                            out,
+                            cur_count,
+                            slots,
+                            types,
+                            fields,
+                            segments_pool,
+                            dest_addr,
+                            owner_type_id,
+                            has_case_id,
+                            case_id,
+                            initializers,
+                            index + 1u64,
+                            cur_label
+                        ),
+                    false -> {
+                        let aux2: |bnd|::RvRegSpec = fixed_int_reg(|ssel|::RV_SELECT_AUX2);
+                        let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+                        let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+                        let r_dst: RvEmitCountResult = push_inst(
+                            out,
+                            cur_count,
+                            make_inst(|bnd|::OP_ADD_IMM, aux2, dest_addr, zero, field_res.byte_offset as i64, 0u64, 0u8, 0u8)
+                        );
+                        transition r_dst.status != RV_STRUCT_OK {
+                            true -> r_dst,
+                            false -> {
+                                let path_slice: @[RvCanonicalSegment] = @segments_pool[init.path_start..init.path_start + init.path_len];
+                                let r_src: RvPathEmitResult = rv_select_canonical_path_into(
+                                    out,
+                                    r_dst.emitted_count,
+                                    slots,
+                                    types,
+                                    fields,
+                                    init.source_place_id,
+                                    path_slice,
+                                    second
+                                );
+                                transition r_src.status != RV_STRUCT_OK {
+                                    true -> RvEmitCountResult { status: r_src.status, emitted_count: r_src.emitted_count },
+                                    false -> {
+                                        let safe_label: u64 = match cur_label <= U64_MAX_VAL - 16u64 {
+                                            true -> cur_label,
+                                            false -> 0u64
+                                        };
+                                        let next_c: u64 = |ssel|::rv_select_copy_bytes_into(
+                                            out,
+                                            r_src.emitted_count,
+                                            aux2,
+                                            second,
+                                            field_res.byte_size,
+                                            safe_label
+                                        );
+                                        init_loop(
+                                            out,
+                                            next_c,
+                                            slots,
+                                            types,
+                                            fields,
+                                            segments_pool,
+                                            dest_addr,
+                                            owner_type_id,
+                                            has_case_id,
+                                            case_id,
+                                            initializers,
+                                            index + 1u64,
+                                            safe_label + 4u64
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_loop(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        slots: @[RvLocalSlotDesc],
+        types: @[RvTypeDecl],
+        fields: @[RvFieldDecl],
+        segments_pool: @[RvCanonicalSegment],
+        dest_addr: |bnd|::RvRegSpec,
+        owner_type_id: u64,
+        has_case_id: bool8,
+        case_id: u64,
+        initializers: @[RvFieldInitializer],
+        index: u64,
+        cur_label: u64
+    ) -> RvEmitCountResult
+        requires cur_count <= out.length && index <= initializers.length
+        ensures result.emitted_count <= out.length
+        terminates by initializers.length - index {
+        transition index < initializers.length {
+            false -> RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: cur_count },
+            true -> {
+                let init: RvFieldInitializer = initializers[index];
+                let field_res: RvFieldResolveResult = rv_resolve_field_offset_and_type(types, fields, owner_type_id, has_case_id, case_id, init.field_id);
+                transition field_res.status != RV_STRUCT_OK {
+                    true -> RvEmitCountResult { status: field_res.status, emitted_count: cur_count },
+                    false -> {
+                        match init.value_kind {
+                            0u8 ->
+                                init_loop(
+                                    out,
+                                    cur_count,
+                                    slots,
+                                    types,
+                                    fields,
+                                    segments_pool,
+                                    dest_addr,
+                                    owner_type_id,
+                                    has_case_id,
+                                    case_id,
+                                    initializers,
+                                    index + 1u64,
+                                    cur_label
+                                ),
+                            1u8 -> {
+                                let next_c: u64 = |ssel|::rv_select_store_scalar_to_addr_into(
+                                    out,
+                                    cur_count,
+                                    dest_addr,
+                                    field_res.byte_offset as i64,
+                                    value_reg(init.scalar_value_id),
+                                    init.scalar_kind,
+                                    init.scalar_bits
+                                );
+                                init_loop(
+                                    out,
+                                    next_c,
+                                    slots,
+                                    types,
+                                    fields,
+                                    segments_pool,
+                                    dest_addr,
+                                    owner_type_id,
+                                    has_case_id,
+                                    case_id,
+                                    initializers,
+                                    index + 1u64,
+                                    cur_label
+                                )
+                            },
+                            2u8 ->
+                                emit_structural_field_init(
+                                    out,
+                                    cur_count,
+                                    slots,
+                                    types,
+                                    fields,
+                                    segments_pool,
+                                    dest_addr,
+                                    owner_type_id,
+                                    has_case_id,
+                                    case_id,
+                                    initializers,
+                                    index,
+                                    cur_label,
+                                    init,
+                                    field_res
+                                ),
+                            _ -> RvEmitCountResult { status: RV_STRUCT_ERR_INVALID_KIND, emitted_count: cur_count }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `Selector::apply_structural_bindings`: stages every binding into
+// caller-provided temp slots first so cyclic/permuted block edges are safe.
+public machine rv_select_apply_structural_bindings_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    slots: @[RvLocalSlotDesc],
+    types: @[RvTypeDecl],
+    fields: @[RvFieldDecl],
+    segments_pool: @[RvCanonicalSegment],
+    bindings: @[RvStructuralBindingDesc],
+    temp_slot_base: u64,
+    staged: @mutable [RvStagedBindingRecord],
+    label_base: u64
+) -> RvEmitCountResult
+    requires count <= out.length
+    ensures result.emitted_count <= out.length {
+    transition bindings.length == 0u64 {
+        true -> RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: count },
+        false -> {
+            transition bindings.length > staged.length {
+                true -> RvEmitCountResult { status: RV_STRUCT_ERR_CAPACITY, emitted_count: count },
+                false -> {
+                    let stage_res: RvEmitCountResult = stage_all(
+                        out,
+                        count,
+                        slots,
+                        types,
+                        fields,
+                        segments_pool,
+                        bindings,
+                        temp_slot_base,
+                        staged,
+                        0u64,
+                        label_base
+                    );
+                    transition stage_res.status != RV_STRUCT_OK {
+                        true -> stage_res,
+                        false -> commit_all(out, stage_res.emitted_count, staged, bindings.length, 0u64, label_base)
+                    }
+                }
+            }
+        }
+    }
+
+    machine stage_one_binding(
+        out: @mutable [|bnd|::RvSelectedInst],
+        src_count: u64,
+        dst_slot: RvLocalSlotDesc,
+        temp_slot: u64,
+        staged: @mutable [RvStagedBindingRecord],
+        index: u64,
+        cur_label: u64
+    ) -> RvEmitCountResult
+        requires src_count <= out.length && index < staged.length
+        ensures result.emitted_count <= out.length {
+        let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+        let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+        let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+        match dst_slot.place_kind {
+            1u8 -> {
+                let st: RvEmitCountResult = push_inst(out, src_count, make_inst(|bnd|::OP_STORE_LOCAL, zero, zero, second, 0i64, temp_slot, 0u8, 0u8));
+                transition st.status != RV_STRUCT_OK {
+                    true -> st,
+                    false -> {
+                        staged[index] = RvStagedBindingRecord {
+                            dst_slot_index: dst_slot.slot_index,
+                            dst_place_kind: PLACE_KIND_INDIRECT_POINTER,
+                            temp_slot_index: temp_slot,
+                            byte_size: 8u32
+                        };
+                        st
+                    }
+                }
+            },
+            0u8 -> {
+                let addr_res: RvEmitCountResult = push_inst(out, src_count, make_inst(|bnd|::OP_ADDRESS_LOCAL, temp_reg, zero, zero, 0i64, temp_slot, 0u8, 0u8));
+                transition addr_res.status != RV_STRUCT_OK {
+                    true -> addr_res,
+                    false -> {
+                        let safe_label: u64 = match cur_label <= U64_MAX_VAL - 16u64 {
+                            true -> cur_label,
+                            false -> 0u64
+                        };
+                        let next_c: u64 = |ssel|::rv_select_copy_bytes_into(out, addr_res.emitted_count, temp_reg, second, dst_slot.byte_size, safe_label);
+                        staged[index] = RvStagedBindingRecord {
+                            dst_slot_index: dst_slot.slot_index,
+                            dst_place_kind: PLACE_KIND_OWNED,
+                            temp_slot_index: temp_slot,
+                            byte_size: dst_slot.byte_size
+                        };
+                        RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: next_c }
+                    }
+                }
+            },
+            _ -> RvEmitCountResult { status: RV_STRUCT_ERR_INVALID_KIND, emitted_count: src_count }
+        }
+    }
+
+    machine stage_all(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        slots: @[RvLocalSlotDesc],
+        types: @[RvTypeDecl],
+        fields: @[RvFieldDecl],
+        segments_pool: @[RvCanonicalSegment],
+        bindings: @[RvStructuralBindingDesc],
+        temp_slot_base: u64,
+        staged: @mutable [RvStagedBindingRecord],
+        index: u64,
+        cur_label: u64
+    ) -> RvEmitCountResult
+        requires cur_count <= out.length && bindings.length <= staged.length && index <= bindings.length
+        ensures result.emitted_count <= out.length
+        terminates by bindings.length - index {
+        transition index < bindings.length {
+            false -> RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: cur_count },
+            true -> {
+                let binding: RvStructuralBindingDesc = bindings[index];
+                let dst_idx: u64 = find_slot_index(slots, binding.parameter_place_id, 0u64);
+                transition dst_idx >= slots.length || binding.path_start > segments_pool.length || binding.path_len > segments_pool.length - binding.path_start
+                        || index > U64_MAX_VAL - temp_slot_base {
+                    true -> RvEmitCountResult { status: RV_STRUCT_ERR_MISSING_TYPE, emitted_count: cur_count },
+                    false -> {
+                        let dst_slot: RvLocalSlotDesc = slots[dst_idx];
+                        let temp_slot: u64 = temp_slot_base + index;
+                        let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+                        let path_slice: @[RvCanonicalSegment] = @segments_pool[binding.path_start..binding.path_start + binding.path_len];
+                        let src_res: RvPathEmitResult = rv_select_canonical_path_into(
+                            out,
+                            cur_count,
+                            slots,
+                            types,
+                            fields,
+                            binding.argument_place_id,
+                            path_slice,
+                            second
+                        );
+                        transition src_res.status != RV_STRUCT_OK {
+                            true -> RvEmitCountResult { status: src_res.status, emitted_count: src_res.emitted_count },
+                            false -> {
+                                let step: RvEmitCountResult = stage_one_binding(out, src_res.emitted_count, dst_slot, temp_slot, staged, index, cur_label);
+                                let next_label: u64 = match cur_label <= U64_MAX_VAL - 16u64 {
+                                    true -> cur_label + 4u64,
+                                    false -> 4u64
+                                };
+                                transition step.status != RV_STRUCT_OK {
+                                    true -> step,
+                                    false ->
+                                        stage_all(
+                                            out,
+                                            step.emitted_count,
+                                            slots,
+                                            types,
+                                            fields,
+                                            segments_pool,
+                                            bindings,
+                                            temp_slot_base,
+                                            staged,
+                                            index + 1u64,
+                                            next_label
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine commit_all(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        staged: @[RvStagedBindingRecord],
+        active: u64,
+        index: u64,
+        cur_label: u64
+    ) -> RvEmitCountResult
+        requires cur_count <= out.length && active <= staged.length && index <= active
+        ensures result.emitted_count <= out.length
+        terminates by active - index {
+        transition index < active {
+            false -> RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: cur_count },
+            true -> {
+                let rec: RvStagedBindingRecord = staged[index];
+                let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+                let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+                let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+                match rec.dst_place_kind == PLACE_KIND_INDIRECT_POINTER {
+                    true -> {
+                        let r1: RvEmitCountResult = push_inst(
+                            out,
+                            cur_count,
+                            make_inst(|bnd|::OP_LOAD_LOCAL, temp_reg, zero, zero, 0i64, rec.temp_slot_index, 0u8, 0u8)
+                        );
+                        transition r1.status != RV_STRUCT_OK {
+                            true -> r1,
+                            false -> {
+                                let r2: RvEmitCountResult = push_inst(
+                                    out,
+                                    r1.emitted_count,
+                                    make_inst(|bnd|::OP_STORE_LOCAL, zero, zero, temp_reg, 0i64, rec.dst_slot_index, 0u8, 0u8)
+                                );
+                                transition r2.status != RV_STRUCT_OK {
+                                    true -> r2,
+                                    false -> commit_all(out, r2.emitted_count, staged, active, index + 1u64, cur_label)
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        let r1: RvEmitCountResult = push_inst(
+                            out,
+                            cur_count,
+                            make_inst(|bnd|::OP_ADDRESS_LOCAL, second, zero, zero, 0i64, rec.temp_slot_index, 0u8, 0u8)
+                        );
+                        transition r1.status != RV_STRUCT_OK {
+                            true -> r1,
+                            false -> {
+                                let r2: RvEmitCountResult = push_inst(
+                                    out,
+                                    r1.emitted_count,
+                                    make_inst(|bnd|::OP_ADDRESS_LOCAL, temp_reg, zero, zero, 0i64, rec.dst_slot_index, 0u8, 0u8)
+                                );
+                                transition r2.status != RV_STRUCT_OK {
+                                    true -> r2,
+                                    false -> {
+                                        let safe_label: u64 = match cur_label <= U64_MAX_VAL - 16u64 {
+                                            true -> cur_label,
+                                            false -> 0u64
+                                        };
+                                        let next_c: u64 = |ssel|::rv_select_copy_bytes_into(out, r2.emitted_count, temp_reg, second, rec.byte_size, safe_label);
+                                        commit_all(out, next_c, staged, active, index + 1u64, safe_label + 4u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `Selector::structural_case`: emits tag load, discriminant branch
+// chain (Tagged and ZeroSentinel), payload loads, staged structural bindings,
+// target jumps, and closing Trap.
+public machine rv_select_structural_case_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    slots: @[RvLocalSlotDesc],
+    types: @[RvTypeDecl],
+    fields: @[RvFieldDecl],
+    segments_pool: @[RvCanonicalSegment],
+    payloads: @[RvCasePayloadDesc],
+    bindings: @[RvStructuralBindingDesc],
+    cases: @[RvCaseArmDesc],
+    spec: RvSumCaseSpec,
+    temp_slot_base: u64,
+    staged: @mutable [RvStagedBindingRecord]
+) -> RvEmitCountResult
+    requires count <= out.length
+    ensures result.emitted_count <= out.length {
+    let tag_access: u8 = |ssel|::rv_tag_access_for_bytes(spec.tag_byte_size);
+    let disc_ok: bool8 = spec.discriminant_kind == SUM_DISC_TAGGED || spec.discriminant_kind == SUM_DISC_ZERO_SENTINEL;
+    let path_ok: bool8 = spec.path_start <= segments_pool.length && spec.path_len <= segments_pool.length - spec.path_start;
+    match tag_access == |ssel|::ACCESS_INVALID {
+        true -> RvEmitCountResult {
+                status: RV_STRUCT_ERR_INVALID_TAG_WIDTH,
+                emitted_count: count
+            },
+        false ->
+            match !disc_ok {
+                true -> RvEmitCountResult { status: RV_STRUCT_ERR_INVALID_KIND, emitted_count: count },
+                false ->
+                    match !path_ok {
+                        true -> RvEmitCountResult { status: RV_STRUCT_ERR_CAPACITY, emitted_count: count },
+                        false ->
+                            emit_case_base_and_arms(
+                                out,
+                                count,
+                                slots,
+                                types,
+                                fields,
+                                segments_pool,
+                                payloads,
+                                bindings,
+                                cases,
+                                spec,
+                                tag_access,
+                                temp_slot_base,
+                                staged
+                            )
+                    }
+            }
+    }
+
+    machine emit_case_base_and_arms(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        slots: @[RvLocalSlotDesc],
+        types: @[RvTypeDecl],
+        fields: @[RvFieldDecl],
+        segments_pool: @[RvCanonicalSegment],
+        payloads: @[RvCasePayloadDesc],
+        bindings: @[RvStructuralBindingDesc],
+        cases: @[RvCaseArmDesc],
+        spec: RvSumCaseSpec,
+        tag_access: u8,
+        temp_slot_base: u64,
+        staged: @mutable [RvStagedBindingRecord]
+    ) -> RvEmitCountResult
+        requires cur_count <= out.length && spec.path_start <= segments_pool.length && spec.path_len <= segments_pool.length - spec.path_start
+        ensures result.emitted_count <= out.length {
+        let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+        let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+        let path_slice: @[RvCanonicalSegment] = @segments_pool[spec.path_start..spec.path_start + spec.path_len];
+        let addr_res: RvPathEmitResult = rv_select_canonical_path_into(out, cur_count, slots, types, fields, spec.source_place_id, path_slice, second);
+        transition addr_res.status != RV_STRUCT_OK {
+            true -> RvEmitCountResult {
+                    status: addr_res.status,
+                    emitted_count: addr_res.emitted_count
+                },
+            false -> {
+                let off_res: RvEmitCountResult = match spec.byte_offset == 0u32 {
+                    true -> RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: addr_res.emitted_count },
+                    false -> push_inst(out, addr_res.emitted_count, make_inst(|bnd|::OP_ADD_IMM, second, second, zero, spec.byte_offset as i64, 0u64, 0u8, 0u8))
+                };
+                transition off_res.status != RV_STRUCT_OK {
+                    true -> off_res,
+                    false -> {
+                        let st_res: RvEmitCountResult = push_inst(
+                            out,
+                            off_res.emitted_count,
+                            make_inst(|bnd|::OP_STORE_LOCAL, zero, zero, second, 0i64, spec.base_slot_index, 0u8, 0u8)
+                        );
+                        transition st_res.status != RV_STRUCT_OK {
+                            true -> st_res,
+                            false -> {
+                                let arm_res: RvEmitCountResult = emit_cases_loop(
+                                    out,
+                                    st_res.emitted_count,
+                                    slots,
+                                    types,
+                                    fields,
+                                    segments_pool,
+                                    payloads,
+                                    bindings,
+                                    cases,
+                                    spec,
+                                    tag_access,
+                                    temp_slot_base,
+                                    staged,
+                                    0u64,
+                                    spec.label_base
+                                );
+                                transition arm_res.status != RV_STRUCT_OK {
+                                    true -> arm_res,
+                                    false -> push_inst(out, arm_res.emitted_count, make_inst(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_payloads(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        base_slot_index: u64,
+        payloads: @[RvCasePayloadDesc],
+        start: u64,
+        end: u64
+    ) -> RvEmitCountResult
+        requires cur_count <= out.length && start <= end && end <= payloads.length
+        ensures result.emitted_count <= out.length
+        terminates by end - start {
+        transition start < end {
+            false -> RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: cur_count },
+            true -> {
+                let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+                let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+                let ld: RvEmitCountResult = push_inst(out, cur_count, make_inst(|bnd|::OP_LOAD_LOCAL, second, zero, zero, 0i64, base_slot_index, 0u8, 0u8));
+                transition ld.status != RV_STRUCT_OK {
+                    true -> ld,
+                    false -> {
+                        let pl: RvCasePayloadDesc = payloads[start];
+                        let next_c: u64 = |ssel|::rv_select_load_scalar_from_addr_into(
+                            out,
+                            ld.emitted_count,
+                            param_reg(pl.parameter_value_id),
+                            second,
+                            pl.field_byte_offset as i64,
+                            pl.scalar_kind,
+                            pl.scalar_bits,
+                            pl.is_signed
+                        );
+                        emit_payloads(out, next_c, base_slot_index, payloads, start + 1u64, end)
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_case_branch(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        discriminant_kind: u8,
+        case_tag: u64,
+        next_label: u64
+    ) -> RvEmitCountResult
+        requires cur_count <= out.length
+        ensures result.emitted_count <= out.length {
+        let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+        let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+        let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+        match discriminant_kind {
+            0u8 ->
+                match case_tag == 0u64 {
+                    true -> push_inst(out, cur_count, make_inst(|fsel|::OP_BRANCH, zero, temp, zero, 0i64, next_label, |enc|::COND_NE, |prog|::LABEL_LOCAL)),
+                    false -> {
+                        let rc: RvEmitCountResult = push_inst(
+                            out,
+                            cur_count,
+                            make_inst(|bnd|::OP_CONSTANT, third, zero, zero, u64_bits_to_i64(case_tag), 0u64, 0u8, 0u8)
+                        );
+                        match rc.status == RV_STRUCT_OK {
+                            false -> rc,
+                            true ->
+                                push_inst(
+                                    out,
+                                    rc.emitted_count,
+                                    make_inst(|fsel|::OP_BRANCH, zero, temp, third, 0i64, next_label, |enc|::COND_NE, |prog|::LABEL_LOCAL)
+                                )
+                        }
+                    }
+                },
+            1u8 ->
+                match case_tag == 0u64 {
+                    true -> push_inst(out, cur_count, make_inst(|fsel|::OP_BRANCH, zero, temp, zero, 0i64, next_label, |enc|::COND_NE, |prog|::LABEL_LOCAL)),
+                    false -> push_inst(out, cur_count, make_inst(|fsel|::OP_BRANCH, zero, temp, zero, 0i64, next_label, |enc|::COND_EQ, |prog|::LABEL_LOCAL))
+                },
+            _ -> RvEmitCountResult { status: RV_STRUCT_ERR_INVALID_KIND, emitted_count: cur_count }
+        }
+    }
+
+    machine emit_case_arm_body(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        slots: @[RvLocalSlotDesc],
+        types: @[RvTypeDecl],
+        fields: @[RvFieldDecl],
+        segments_pool: @[RvCanonicalSegment],
+        payloads: @[RvCasePayloadDesc],
+        bindings: @[RvStructuralBindingDesc],
+        spec: RvSumCaseSpec,
+        arm: RvCaseArmDesc,
+        temp_slot_base: u64,
+        staged: @mutable [RvStagedBindingRecord],
+        next_label: u64,
+        safe_after_label: u64
+    ) -> RvEmitCountResult
+        requires cur_count <= out.length
+        ensures result.emitted_count <= out.length {
+        let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+        transition arm.payload_start > payloads.length || arm.payload_len > payloads.length - arm.payload_start || arm.binding_start > bindings.length
+                || arm.binding_len > bindings.length - arm.binding_start {
+            true -> RvEmitCountResult { status: RV_STRUCT_ERR_CAPACITY, emitted_count: cur_count },
+            false -> {
+                let pl_res: RvEmitCountResult = emit_payloads(
+                    out,
+                    cur_count,
+                    spec.base_slot_index,
+                    payloads,
+                    arm.payload_start,
+                    arm.payload_start + arm.payload_len
+                );
+                transition pl_res.status != RV_STRUCT_OK {
+                    true -> pl_res,
+                    false -> {
+                        let bind_slice: @[RvStructuralBindingDesc] = @bindings[arm.binding_start..arm.binding_start + arm.binding_len];
+                        let bd_res: RvEmitCountResult = rv_select_apply_structural_bindings_into(
+                            out,
+                            pl_res.emitted_count,
+                            slots,
+                            types,
+                            fields,
+                            segments_pool,
+                            bind_slice,
+                            temp_slot_base,
+                            staged,
+                            safe_after_label
+                        );
+                        transition bd_res.status != RV_STRUCT_OK {
+                            true -> bd_res,
+                            false -> {
+                                let jmp_res: RvEmitCountResult = push_inst(
+                                    out,
+                                    bd_res.emitted_count,
+                                    make_inst(|prog|::OP_JUMP, zero, zero, zero, spec.machine_id, arm.target_block_id, |prog|::LABEL_BLOCK, 0u8)
+                                );
+                                transition jmp_res.status != RV_STRUCT_OK {
+                                    true -> jmp_res,
+                                    false -> push_inst(out, jmp_res.emitted_count, make_inst(|fsel|::OP_LABEL, zero, zero, zero, 0i64, next_label, 0u8, 0u8))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_one_case_arm(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        slots: @[RvLocalSlotDesc],
+        types: @[RvTypeDecl],
+        fields: @[RvFieldDecl],
+        segments_pool: @[RvCanonicalSegment],
+        payloads: @[RvCasePayloadDesc],
+        bindings: @[RvStructuralBindingDesc],
+        spec: RvSumCaseSpec,
+        arm: RvCaseArmDesc,
+        tag_access: u8,
+        temp_slot_base: u64,
+        staged: @mutable [RvStagedBindingRecord],
+        cur_label: u64,
+        safe_after_label: u64
+    ) -> RvEmitCountResult
+        requires cur_count <= out.length
+        ensures result.emitted_count <= out.length {
+        let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+        let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+        let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+        let r1: RvEmitCountResult = push_inst(out, cur_count, make_inst(|bnd|::OP_LOAD_LOCAL, second, zero, zero, 0i64, spec.base_slot_index, 0u8, 0u8));
+        transition r1.status != RV_STRUCT_OK {
+            true -> r1,
+            false -> {
+                let r2: RvEmitCountResult = push_inst(
+                    out,
+                    r1.emitted_count,
+                    make_inst(|bnd|::OP_LOAD, temp, second, zero, spec.tag_byte_offset as i64, 0u64, tag_access, 0u8)
+                );
+                transition r2.status != RV_STRUCT_OK {
+                    true -> r2,
+                    false -> {
+                        let br_res: RvEmitCountResult = emit_case_branch(out, r2.emitted_count, spec.discriminant_kind, arm.case_tag, cur_label);
+                        transition br_res.status != RV_STRUCT_OK {
+                            true -> br_res,
+                            false ->
+                                emit_case_arm_body(
+                                    out,
+                                    br_res.emitted_count,
+                                    slots,
+                                    types,
+                                    fields,
+                                    segments_pool,
+                                    payloads,
+                                    bindings,
+                                    spec,
+                                    arm,
+                                    temp_slot_base,
+                                    staged,
+                                    cur_label,
+                                    safe_after_label
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_cases_loop(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        slots: @[RvLocalSlotDesc],
+        types: @[RvTypeDecl],
+        fields: @[RvFieldDecl],
+        segments_pool: @[RvCanonicalSegment],
+        payloads: @[RvCasePayloadDesc],
+        bindings: @[RvStructuralBindingDesc],
+        cases: @[RvCaseArmDesc],
+        spec: RvSumCaseSpec,
+        tag_access: u8,
+        temp_slot_base: u64,
+        staged: @mutable [RvStagedBindingRecord],
+        case_index: u64,
+        cur_label: u64
+    ) -> RvEmitCountResult
+        requires cur_count <= out.length && case_index <= cases.length
+        ensures result.emitted_count <= out.length
+        terminates by cases.length - case_index {
+        transition case_index < cases.length {
+            false -> RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: cur_count },
+            true -> {
+                let safe_after_label: u64 = match cur_label <= U64_MAX_VAL - 16u64 {
+                    true -> cur_label + 1u64,
+                    false -> 1u64
+                };
+                let next_lbl_seed: u64 = match safe_after_label <= U64_MAX_VAL - 64u64 {
+                    true -> safe_after_label + 16u64,
+                    false -> 0u64
+                };
+                let arm_res: RvEmitCountResult = emit_one_case_arm(
+                    out,
+                    cur_count,
+                    slots,
+                    types,
+                    fields,
+                    segments_pool,
+                    payloads,
+                    bindings,
+                    spec,
+                    cases[case_index],
+                    tag_access,
+                    temp_slot_base,
+                    staged,
+                    cur_label,
+                    safe_after_label
+                );
+                transition arm_res.status != RV_STRUCT_OK {
+                    true -> arm_res,
+                    false ->
+                        emit_cases_loop(
+                            out,
+                            arm_res.emitted_count,
+                            slots,
+                            types,
+                            fields,
+                            segments_pool,
+                            payloads,
+                            bindings,
+                            cases,
+                            spec,
+                            tag_access,
+                            temp_slot_base,
+                            staged,
+                            case_index + 1u64,
+                            next_lbl_seed
+                        )
+                }
+            }
+        }
+    }
+}
+
+machine is_bounded_owned_byte_sequence(
+    types: @[RvTypeDecl],
+    has_type: bool8,
+    type_id: u64
+) -> bool8 {
+    match !has_type {
+        true -> false,
+        false -> {
+            let idx: u64 = find_type_index(types, type_id, 0u64);
+            match idx < types.length {
+                false -> false,
+                true -> types[idx].shape_kind == TYPE_SHAPE_BYTE_SEQ_BOUNDED_OWNED
+            }
+        }
+    }
+}
+
+// 1:1 port of `Selector::byte_sequence_data_ptr`.
+public machine rv_select_byte_sequence_data_ptr_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    slots: @[RvLocalSlotDesc],
+    types: @[RvTypeDecl],
+    fields: @[RvFieldDecl],
+    place_id: u64,
+    path: @[RvCanonicalSegment],
+    destination: |bnd|::RvRegSpec
+) -> RvEmitCountResult
+    requires count <= out.length
+    ensures result.emitted_count <= out.length {
+    let addr_res: RvPathEmitResult = rv_select_canonical_path_into(out, count, slots, types, fields, place_id, path, destination);
+    transition addr_res.status != RV_STRUCT_OK {
+        true -> RvEmitCountResult {
+                status: addr_res.status,
+                emitted_count: addr_res.emitted_count
+            },
+        false -> {
+            let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+            match is_bounded_owned_byte_sequence(types, addr_res.has_current_type, addr_res.current_type_id) {
+                true -> push_inst(out, addr_res.emitted_count, make_inst(|bnd|::OP_ADD_IMM, destination, destination, zero, 8i64, 0u64, 0u8, 0u8)),
+                false ->
+                    push_inst(out, addr_res.emitted_count, make_inst(|bnd|::OP_LOAD, destination, destination, zero, 0i64, 0u64, |enc|::ACCESS_DOUBLE, 0u8))
+            }
+        }
+    }
+}
+
+// 1:1 port of `Selector::byte_sequence_operand_ptr`.
+public machine rv_select_byte_sequence_operand_ptr_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    slots: @[RvLocalSlotDesc],
+    types: @[RvTypeDecl],
+    fields: @[RvFieldDecl],
+    segments_pool: @[RvCanonicalSegment],
+    operand: RvByteSeqOperand,
+    destination: |bnd|::RvRegSpec
+) -> RvByteSeqPtrResult
+    requires count <= out.length
+    ensures result.emitted_count <= out.length {
+    transition operand.path_start > segments_pool.length || operand.path_len > segments_pool.length - operand.path_start {
+        true -> RvByteSeqPtrResult {
+                status: RV_STRUCT_ERR_CAPACITY,
+                emitted_count: count,
+                length_value_id: 0u64
+            },
+        false -> {
+            let path_slice: @[RvCanonicalSegment] = @segments_pool[operand.path_start..operand.path_start + operand.path_len];
+            match operand.kind {
+                0u8 -> {
+                    let res: RvEmitCountResult = rv_select_byte_sequence_data_ptr_into(
+                        out,
+                        count,
+                        slots,
+                        types,
+                        fields,
+                        operand.source_place_id,
+                        path_slice,
+                        destination
+                    );
+                    RvByteSeqPtrResult {
+                        status: res.status,
+                        emitted_count: res.emitted_count,
+                        length_value_id: operand.length_value_id
+                    }
+                },
+                1u8 -> emit_field_byte_seq_ptr(out, count, slots, types, fields, path_slice, operand, destination),
+                _ -> RvByteSeqPtrResult {
+                        status: RV_STRUCT_ERR_INVALID_KIND,
+                        emitted_count: count,
+                        length_value_id: 0u64
+                    }
+            }
+        }
+    }
+
+    machine emit_field_byte_seq_ptr(
+        out: @mutable [|bnd|::RvSelectedInst],
+        cur_count: u64,
+        slots: @[RvLocalSlotDesc],
+        types: @[RvTypeDecl],
+        fields: @[RvFieldDecl],
+        path_slice: @[RvCanonicalSegment],
+        operand: RvByteSeqOperand,
+        destination: |bnd|::RvRegSpec
+    ) -> RvByteSeqPtrResult
+        requires cur_count <= out.length
+        ensures result.emitted_count <= out.length {
+        let owner_res: RvPathEmitResult = rv_select_canonical_path_into(out, cur_count, slots, types, fields, operand.source_place_id, path_slice, destination);
+        transition owner_res.status != RV_STRUCT_OK || !owner_res.has_current_type {
+            true -> RvByteSeqPtrResult {
+                    status: RV_STRUCT_ERR_MISSING_TYPE,
+                    emitted_count: owner_res.emitted_count,
+                    length_value_id: 0u64
+                },
+            false -> {
+                let field_res: RvFieldResolveResult = rv_resolve_field_offset_and_type(types, fields, owner_res.current_type_id, false, 0u64, operand.field_id);
+                transition field_res.status != RV_STRUCT_OK {
+                    true -> RvByteSeqPtrResult {
+                            status: field_res.status,
+                            emitted_count: owner_res.emitted_count,
+                            length_value_id: 0u64
+                        },
+                    false -> {
+                        let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+                        let off_res: RvEmitCountResult = match field_res.byte_offset == 0u32 {
+                            true -> RvEmitCountResult { status: RV_STRUCT_OK, emitted_count: owner_res.emitted_count },
+                            false ->
+                                push_inst(
+                                    out,
+                                    owner_res.emitted_count,
+                                    make_inst(|bnd|::OP_ADD_IMM, destination, destination, zero, field_res.byte_offset as i64, 0u64, 0u8, 0u8)
+                                )
+                        };
+                        transition off_res.status != RV_STRUCT_OK {
+                            true -> RvByteSeqPtrResult {
+                                    status: off_res.status,
+                                    emitted_count: off_res.emitted_count,
+                                    length_value_id: 0u64
+                                },
+                            false -> {
+                                let final_res: RvEmitCountResult = match is_bounded_owned_byte_sequence(
+                                        types,
+                                        field_res.has_structural_type,
+                                        field_res.field_structural_type
+                                    ) {
+                                    true ->
+                                        push_inst(
+                                            out,
+                                            off_res.emitted_count,
+                                            make_inst(|bnd|::OP_ADD_IMM, destination, destination, zero, 8i64, 0u64, 0u8, 0u8)
+                                        ),
+                                    false ->
+                                        push_inst(
+                                            out,
+                                            off_res.emitted_count,
+                                            make_inst(|bnd|::OP_LOAD, destination, destination, zero, 0i64, 0u64, |enc|::ACCESS_DOUBLE, 0u8)
+                                        )
+                                };
+                                RvByteSeqPtrResult {
+                                    status: final_res.status,
+                                    emitted_count: final_res.emitted_count,
+                                    length_value_id: operand.length_value_id
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

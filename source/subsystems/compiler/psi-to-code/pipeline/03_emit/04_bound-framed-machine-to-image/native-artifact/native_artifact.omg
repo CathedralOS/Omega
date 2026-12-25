@@ -10,7 +10,7 @@
 //   `native_artifact_replay`, `provider_execution`, `provider_settlements`
 // - `publication/`: `alpha`, `fragment_and_receipt_publication`,
 //   `package_publication`, `package_wasm_and_dynamic_elf`,
-//   `publication_and_identities`
+//   `publication_and_identities`, `riscv64`
 // - Sub-packages: `abi_and_artifact_validation/`,
 //   `artifact_emission_and_identity/`, `foreign_calls/`,
 //   `internal_and_fragment_custody/`, `operator_applications/`,
@@ -42,6 +42,7 @@ use publication/fragment_and_receipt_publication.omg as na_frp;
 use publication/package_publication.omg as na_pkgpub;
 use publication/package_wasm_and_dynamic_elf.omg as na_pwd;
 use publication/publication_and_identities.omg as na_pi;
+use publication/riscv64.omg as na_rv64;
 
 public const ARTIFACT_OK: u64 = 0u64;
 public const ARTIFACT_ERR_ABI_MISMATCH: u64 = 1u64;
@@ -251,6 +252,11 @@ public machine admit_and_validate_native_artifact(
 public machine na_alpha_tape_file_name(
 ) -> [u8; 18] {
     |na_alpha|::alpha_tape_file_name()
+}
+
+public machine na_riscv64_executable_file_name(
+) -> [u8; 24] {
+    |na_rv64|::riscv64_executable_file_name()
 }
 
 public machine na_foreign_call_custody_digest(

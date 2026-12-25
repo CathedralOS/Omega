@@ -10,11 +10,13 @@ use providers/hosted_builtins_and_settlement_identity.omg as hbsi;
 use providers/native_artifact_replay.omg as nar;
 use providers/provider_execution.omg as pe;
 use providers/provider_settlements.omg as ps;
+use {backend_target}/target_profile.omg as tp;
 use publication/alpha.omg as alpha_art;
 use publication/fragment_and_receipt_publication.omg as frp;
 use publication/package_publication.omg as pkgpub;
 use publication/package_wasm_and_dynamic_elf.omg as pwd;
 use publication/publication_and_identities.omg as pi;
+use publication/riscv64.omg as rv64_art;
 use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi_val;
 use {native_artifact_foreign_calls}/foreign_calls.omg as fcalls;
 use {native_artifact_internal_and_fragment_custody}/internal_and_fragment_custody.omg as frag_cust;
@@ -4215,4 +4217,197 @@ public machine test_symbol_map_renders_sorts_and_sanitizes_fields(
             }
         }
     }
+}
+
+public machine test_riscv64_admission_identity_validation_and_refusals(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap {
+    let fname: [u8; 24] = |rv64_art|::riscv64_executable_file_name();
+    let expected_name: [u8; 24] = "elf64-riscv64-executable";
+    require_ok(fname[0u64] == expected_name[0u64] && fname[23u64] == expected_name[23u64]);
+
+    let psi_id: [u8; 32] = [
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8,
+        28u8, 29u8, 30u8, 31u8, 32u8
+    ];
+    let other_psi_id: [u8; 32] = [
+        9u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8,
+        28u8, 29u8, 30u8, 31u8, 32u8
+    ];
+    let closure_id: [u8; 32] = [
+        41u8, 42u8, 43u8, 44u8, 45u8, 46u8, 47u8, 48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 58u8, 59u8, 60u8, 61u8, 62u8, 63u8, 64u8, 65u8,
+        66u8, 67u8, 68u8, 69u8, 70u8, 71u8, 72u8
+    ];
+    let valid_text: [u8; 4] = [19u8, 0u8, 0u8, 0u8];
+    let short_text: [u8; 3] = [19u8, 0u8, 0u8];
+    let compressed_text: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let wide_text: [u8; 4] = [255u8, 255u8, 255u8, 255u8];
+    let elf_sample: [u8; 8] = [127u8, 69u8, 76u8, 70u8, 2u8, 1u8, 1u8, 0u8];
+    let tampered_elf: [u8; 8] = [127u8, 69u8, 76u8, 70u8, 2u8, 1u8, 1u8, 1u8];
+
+    // Positive admission, deterministic identity, and hex formatting.
+    let ok_adm: |rv64_art|::Riscv64AdmissionResult = |rv64_art|::admit_riscv64_executable(
+        @mutable bufs.enc,
+        true,
+        psi_id,
+        psi_id,
+        true,
+        0u64,
+        true,
+        psi_id,
+        7u64,
+        closure_id,
+        @valid_text[..],
+        @elf_sample[..]
+    );
+    require_ok(ok_adm.status == |rv64_art|::RISCV64_OK && ok_adm.byte_count == 8u64);
+    let hex_res: |pi|::EncodeResult = |rv64_art|::format_riscv64_identity_hex(ok_adm.identity, @mutable bufs.id_buf[..]);
+    require_ok(hex_res.ok && hex_res.len == 64u64);
+    mutable tiny_hex: [u8; 16];
+    require_ok(!|rv64_art|::format_riscv64_identity_hex(ok_adm.identity, @mutable tiny_hex[..]).ok);
+
+    // Changing entry_id changes domain-separated identity.
+    let diff_entry_id: [u8; 32] = |rv64_art|::riscv64_executable_identity(@mutable bufs.enc, psi_id, 8u64, closure_id, @elf_sample[..]);
+    require_ok(!|pi|::bytes32_eq(ok_adm.identity, diff_entry_id));
+
+    // Negative admission twins: wrong profile, Psi mismatch, linked components, runtime mismatch, invalid entry insns.
+    require_ok(|rv64_art|::admit_riscv64_executable(
+        @mutable bufs.enc,
+        false,
+        psi_id,
+        psi_id,
+        false,
+        0u64,
+        true,
+        psi_id,
+        7u64,
+        closure_id,
+        @valid_text[..],
+        @elf_sample[..]
+    ).status == |rv64_art|::RISCV64_ERR_ADMISSION);
+    require_ok(|rv64_art|::admit_riscv64_executable(
+        @mutable bufs.enc,
+        true,
+        psi_id,
+        other_psi_id,
+        false,
+        0u64,
+        true,
+        psi_id,
+        7u64,
+        closure_id,
+        @valid_text[..],
+        @elf_sample[..]
+    ).status == |rv64_art|::RISCV64_ERR_ADMISSION);
+    require_ok(|rv64_art|::admit_riscv64_executable(
+        @mutable bufs.enc,
+        true,
+        psi_id,
+        psi_id,
+        true,
+        1u64,
+        true,
+        psi_id,
+        7u64,
+        closure_id,
+        @valid_text[..],
+        @elf_sample[..]
+    ).status == |rv64_art|::RISCV64_ERR_ADMISSION);
+    require_ok(|rv64_art|::admit_riscv64_executable(
+        @mutable bufs.enc,
+        true,
+        psi_id,
+        psi_id,
+        true,
+        0u64,
+        false,
+        psi_id,
+        7u64,
+        closure_id,
+        @valid_text[..],
+        @elf_sample[..]
+    ).status == |rv64_art|::RISCV64_ERR_ADMISSION);
+    require_ok(|rv64_art|::admit_riscv64_executable(
+        @mutable bufs.enc,
+        true,
+        psi_id,
+        psi_id,
+        false,
+        0u64,
+        true,
+        psi_id,
+        7u64,
+        closure_id,
+        @short_text[..],
+        @elf_sample[..]
+    ).status == |rv64_art|::RISCV64_ERR_INVALID_ENTRY_INSN);
+    require_ok(|rv64_art|::admit_riscv64_executable(
+        @mutable bufs.enc,
+        true,
+        psi_id,
+        psi_id,
+        false,
+        0u64,
+        true,
+        psi_id,
+        7u64,
+        closure_id,
+        @compressed_text[..],
+        @elf_sample[..]
+    ).status == |rv64_art|::RISCV64_ERR_INVALID_ENTRY_INSN);
+    require_ok(|rv64_art|::admit_riscv64_executable(
+        @mutable bufs.enc,
+        true,
+        psi_id,
+        psi_id,
+        false,
+        0u64,
+        true,
+        psi_id,
+        7u64,
+        closure_id,
+        @wide_text[..],
+        @elf_sample[..]
+    ).status == |rv64_art|::RISCV64_ERR_INVALID_ENTRY_INSN);
+
+    // Positive & negative validate_riscv64_executable twins.
+    let valid_in: |rv64_art|::Riscv64ValidationInput = |rv64_art|::Riscv64ValidationInput {
+        verified_ok: true,
+        verified_arch: |tp|::ARCH_RISCV64,
+        verified_machine: |rv64_art|::ELF_MACHINE_RISCV,
+        verified_entry_point: 4259840u64,
+        expected_text_address: 4259840u64,
+        expected_identity: ok_adm.identity,
+        psi_manifest_identity: psi_id,
+        entry_id: 7u64,
+        provider_closure_digest: closure_id
+    };
+    require_ok(|rv64_art|::validate_riscv64_executable(@mutable bufs.enc, valid_in, @elf_sample[..]) == |rv64_art|::RISCV64_OK);
+    require_ok(|rv64_art|::validate_riscv64_executable(@mutable bufs.enc, valid_in, @tampered_elf[..]) == |rv64_art|::RISCV64_ERR_IDENTITY_MISMATCH);
+    let bad_arch: |rv64_art|::Riscv64ValidationInput = |rv64_art|::Riscv64ValidationInput {
+        verified_ok: true,
+        verified_arch: |tp|::ARCH_X86_64,
+        verified_machine: |rv64_art|::ELF_MACHINE_RISCV,
+        verified_entry_point: 4259840u64,
+        expected_text_address: 4259840u64,
+        expected_identity: ok_adm.identity,
+        psi_manifest_identity: psi_id,
+        entry_id: 7u64,
+        provider_closure_digest: closure_id
+    };
+    require_ok(|rv64_art|::validate_riscv64_executable(@mutable bufs.enc, bad_arch, @elf_sample[..]) == |rv64_art|::RISCV64_ERR_INVALID_IMAGE);
+    let bad_entry: |rv64_art|::Riscv64ValidationInput = |rv64_art|::Riscv64ValidationInput {
+        verified_ok: true,
+        verified_arch: |tp|::ARCH_RISCV64,
+        verified_machine: |rv64_art|::ELF_MACHINE_RISCV,
+        verified_entry_point: 4259844u64,
+        expected_text_address: 4259840u64,
+        expected_identity: ok_adm.identity,
+        psi_manifest_identity: psi_id,
+        entry_id: 7u64,
+        provider_closure_digest: closure_id
+    };
+    require_ok(|rv64_art|::validate_riscv64_executable(@mutable bufs.enc, bad_entry, @elf_sample[..]) == |rv64_art|::RISCV64_ERR_INVALID_IMAGE);
 }
