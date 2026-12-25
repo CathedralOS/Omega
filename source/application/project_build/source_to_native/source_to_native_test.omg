@@ -14,6 +14,8 @@ use {psi_verify}/refusals.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/inspection_records.omg as records;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publisher;
 use {psi_artifact_codec}/publication/sections/entries/entry_signatures.omg as signatures;
@@ -42,7 +44,7 @@ public machine with_source_to_native_bufs<const Test: SourceToNativeTestFn>()
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
         },
-        |frontend|::Stage06WorkspaceCreateOutcome::Ready { workspace as ws } ->
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as ws } ->
             match |installed|::installed_projection_create() {
                 |installed|::InstalledProjectionCreateOutcome::Failed -> {
                     |frontend|::stage06_workspace_release(move ws);
@@ -197,6 +199,45 @@ public machine test_source_with_scalar_operations_to_native(
     require_ok(macho_res.admitted);
     require_ok(macho_res.abstract_operation_count >= 3u64);
     require_ok(macho_res.text_byte_length > 0u64);
+}
+
+public machine test_direct_bridge_pure_scalar_checked_int(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let source: @[u8] = "machine step(a: u64, b: u64) -> u64 requires a <= 1000u64, b <= 1000u64 { (a + b) * 2u64 }\npublic machine main() -> u64 { step(10u64, 11u64) }\n";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    let linux_slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    match |application|::emit_default_application(
+            @buffers.frontend,
+            linux_slot,
+            false,
+            @mutable buffers.installed_policy,
+            @mutable buffers.application_workspace,
+            @mutable buffers.artifact_buf[..],
+            @mutable buffers.image_output[..]
+        ) {
+        |application|::Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
+            require_ok(length > 4096u64 && length <= buffers.image_output.length && wit_length == 0u64 && buffers.image_output[0u64] == 127u8
+                && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8),
+        _ -> require_ok(false)
+    };
+    let windows_slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_WINDOWS_X64);
+    match |application|::emit_default_application(
+            @buffers.frontend,
+            windows_slot,
+            false,
+            @mutable buffers.installed_policy,
+            @mutable buffers.application_workspace,
+            @mutable buffers.artifact_buf[..],
+            @mutable buffers.image_output[..]
+        ) {
+        |application|::Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
+            require_ok(length > 512u64 && length <= buffers.image_output.length && wit_length == 0u64 && buffers.image_output[0u64] == 77u8 && buffers.image_output[1u64] == 90u8),
+        _ -> require_ok(false)
+    };
 }
 
 public machine test_refuses_invalid_source_before_native_codegen(
@@ -1535,4 +1576,30 @@ public machine mapped_slice_empty_output_refuses_fail_closed()
         ..
     };
     require_ok(|application|::native_outcome(empty_err, |target_profile_mod|::PROFILE_WINDOWS_X64, 1u64, empty_err.program_fingerprint, 0u64) in |application|::Outcome::ImageBufferTooSmall);
+}
+
+public machine pure_scalar_checked_int_classification_positive_and_negative()
+    satisfies NativeDiagnosticTests::run
+    crashes? Trap {
+    mutable input: |publisher|::CanonicalPublishInput;
+    input.machine_count = 1u64;
+    input.machines[0].id = 1u64;
+    input.machines[0].first_block = 0u64;
+    input.machines[0].block_count = 1u64;
+    input.blocks.count = 1u64;
+    input.blocks.rows[0].first_op = 0u64;
+    input.blocks.rows[0].op_count = 1u64;
+    input.op_count = 1u64;
+    // Positive: checked integer addition stays on the pure-scalar fast path.
+    input.ops[0].kind = |sop_enc|::OP_EXACT_INTEGER_ADD;
+    input.ops[0].obligation = 1u64;
+    require_ok(|direct_bridge|::is_pure_scalar_machine(@input, 0u64));
+    // Negative: out-of-range machine index fails closed.
+    require_ok(!|direct_bridge|::is_pure_scalar_machine(@input, 1u64));
+    // Negative: structural dispatch op stays on the structural path.
+    input.ops[0].kind = |publisher|::OP_STRUCTURAL_DISPATCH;
+    require_ok(!|direct_bridge|::is_pure_scalar_machine(@input, 0u64));
+    // Negative: dynamic callable dispatch stays on the structural path.
+    input.ops[0].kind = |scalar_body|::CALL_MACHINE;
+    require_ok(!|direct_bridge|::is_pure_scalar_machine(@input, 0u64));
 }

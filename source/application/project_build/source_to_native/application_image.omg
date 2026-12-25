@@ -272,7 +272,13 @@ machine finish_direct_or_fallback(
             },
         _ -> {
             let effective_entry: u64 = |publication_api|::prune_reachable_for_native(@mutable workspace.publication.publication, staged.entry_machine_id);
-            match alloc_verified_block_buffers() {
+            let m_cnt: u64 = |publication_api|::target_input(@workspace.publication.publication).machine_count;
+            let b_cnt: u64 = |publication_api|::target_input(@workspace.publication.publication).blocks.count;
+            let bp_cnt: u64 = |publication_api|::target_input(@workspace.publication.publication).blocks.param_count;
+            let op_cnt: u64 = |publication_api|::target_input(@workspace.publication.publication).op_count;
+            let has_struct_in: bool8 = |publication_api|::target_input(@workspace.publication.publication).structural_type_count > 0u64 || |publication_api|::target_input(@workspace.publication.publication).struct_op_count > 0u64
+                || |publication_api|::target_input(@workspace.publication.publication).external_exit_count > 0u64;
+            match alloc_direct_verified_block_buffers(m_cnt, b_cnt, bp_cnt, op_cnt, has_struct_in) {
                 VerifiedBlockBuffersOutcome::Failed -> Outcome::EmissionFailed {
                         stage: |native|::BRIDGE_STAGE_DECODE,
                         code: 625u32,
@@ -679,13 +685,35 @@ machine release_verified_block_buffers(
     |page_slab|::release_hetero8::<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(move slab);
 }
 
-machine alloc_verified_block_buffers(
+machine clamp_direct_cap(
+    value: u64,
+    limit: u64
+) -> u64
+    requires limit >= 1u64
+    ensures result >= 1u64, result <= limit {
+    match {
+        value == 0u64 -> 1u64,
+        value > limit -> limit,
+        _ -> value
+    }
+}
+
+machine alloc_verified_block_buffers_exact(
+    m_cap: u64,
+    b_cap: u64,
+    bp_cap: u64,
+    lit_cap: u64,
+    rec_cap: u64,
+    prf_cap: u64,
+    rt_cap: u64,
+    rr_cap: u64
 ) -> VerifiedBlockBuffersOutcome
+    requires m_cap >= 1u64, m_cap <= |canonical|::CANONICAL_MAX_MACHINES, b_cap >= 1u64, b_cap <= |scalar_body|::MAX_BLOCKS, bp_cap >= 1u64, bp_cap <= |scalar_body|::MAX_BLOCK_PARAMS, lit_cap >= 1u64, lit_cap <= |scalar_body|::MAX_BYTE_LITERAL_POOL, rec_cap >= 1u64, rec_cap <= |inputs|::MAX_INPUTS, prf_cap >= 1u64, prf_cap <= |scalar_body|::MAX_COLD_PROOFS, rt_cap >= 1u64, rt_cap <= |scalar_body|::MAX_COLD_RUNTIME_INDICES, rr_cap >= 1u64, rr_cap <= |scalar_body|::MAX_COLD_RECORD_RESULTS
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical|::CANONICAL_MAX_MACHINES) {
+    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(m_cap) {
         |dyn|::CreateOutcome::Failed -> VerifiedBlockBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as m_buf } ->
-            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarBlock>(|scalar_body|::MAX_BLOCKS) {
+            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarBlock>(b_cap) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
                     VerifiedBlockBuffersOutcome::Failed
@@ -693,12 +721,12 @@ machine alloc_verified_block_buffers(
                 |dyn|::CreateOutcome::Ok { buffer as br_buf } ->
                     match |page_slab|::alloc_hetero8::<|scalar_body|::ScalarValue,
                 u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(
-                    |scalar_body|::MAX_BLOCK_PARAMS,
-                    |scalar_body|::MAX_BYTE_LITERAL_POOL,
-                    |inputs|::MAX_INPUTS,
-                    |scalar_body|::MAX_COLD_PROOFS,
-                    |scalar_body|::MAX_COLD_RUNTIME_INDICES,
-                    |scalar_body|::MAX_COLD_RECORD_RESULTS,
+                    bp_cap,
+                    lit_cap,
+                    rec_cap,
+                    prf_cap,
+                    rt_cap,
+                    rr_cap,
                     1u64,
                     1u64
                 ) {
@@ -717,6 +745,44 @@ machine alloc_verified_block_buffers(
                 }
             }
     }
+}
+
+machine alloc_direct_verified_block_buffers(
+    machine_count: u64,
+    block_count: u64,
+    block_param_count: u64,
+    op_count: u64,
+    has_struct: bool8
+) -> VerifiedBlockBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    let m_cap: u64 = clamp_direct_cap(machine_count, |canonical|::CANONICAL_MAX_MACHINES);
+    let b_cap: u64 = clamp_direct_cap(block_count, |scalar_body|::MAX_BLOCKS);
+    let bp_cap: u64 = clamp_direct_cap(block_param_count, |scalar_body|::MAX_BLOCK_PARAMS);
+    let prf_cap: u64 = clamp_direct_cap(op_count, |scalar_body|::MAX_COLD_PROOFS);
+    match has_struct {
+        false -> alloc_verified_block_buffers_exact(m_cap, b_cap, bp_cap, 1u64, 1u64, prf_cap, 1u64, 1u64),
+        true -> {
+            let cold_upper: u64 = op_count +| block_count +| machine_count;
+            let rt_cap: u64 = clamp_direct_cap(cold_upper, |scalar_body|::MAX_COLD_RUNTIME_INDICES);
+            let rr_cap: u64 = clamp_direct_cap(cold_upper, |scalar_body|::MAX_COLD_RECORD_RESULTS);
+            alloc_verified_block_buffers_exact(m_cap, b_cap, bp_cap, |scalar_body|::MAX_BYTE_LITERAL_POOL, |inputs|::MAX_INPUTS, prf_cap, rt_cap, rr_cap)
+        }
+    }
+}
+
+machine alloc_verified_block_buffers(
+) -> VerifiedBlockBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    alloc_verified_block_buffers_exact(
+        |canonical|::CANONICAL_MAX_MACHINES,
+        |scalar_body|::MAX_BLOCKS,
+        |scalar_body|::MAX_BLOCK_PARAMS,
+        |scalar_body|::MAX_BYTE_LITERAL_POOL,
+        |inputs|::MAX_INPUTS,
+        |scalar_body|::MAX_COLD_PROOFS,
+        |scalar_body|::MAX_COLD_RUNTIME_INDICES,
+        |scalar_body|::MAX_COLD_RECORD_RESULTS
+    )
 }
 
 machine emit_verified_input_with_bufs(

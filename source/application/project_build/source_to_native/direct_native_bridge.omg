@@ -2990,7 +2990,7 @@ machine machine_has_struct_or_ext_ops(
             true -> false,
             false -> {
                 let k: u8 = input.ops[index].kind;
-                match k == |canon|::OP_STRUCTURAL_DISPATCH || k == |scalar|::SELECT_MACHINE || k == |scalar|::CALL_MACHINE || |scalar|::native_checked_integer(k) {
+                match k == |canon|::OP_STRUCTURAL_DISPATCH || k == |scalar|::SELECT_MACHINE || k == |scalar|::CALL_MACHINE {
                     true -> true,
                     false -> check_ops(input, index + 1u64, limit)
                 }
@@ -3026,6 +3026,20 @@ machine machine_has_struct_or_ext_ops(
     }
 }
 
+public machine is_pure_scalar_machine(
+    input: @|canon|::CanonicalPublishInput,
+    machine_index: u64
+) -> bool8 {
+    transition machine_index >= input.machine_count || machine_index >= input.machines.length {
+        true -> false,
+        false -> {
+            let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
+            spec.structural_place_count == 0u32 && spec.structural_param_count == 0u32 && spec.block_ext_count == 0u32 && spec.result_kind == 0u8
+                && !machine_has_struct_or_ext_ops(input, spec)
+        }
+    }
+}
+
 machine copy_pure_scalar_machine(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
@@ -3037,6 +3051,7 @@ machine copy_pure_scalar_machine(
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
     block_params: @mutable [|scalar|::ScalarValue],
+    proof_rows: @mutable [[u64; 4]],
     first_param: u64,
     first_op: u64,
     first_arg: u64,
@@ -3058,6 +3073,7 @@ machine copy_pure_scalar_machine(
             copy_params(input, fp, pc, parameters, first_param, 0u64);
             mutable op_cur: u64 = first_op;
             mutable arg_cur: u64 = first_arg;
+            mutable has_trap: bool8 = false;
             let ok: bool8 = copy_blocks(
                 input,
                 fb,
@@ -3068,8 +3084,10 @@ machine copy_pure_scalar_machine(
                 arguments,
                 block_rows,
                 block_params,
+                proof_rows,
                 @mutable op_cur,
                 @mutable arg_cur,
+                @mutable has_trap,
                 @mutable summary.blocks,
                 0u64
             );
@@ -3088,6 +3106,7 @@ machine copy_pure_scalar_machine(
                         id: spec.id,
                         body: |retained|::Body {
                             ok: true,
+                            has_trapping_integer: has_trap,
                             cyclic: false,
                             termination_guaranteed: spec.promises.termination,
                             declared_must_crash: spec.declared_must_crash,
@@ -3203,14 +3222,68 @@ machine copy_pure_scalar_machine(
         }
     }
 
+    machine seal_pure_scalar_op(
+        op: @mutable |scalar|::ScalarOperation,
+        proofs: @mutable |scalar|::ProofWordPool,
+        proof_rows: @mutable [[u64; 4]]
+    ) -> bool8 {
+        match !|scalar|::native_checked_integer(op.kind) {
+            true -> true,
+            false ->
+                match op.obligation == 0u64 {
+                    true -> false,
+                    false -> {
+                        op.proof_slot = 0u16;
+                        mutable fp: [u8; 32];
+                        fp[0] = 1u8;
+                        fp[1] = (op.id & 255u64) as u8;
+                        fp[2] = ((op.id >> 8u64) & 255u64) as u8;
+                        fp[3] = ((op.id >> 16u64) & 255u64) as u8;
+                        fp[4] = ((op.id >> 24u64) & 255u64) as u8;
+                        |scalar|::retain_proof_bundle(op, proofs, proof_rows, @fp)
+                    }
+                }
+        }
+    }
+
+    machine copy_direct_call_args(
+        input: @|canon|::CanonicalPublishInput,
+        op: @mutable |scalar|::ScalarOperation,
+        arguments: @mutable [u64],
+        arg_cur: @mutable u64
+    ) -> bool8 {
+        let sa: u64 = op.argument_start;
+        let sc: u64 = op.argument_count;
+        let da: u64 = $arg_cur;
+        match {
+            !|scalar|::direct_call(op.kind) -> true,
+            op.callee == 0u64 || op.callee > input.machine_count -> false,
+            sc == 0u64 -> {
+                op.argument_start = da;
+                true
+            },
+            sa > input.arg_count || sc > input.arg_count - sa || sa > input.args.length || sc > input.args.length - sa || da > arguments.length || sc > arguments.length - da ->
+                false,
+            _ -> {
+                copy_args(input, sa, sc, arguments, da, 0u64);
+                op.argument_start = da;
+                $arg_cur = da + sc;
+                true
+            }
+        }
+    }
+
     machine copy_ops(
         input: @|canon|::CanonicalPublishInput,
         src: u64,
         count: u64,
         operations: @mutable [|scalar|::ScalarOperation],
         arguments: @mutable [u64],
+        proofs: @mutable |scalar|::ProofWordPool,
+        proof_rows: @mutable [[u64; 4]],
         op_cur: @mutable u64,
         arg_cur: @mutable u64,
+        has_trap: @mutable bool8,
         index: u64
     ) -> bool8
         requires index <= count && src <= input.ops.length && count <= input.ops.length - src
@@ -3229,37 +3302,23 @@ machine copy_pure_scalar_machine(
                             },
                             false -> {}
                         };
-                        let args_ok: bool8 = match |scalar|::direct_call(op.kind) {
-                            false -> true,
+                        match op.kind == |sop_enc|::OP_TRAPPING_INTEGER {
                             true -> {
-                                let sa: u64 = op.argument_start;
-                                let sc: u64 = op.argument_count;
-                                let da: u64 = $arg_cur;
-                                match sc == 0u64 {
-                                    true -> {
-                                        op.argument_start = da;
-                                        true
-                                    },
-                                    false ->
-                                        match sa > input.arg_count || sc > input.arg_count - sa || sa > input.args.length || sc > input.args.length - sa
-                                                || da > arguments.length || sc > arguments.length - da {
-                                            true -> false,
-                                            false -> {
-                                                copy_args(input, sa, sc, arguments, da, 0u64);
-                                                op.argument_start = da;
-                                                $arg_cur = da + sc;
-                                                true
-                                            }
-                                        }
-                                }
-                            }
+                                $has_trap = true;
+                            },
+                            false -> {}
                         };
-                        transition !args_ok {
+                        let args_ok: bool8 = copy_direct_call_args(input, @mutable op, arguments, arg_cur);
+                        let seal_ok: bool8 = match args_ok {
+                            true -> seal_pure_scalar_op(@mutable op, proofs, proof_rows),
+                            false -> false
+                        };
+                        transition !seal_ok {
                             true -> false,
                             false -> {
                                 operations[dst_o] = op;
                                 $op_cur = dst_o + 1u64;
-                                copy_ops(input, src, count, operations, arguments, op_cur, arg_cur, index + 1u64)
+                                copy_ops(input, src, count, operations, arguments, proofs, proof_rows, op_cur, arg_cur, has_trap, index + 1u64)
                             }
                         }
                     }
@@ -3278,8 +3337,10 @@ machine copy_pure_scalar_machine(
         arguments: @mutable [u64],
         block_rows: @mutable [|scalar|::ScalarBlock],
         block_params: @mutable [|scalar|::ScalarValue],
+        proof_rows: @mutable [[u64; 4]],
         op_cur: @mutable u64,
         arg_cur: @mutable u64,
+        has_trap: @mutable bool8,
         dst_blocks: @mutable |scalar|::ScalarBlocks,
         index: u64
     ) -> bool8
@@ -3305,7 +3366,19 @@ machine copy_pure_scalar_machine(
                         dst_blocks.param_count = dp + pc;
                         row.first_param = dp;
                         row.first_op = $op_cur -| base_op;
-                        let ops_ok: bool8 = copy_ops(input, fo, oc, operations, arguments, op_cur, arg_cur, 0u64);
+                        let ops_ok: bool8 = copy_ops(
+                            input,
+                            fo,
+                            oc,
+                            operations,
+                            arguments,
+                            @mutable dst_blocks.proofs,
+                            proof_rows,
+                            op_cur,
+                            arg_cur,
+                            has_trap,
+                            0u64
+                        );
                         let exit_ok: bool8 = match ops_ok {
                             false -> false,
                             true ->
@@ -3359,8 +3432,10 @@ machine copy_pure_scalar_machine(
                                     arguments,
                                     block_rows,
                                     block_params,
+                                    proof_rows,
                                     op_cur,
                                     arg_cur,
+                                    has_trap,
                                     dst_blocks,
                                     index + 1u64
                                 )
@@ -3515,6 +3590,7 @@ machine decode_all_machines(
                                     arguments,
                                     block_rows,
                                     block_params,
+                                    proof_rows,
                                     first_param,
                                     first_op,
                                     first_arg,
@@ -4168,6 +4244,7 @@ machine decode_pure_scalar_machines(
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar|::ScalarBlock],
     block_params: @mutable [|scalar|::ScalarValue],
+    proof_rows: @mutable [[u64; 4]],
     summary: @mutable |scalar_inspection|::ScalarProgram,
     machine_index: u64,
     first_param: u64,
@@ -4201,6 +4278,7 @@ machine decode_pure_scalar_machines(
                             arguments,
                             block_rows,
                             block_params,
+                            proof_rows,
                             first_param,
                             first_op,
                             first_arg,
@@ -4219,6 +4297,7 @@ machine decode_pure_scalar_machines(
                                 arguments,
                                 block_rows,
                                 block_params,
+                                proof_rows,
                                 summary,
                                 machine_index + 1u64,
                                 next_p,
@@ -4373,6 +4452,7 @@ public machine stage_direct_scalar_program(
                     arguments,
                     block_rows,
                     block_params,
+                    proof_rows,
                     @mutable scratch.summary,
                     0u64,
                     0u64,
