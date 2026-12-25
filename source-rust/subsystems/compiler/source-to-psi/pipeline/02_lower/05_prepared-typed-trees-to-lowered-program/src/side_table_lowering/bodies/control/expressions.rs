@@ -3,6 +3,15 @@
 
 use super::*;
 
+struct PendingBinary {
+    handle: ExpressionHandle,
+    binary: syntax_trees::expression::TableBinaryExpression,
+    result_type: Option<ValueType>,
+    expected_scalar: Option<ValueType>,
+    is_shift: bool,
+    source: SourceOrigin,
+}
+
 impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     fn finish_literal_field(
         &mut self,
@@ -54,6 +63,558 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ));
         }
         Ok(())
+    }
+
+    fn lower_binary_expression(
+        &mut self,
+        root_handle: ExpressionHandle,
+        root_result_type: Option<ValueType>,
+        root_expected: Option<ValueType>,
+        root_source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let mut spine = Vec::new();
+        let mut cursor = root_handle;
+        let mut cur_result_type = root_result_type;
+        let mut cur_expected = root_expected;
+        let mut cur_source = root_source;
+        let mut folded_leaf = None;
+        while let ExpressionNode::Binary(binary) =
+            *self.context.syntax.expressions.expression(cursor)
+        {
+            if matches!(
+                binary.operator,
+                BinaryOperator::Equal | BinaryOperator::NotEqual
+            ) && let Some(folded) = self.try_lower_type_equality_binary(
+                binary.operator,
+                binary.left,
+                binary.right,
+                cur_source,
+            ) {
+                folded_leaf = Some(folded);
+                break;
+            }
+            let is_value_binary = !matches!(
+                binary.operator,
+                BinaryOperator::And
+                    | BinaryOperator::Or
+                    | BinaryOperator::Equal
+                    | BinaryOperator::NotEqual
+                    | BinaryOperator::Less
+                    | BinaryOperator::LessOrEqual
+                    | BinaryOperator::Greater
+                    | BinaryOperator::GreaterOrEqual
+            );
+            let expected_scalar = if is_value_binary {
+                cur_result_type.or(cur_expected).and_then(|ty| match ty {
+                    ValueType::Scalar(scalar, _) => Some(ValueType::plain(scalar)),
+                    _ => None,
+                })
+            } else {
+                None
+            };
+            let is_shift = matches!(
+                binary.operator,
+                BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+            );
+            spine.push(PendingBinary {
+                handle: cursor,
+                binary,
+                result_type: cur_result_type,
+                expected_scalar,
+                is_shift,
+                source: cur_source,
+            });
+            cursor = binary.left;
+            cur_expected = expected_scalar;
+            if matches!(
+                self.context.syntax.expressions.expression(cursor),
+                ExpressionNode::Binary(_)
+            ) {
+                cur_source = self.origin_for_expression(cursor);
+                cur_result_type = self.expression_value_type(cursor)?;
+            } else {
+                break;
+            }
+        }
+        let mut left = match folded_leaf {
+            Some(expr) => expr,
+            None => self.lower_expression_into(cursor, Default::default(), cur_expected, false)?,
+        };
+        for frame in spine.into_iter().rev() {
+            let right = self.lower_expression_into(
+                frame.binary.right,
+                Default::default(),
+                if frame.is_shift {
+                    None
+                } else {
+                    frame.expected_scalar
+                },
+                false,
+            )?;
+            left = self.finish_binary_expression(frame, left, right)?;
+        }
+        Ok(left)
+    }
+
+    fn finish_binary_expression(
+        &mut self,
+        frame: PendingBinary,
+        mut left: Expression,
+        mut right: Expression,
+    ) -> Checked<Expression> {
+        let PendingBinary {
+            handle,
+            binary,
+            result_type,
+            expected_scalar,
+            is_shift,
+            source,
+        } = frame;
+        self.coerce_accessor_read_any(&mut left)?;
+        self.coerce_accessor_read_any(&mut right)?;
+        if matches!(
+            binary.operator,
+            BinaryOperator::Equal | BinaryOperator::NotEqual
+        ) {
+            for operand in [&left, &right] {
+                if let Some(ValueType::Record(record_id, qualification, _)) = operand.result {
+                    let owner = self
+                        .context
+                        .record_metadata_for(record_id)
+                        .and_then(|meta| meta.owner);
+                    super::super::access::authorize_data_whole_access(
+                        self.context,
+                        self.machine_id,
+                        owner,
+                        true,
+                        false,
+                        source,
+                    )?;
+                    for domain in qualification.domains.members() {
+                        if let Some(handle) = self
+                            .context
+                            .item_for_symbol(domain.declaration.arena_index())
+                            && let syntax_trees::item::Item::Domain(definition) =
+                                self.context.syntax.items.item(handle)
+                            && let Some(plan) =
+                                super::super::access::domain_policy_plan(self.context, definition)
+                            && (plan.observations.iter().any(|(_, demand)| demand.is_none())
+                                || plan.readers.iter().any(|(_, readers)| readers.is_empty()))
+                        {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                source,
+                                format!(
+                                    "equality reads the whole value, but the access policy of `{}` makes part of it inaccessible",
+                                    definition.name.as_str(self.context.syntax)
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(target_ty) = expected_scalar {
+            let is_untyped_literal = |expr_handle: ExpressionHandle| match self
+                .context
+                .syntax
+                .expressions
+                .expression(expr_handle)
+            {
+                ExpressionNode::Integer(lit) => lit.landing().is_none(),
+                ExpressionNode::Float(spelling) => spelling
+                    .literal(self.context.syntax)
+                    .is_some_and(|lit| lit.landing().is_none()),
+                _ => false,
+            };
+            if is_untyped_literal(binary.left) && left.result != Some(target_ty) {
+                self.coerce_literal_expression(binary.left, &mut left, target_ty);
+            }
+            if !is_shift && is_untyped_literal(binary.right) && right.result != Some(target_ty) {
+                self.coerce_literal_expression(binary.right, &mut right, target_ty);
+            }
+        }
+        // Short-circuit folding is only sound when the left operand is a
+        // compile-time boolean constant (for example from `T == u64` type
+        // equality). Folding `lhs || true` or `lhs && false` would discard
+        // side effects, traps, or obligations in `lhs`, and folding
+        // `lhs || false` / `lhs && true` is an unrequested optimization.
+        if binary.operator == BinaryOperator::Or {
+            if matches!(left.kind, ExpressionKind::Boolean(true)) {
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Boolean(true),
+                    result: result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
+                    source,
+                });
+            }
+            if right.result == result_type && matches!(left.kind, ExpressionKind::Boolean(false)) {
+                return Ok(right);
+            }
+        } else if binary.operator == BinaryOperator::And {
+            if matches!(left.kind, ExpressionKind::Boolean(false)) {
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Boolean(false),
+                    result: result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
+                    source,
+                });
+            }
+            if right.result == result_type && matches!(left.kind, ExpressionKind::Boolean(true)) {
+                return Ok(right);
+            }
+        }
+        // When expanding domain predicates (`self <= 10`), untyped integer literals
+        // inherit the peer operand's integer carrier type instead of defaulting to `u64`.
+        if !matches!(
+            binary.operator,
+            BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+        ) {
+            if let (
+                ExpressionNode::Integer(literal),
+                Some(peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(peer_int), _)),
+            ) = (
+                self.context.syntax.expressions.expression(binary.right),
+                left.result,
+            ) && literal.landing().is_none()
+                && !(peer_int.is_address()
+                    && matches!(
+                        binary.operator,
+                        BinaryOperator::Add | BinaryOperator::Subtract
+                    ))
+                && right.result != Some(ValueType::plain(peer_scalar))
+                && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
+            {
+                right.kind = ExpressionKind::Integer(coerced);
+                right.result = Some(ValueType::plain(peer_scalar));
+            } else if let (
+                ExpressionNode::Integer(literal),
+                Some(peer_ty @ ValueType::Scalar(peer_scalar @ ScalarType::Integer(peer_int), _)),
+            ) = (
+                self.context.syntax.expressions.expression(binary.left),
+                right.result,
+            ) && literal.landing().is_none()
+                && !(peer_int.is_address()
+                    && matches!(
+                        binary.operator,
+                        BinaryOperator::Add | BinaryOperator::Subtract
+                    ))
+                && left.result != Some(ValueType::plain(peer_scalar))
+                && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
+            {
+                left.kind = ExpressionKind::Integer(coerced);
+                left.result = Some(ValueType::plain(peer_scalar));
+            } else if let (
+                ExpressionNode::Integer(literal),
+                Some(ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
+            ) = (
+                self.context.syntax.expressions.expression(binary.right),
+                left.result,
+            ) && literal.landing().is_none()
+                && right.result != Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)))
+                && let Some(ieee) = float_value_from_integer_literal(literal, peer_fmt)
+            {
+                right.kind = ExpressionKind::Float(ieee);
+                right.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
+            } else if let (
+                ExpressionNode::Integer(literal),
+                Some(ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
+            ) = (
+                self.context.syntax.expressions.expression(binary.left),
+                right.result,
+            ) && literal.landing().is_none()
+                && left.result != Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)))
+                && let Some(ieee) = float_value_from_integer_literal(literal, peer_fmt)
+            {
+                left.kind = ExpressionKind::Float(ieee);
+                left.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
+            } else if let (
+                ExpressionNode::Float(spelling),
+                Some(peer_ty @ ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
+            ) = (
+                self.context.syntax.expressions.expression(binary.right),
+                left.result,
+            ) && right.result != Some(peer_ty)
+                && let Some(literal) = spelling.literal(self.context.syntax)
+                && literal.landing().is_none()
+            {
+                let (_, ieee) = super::super::context::float_constant(
+                    &literal,
+                    Some(ScalarType::IeeeFloat(peer_fmt)),
+                );
+                right.kind = ExpressionKind::Float(ieee);
+                right.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
+            } else if let (
+                ExpressionNode::Float(spelling),
+                Some(peer_ty @ ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
+            ) = (
+                self.context.syntax.expressions.expression(binary.left),
+                right.result,
+            ) && left.result != Some(peer_ty)
+                && let Some(literal) = spelling.literal(self.context.syntax)
+                && literal.landing().is_none()
+            {
+                let (_, ieee) = super::super::context::float_constant(
+                    &literal,
+                    Some(ScalarType::IeeeFloat(peer_fmt)),
+                );
+                left.kind = ExpressionKind::Float(ieee);
+                left.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
+            }
+        }
+        match binary.operator {
+            BinaryOperator::And => Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::ShortCircuit {
+                    conjunction: true,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+                result: result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
+                source,
+            }),
+            BinaryOperator::Or => Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::ShortCircuit {
+                    conjunction: false,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+                result: result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
+                source,
+            }),
+            other => {
+                // Custom operator machine overload (e.g. `machine == f64::Marked::same`).
+                let left_domain = self.expression_semantic_domain(binary.left, &left);
+                let right_domain = self.expression_semantic_domain(binary.right, &right);
+                // IEEE-754 unary negation (`-x`) flips the sign bit (`F32::negate` /
+                // `F64::negate`) rather than subtracting from `+0.0`, which would map
+                // `-(+0.0)` to `+0.0` under round-to-nearest-even.
+                if binary.negation
+                    && other == BinaryOperator::Subtract
+                    && right_domain.is_none()
+                    && let Some(ValueType::Scalar(ScalarType::IeeeFloat(right_fmt), _)) =
+                        right.result
+                {
+                    let op_name = match right_fmt {
+                        IeeeFloatFormat::Binary32 => "F32::negate",
+                        IeeeFloatFormat::Binary64 => "F64::negate",
+                    };
+                    if let Some(operation) =
+                        language_core::float_operations::canonical_exact_entry(op_name)
+                    {
+                        let float_ty = ValueType::plain(ScalarType::IeeeFloat(right_fmt));
+                        let boundary_id = self
+                            .context
+                            .intern_float_unary_boundary(operation, right_fmt);
+                        return Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Call {
+                                callee: CallTarget::Boundary {
+                                    boundary: boundary_id,
+                                    installed_interrupt: None,
+                                },
+                                required_contract: None,
+                                static_reach_binding: None,
+                                static_reach_arguments: Vec::new(),
+                                forwarded_binders: Vec::new(),
+                                proof_arguments: Vec::new(),
+                                arguments: vec![right],
+                                designated: None,
+                            },
+                            result: Some(float_ty),
+                            source,
+                        });
+                    }
+                }
+                let custom_operator_target = self
+                    .context
+                    .resolve_call_target(
+                        self.source,
+                        self.boundary_call_site_scope(),
+                        handle,
+                        ExpressionHandle::default(),
+                        result_type,
+                    )
+                    .or_else(|| {
+                        let left_ty = left.result?;
+                        let right_ty = right.result?;
+                        self.context
+                            .resolve_operator_machine(
+                                self.machine_id,
+                                other,
+                                left_ty,
+                                right_ty,
+                                left_domain,
+                                right_domain,
+                                self.signatures,
+                            )
+                            .map(ResolvedSideTableCall::Machine)
+                    });
+                if let Some(resolved_target) = custom_operator_target {
+                    let callee = match resolved_target {
+                        ResolvedSideTableCall::Machine(machine_id) => {
+                            CallTarget::Machine(machine_id)
+                        }
+                        ResolvedSideTableCall::Boundary(boundary_id) => CallTarget::Boundary {
+                            boundary: boundary_id,
+                            installed_interrupt: None,
+                        },
+                    };
+                    let call_result = if lower_binary_operator(other).is_comparison() {
+                        result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
+                    } else {
+                        match resolved_target {
+                            ResolvedSideTableCall::Machine(machine_id) => self
+                                .signatures
+                                .get(machine_id)
+                                .and_then(|sig| sig.result)
+                                .or(result_type)
+                                .or(left.result),
+                            ResolvedSideTableCall::Boundary(_) => result_type.or(left.result),
+                        }
+                    };
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Call {
+                            callee,
+                            required_contract: None,
+                            static_reach_binding: None,
+                            static_reach_arguments: Vec::new(),
+                            forwarded_binders: Vec::new(),
+                            proof_arguments: Vec::new(),
+                            arguments: vec![left, right],
+                            designated: None,
+                        },
+                        result: call_result,
+                        source,
+                    });
+                }
+                if let (
+                    Some(ValueType::Scalar(ScalarType::IeeeFloat(left_fmt), _)),
+                    Some(ValueType::Scalar(ScalarType::IeeeFloat(right_fmt), _)),
+                ) = (left.result, right.result)
+                    && left_fmt == right_fmt
+                {
+                    let float_op_name = match other {
+                        BinaryOperator::Add => Some(("Float::add", false)),
+                        BinaryOperator::Subtract => Some(("Float::subtract", false)),
+                        BinaryOperator::Multiply => Some(("Float::multiply", false)),
+                        BinaryOperator::Divide => Some(("Float::divide", false)),
+                        BinaryOperator::Equal => Some(("Float::equal", true)),
+                        BinaryOperator::NotEqual => Some(("Float::not_equal", true)),
+                        BinaryOperator::Less => Some(("Float::less", true)),
+                        BinaryOperator::LessOrEqual => Some(("Float::less_or_equal", true)),
+                        BinaryOperator::Greater => Some(("Float::greater", true)),
+                        BinaryOperator::GreaterOrEqual => Some(("Float::greater_or_equal", true)),
+                        _ => None,
+                    };
+                    if let Some((op_name, is_comparison)) = float_op_name
+                        && let Some(operation) =
+                            language_core::float_operations::canonical_exact_entry(op_name)
+                    {
+                        let float_ty = ValueType::plain(ScalarType::IeeeFloat(left_fmt));
+                        let boundary_id = self.context.intern_float_binary_boundary(
+                            operation,
+                            left_fmt,
+                            is_comparison,
+                        );
+                        let call_result = if is_comparison {
+                            result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
+                        } else {
+                            Some(float_ty)
+                        };
+                        return Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Call {
+                                callee: CallTarget::Boundary {
+                                    boundary: boundary_id,
+                                    installed_interrupt: None,
+                                },
+                                required_contract: None,
+                                static_reach_binding: None,
+                                static_reach_arguments: Vec::new(),
+                                forwarded_binders: Vec::new(),
+                                proof_arguments: Vec::new(),
+                                arguments: vec![left, right],
+                                designated: None,
+                            },
+                            result: call_result,
+                            source,
+                        });
+                    }
+                }
+                let strict_op = lower_binary_operator(other);
+                if strict_op.is_comparison() {
+                    // Comparisons inspect raw scalar values; keeping a pure numeric-policy
+                    // qualification (`Wrapping` / `Saturating`, no predicate domains) on a
+                    // nested arithmetic operand (`cursor + lag < 32`) forces `operations.rs`
+                    // to insert a `Jump` block parameter via `establish_predicates`, hiding
+                    // the arithmetic expression identity from Stage 06 comparison proofs.
+                    for operand in [&mut left, &mut right] {
+                        if matches!(operand.kind, ExpressionKind::Strict { .. })
+                            && let Some(ValueType::Scalar(scalar, qual)) = operand.result
+                            && qual.policy.is_some()
+                            && qual.domains.is_empty()
+                        {
+                            operand.result = Some(ValueType::plain(scalar));
+                        }
+                    }
+                }
+                let is_bitwise = matches!(
+                    strict_op,
+                    Strict::BitwiseAnd | Strict::BitwiseOr | Strict::BitwiseXor
+                );
+                let operand_policy = if strict_op.is_comparison() {
+                    None
+                } else if matches!(strict_op, Strict::ShiftLeft | Strict::ShiftRight) {
+                    // A qualified count supplies only its stored integer.
+                    left.result.and_then(|value| value.qualification().policy)
+                } else {
+                    left.result
+                        .and_then(|ty| match ty {
+                            ValueType::Scalar(_, qual) => qual.policy,
+                            _ => None,
+                        })
+                        .or_else(|| {
+                            right.result.and_then(|ty| match ty {
+                                ValueType::Scalar(_, qual) => qual.policy,
+                                _ => None,
+                            })
+                        })
+                };
+                let policy = if is_bitwise {
+                    None
+                } else {
+                    Policy::of_domain(binary.policy).or(operand_policy)
+                };
+                let effective_result = if strict_op.is_comparison() {
+                    result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
+                } else {
+                    let base = if matches!(strict_op, Strict::ShiftLeft | Strict::ShiftRight) {
+                        left.result.or(result_type).or(expected_scalar)
+                    } else {
+                        result_type.or(expected_scalar).or(left.result)
+                    };
+                    if let (Some(base_ty), Some(pol)) = (base, operand_policy) {
+                        base_ty.qualified(crate::body::Qualification::of_policy(pol))
+                    } else {
+                        base
+                    }
+                };
+                Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Strict {
+                        operation: strict_op,
+                        policy,
+                        left: Box::new(left),
+                        right: Box::new(right),
+                    },
+                    result: effective_result,
+                    source,
+                })
+            }
+        }
     }
 
     pub(super) fn lower_expression_into(
@@ -1295,534 +1856,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     source,
                 })
             }
-            ExpressionNode::Binary(binary) => {
-                if matches!(
-                    binary.operator,
-                    BinaryOperator::Equal | BinaryOperator::NotEqual
-                ) && let Some(folded) = self.try_lower_type_equality_binary(
-                    binary.operator,
-                    binary.left,
-                    binary.right,
-                    source,
-                ) {
-                    return Ok(folded);
-                }
-                let is_value_binary = !matches!(
-                    binary.operator,
-                    BinaryOperator::And
-                        | BinaryOperator::Or
-                        | BinaryOperator::Equal
-                        | BinaryOperator::NotEqual
-                        | BinaryOperator::Less
-                        | BinaryOperator::LessOrEqual
-                        | BinaryOperator::Greater
-                        | BinaryOperator::GreaterOrEqual
-                );
-                let expected_scalar = if is_value_binary {
-                    result_type.or(expected).and_then(|ty| match ty {
-                        ValueType::Scalar(scalar, _) => Some(ValueType::plain(scalar)),
-                        _ => None,
-                    })
-                } else {
-                    None
-                };
-                let is_shift = matches!(
-                    binary.operator,
-                    BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
-                );
-                let mut left = self.lower_expression_into(
-                    binary.left,
-                    Default::default(),
-                    expected_scalar,
-                    false,
-                )?;
-                let mut right = self.lower_expression_into(
-                    binary.right,
-                    Default::default(),
-                    if is_shift { None } else { expected_scalar },
-                    false,
-                )?;
-                self.coerce_accessor_read_any(&mut left)?;
-                self.coerce_accessor_read_any(&mut right)?;
-                if matches!(
-                    binary.operator,
-                    BinaryOperator::Equal | BinaryOperator::NotEqual
-                ) {
-                    for operand in [&left, &right] {
-                        if let Some(ValueType::Record(record_id, qualification, _)) = operand.result
-                        {
-                            let owner = self
-                                .context
-                                .record_metadata_for(record_id)
-                                .and_then(|meta| meta.owner);
-                            super::super::access::authorize_data_whole_access(
-                                self.context,
-                                self.machine_id,
-                                owner,
-                                true,
-                                false,
-                                source,
-                            )?;
-                            for domain in qualification.domains.members() {
-                                if let Some(handle) = self
-                                    .context
-                                    .item_for_symbol(domain.declaration.arena_index())
-                                    && let syntax_trees::item::Item::Domain(definition) =
-                                        self.context.syntax.items.item(handle)
-                                    && let Some(plan) = super::super::access::domain_policy_plan(
-                                        self.context,
-                                        definition,
-                                    )
-                                    && (plan
-                                        .observations
-                                        .iter()
-                                        .any(|(_, demand)| demand.is_none())
-                                        || plan
-                                            .readers
-                                            .iter()
-                                            .any(|(_, readers)| readers.is_empty()))
-                                {
-                                    return Err(crate::reject(
-                                        self.machine_id,
-                                        source,
-                                        format!(
-                                            "equality reads the whole value, but the access policy of `{}` makes part of it inaccessible",
-                                            definition.name.as_str(self.context.syntax)
-                                        ),
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some(target_ty) = expected_scalar {
-                    let is_untyped_literal = |expr_handle: ExpressionHandle| match self
-                        .context
-                        .syntax
-                        .expressions
-                        .expression(expr_handle)
-                    {
-                        ExpressionNode::Integer(lit) => lit.landing().is_none(),
-                        ExpressionNode::Float(spelling) => spelling
-                            .literal(self.context.syntax)
-                            .is_some_and(|lit| lit.landing().is_none()),
-                        _ => false,
-                    };
-                    if is_untyped_literal(binary.left) && left.result != Some(target_ty) {
-                        self.coerce_literal_expression(binary.left, &mut left, target_ty);
-                    }
-                    if !is_shift
-                        && is_untyped_literal(binary.right)
-                        && right.result != Some(target_ty)
-                    {
-                        self.coerce_literal_expression(binary.right, &mut right, target_ty);
-                    }
-                }
-                // Short-circuit folding is only sound when the left operand is a
-                // compile-time boolean constant (for example from `T == u64` type
-                // equality). Folding `lhs || true` or `lhs && false` would discard
-                // side effects, traps, or obligations in `lhs`, and folding
-                // `lhs || false` / `lhs && true` is an unrequested optimization.
-                if binary.operator == BinaryOperator::Or {
-                    if matches!(left.kind, ExpressionKind::Boolean(true)) {
-                        return Ok(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Boolean(true),
-                            result: result_type
-                                .or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
-                            source,
-                        });
-                    }
-                    if right.result == result_type
-                        && matches!(left.kind, ExpressionKind::Boolean(false))
-                    {
-                        return Ok(right);
-                    }
-                } else if binary.operator == BinaryOperator::And {
-                    if matches!(left.kind, ExpressionKind::Boolean(false)) {
-                        return Ok(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Boolean(false),
-                            result: result_type
-                                .or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
-                            source,
-                        });
-                    }
-                    if right.result == result_type
-                        && matches!(left.kind, ExpressionKind::Boolean(true))
-                    {
-                        return Ok(right);
-                    }
-                }
-                // When expanding domain predicates (`self <= 10`), untyped integer literals
-                // inherit the peer operand's integer carrier type instead of defaulting to `u64`.
-                if !matches!(
-                    binary.operator,
-                    BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
-                ) {
-                    if let (
-                        ExpressionNode::Integer(literal),
-                        Some(
-                            peer_ty @ ValueType::Scalar(
-                                peer_scalar @ ScalarType::Integer(peer_int),
-                                _,
-                            ),
-                        ),
-                    ) = (
-                        self.context.syntax.expressions.expression(binary.right),
-                        left.result,
-                    ) && literal.landing().is_none()
-                        && !(peer_int.is_address()
-                            && matches!(
-                                binary.operator,
-                                BinaryOperator::Add | BinaryOperator::Subtract
-                            ))
-                        && right.result != Some(ValueType::plain(peer_scalar))
-                        && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
-                    {
-                        right.kind = ExpressionKind::Integer(coerced);
-                        right.result = Some(ValueType::plain(peer_scalar));
-                    } else if let (
-                        ExpressionNode::Integer(literal),
-                        Some(
-                            peer_ty @ ValueType::Scalar(
-                                peer_scalar @ ScalarType::Integer(peer_int),
-                                _,
-                            ),
-                        ),
-                    ) = (
-                        self.context.syntax.expressions.expression(binary.left),
-                        right.result,
-                    ) && literal.landing().is_none()
-                        && !(peer_int.is_address()
-                            && matches!(
-                                binary.operator,
-                                BinaryOperator::Add | BinaryOperator::Subtract
-                            ))
-                        && left.result != Some(ValueType::plain(peer_scalar))
-                        && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
-                    {
-                        left.kind = ExpressionKind::Integer(coerced);
-                        left.result = Some(ValueType::plain(peer_scalar));
-                    } else if let (
-                        ExpressionNode::Integer(literal),
-                        Some(ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
-                    ) = (
-                        self.context.syntax.expressions.expression(binary.right),
-                        left.result,
-                    ) && literal.landing().is_none()
-                        && right.result != Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)))
-                        && let Some(ieee) = float_value_from_integer_literal(literal, peer_fmt)
-                    {
-                        right.kind = ExpressionKind::Float(ieee);
-                        right.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
-                    } else if let (
-                        ExpressionNode::Integer(literal),
-                        Some(ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
-                    ) = (
-                        self.context.syntax.expressions.expression(binary.left),
-                        right.result,
-                    ) && literal.landing().is_none()
-                        && left.result != Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)))
-                        && let Some(ieee) = float_value_from_integer_literal(literal, peer_fmt)
-                    {
-                        left.kind = ExpressionKind::Float(ieee);
-                        left.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
-                    } else if let (
-                        ExpressionNode::Float(spelling),
-                        Some(peer_ty @ ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
-                    ) = (
-                        self.context.syntax.expressions.expression(binary.right),
-                        left.result,
-                    ) && right.result != Some(peer_ty)
-                        && let Some(literal) = spelling.literal(self.context.syntax)
-                        && literal.landing().is_none()
-                    {
-                        let (_, ieee) = super::super::context::float_constant(
-                            &literal,
-                            Some(ScalarType::IeeeFloat(peer_fmt)),
-                        );
-                        right.kind = ExpressionKind::Float(ieee);
-                        right.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
-                    } else if let (
-                        ExpressionNode::Float(spelling),
-                        Some(peer_ty @ ValueType::Scalar(ScalarType::IeeeFloat(peer_fmt), _)),
-                    ) = (
-                        self.context.syntax.expressions.expression(binary.left),
-                        right.result,
-                    ) && left.result != Some(peer_ty)
-                        && let Some(literal) = spelling.literal(self.context.syntax)
-                        && literal.landing().is_none()
-                    {
-                        let (_, ieee) = super::super::context::float_constant(
-                            &literal,
-                            Some(ScalarType::IeeeFloat(peer_fmt)),
-                        );
-                        left.kind = ExpressionKind::Float(ieee);
-                        left.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
-                    }
-                }
-                match binary.operator {
-                    BinaryOperator::And => Ok(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::ShortCircuit {
-                            conjunction: true,
-                            left: Box::new(left),
-                            right: Box::new(right),
-                        },
-                        result: result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
-                        source,
-                    }),
-                    BinaryOperator::Or => Ok(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::ShortCircuit {
-                            conjunction: false,
-                            left: Box::new(left),
-                            right: Box::new(right),
-                        },
-                        result: result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
-                        source,
-                    }),
-                    other => {
-                        // Custom operator machine overload (e.g. `machine == f64::Marked::same`).
-                        let left_domain = self.expression_semantic_domain(binary.left, &left);
-                        let right_domain = self.expression_semantic_domain(binary.right, &right);
-                        // IEEE-754 unary negation (`-x`) flips the sign bit (`F32::negate` /
-                        // `F64::negate`) rather than subtracting from `+0.0`, which would map
-                        // `-(+0.0)` to `+0.0` under round-to-nearest-even.
-                        if binary.negation
-                            && other == BinaryOperator::Subtract
-                            && right_domain.is_none()
-                            && let Some(ValueType::Scalar(ScalarType::IeeeFloat(right_fmt), _)) =
-                                right.result
-                        {
-                            let op_name = match right_fmt {
-                                IeeeFloatFormat::Binary32 => "F32::negate",
-                                IeeeFloatFormat::Binary64 => "F64::negate",
-                            };
-                            if let Some(operation) =
-                                language_core::float_operations::canonical_exact_entry(op_name)
-                            {
-                                let float_ty = ValueType::plain(ScalarType::IeeeFloat(right_fmt));
-                                let boundary_id = self
-                                    .context
-                                    .intern_float_unary_boundary(operation, right_fmt);
-                                return Ok(Expression {
-                                    call_context: None,
-                                    kind: ExpressionKind::Call {
-                                        callee: CallTarget::Boundary {
-                                            boundary: boundary_id,
-                                            installed_interrupt: None,
-                                        },
-                                        required_contract: None,
-                                        static_reach_binding: None,
-                                        static_reach_arguments: Vec::new(),
-                                        forwarded_binders: Vec::new(),
-                                        proof_arguments: Vec::new(),
-                                        arguments: vec![right],
-                                        designated: None,
-                                    },
-                                    result: Some(float_ty),
-                                    source,
-                                });
-                            }
-                        }
-                        let custom_operator_target = self
-                            .context
-                            .resolve_call_target(
-                                self.source,
-                                self.boundary_call_site_scope(),
-                                handle,
-                                ExpressionHandle::default(),
-                                result_type,
-                            )
-                            .or_else(|| {
-                                let left_ty = left.result?;
-                                let right_ty = right.result?;
-                                self.context
-                                    .resolve_operator_machine(
-                                        self.machine_id,
-                                        other,
-                                        left_ty,
-                                        right_ty,
-                                        left_domain,
-                                        right_domain,
-                                        self.signatures,
-                                    )
-                                    .map(ResolvedSideTableCall::Machine)
-                            });
-                        if let Some(resolved_target) = custom_operator_target {
-                            let callee = match resolved_target {
-                                ResolvedSideTableCall::Machine(machine_id) => {
-                                    CallTarget::Machine(machine_id)
-                                }
-                                ResolvedSideTableCall::Boundary(boundary_id) => {
-                                    CallTarget::Boundary {
-                                        boundary: boundary_id,
-                                        installed_interrupt: None,
-                                    }
-                                }
-                            };
-                            let call_result = if lower_binary_operator(other).is_comparison() {
-                                result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
-                            } else {
-                                match resolved_target {
-                                    ResolvedSideTableCall::Machine(machine_id) => self
-                                        .signatures
-                                        .get(machine_id)
-                                        .and_then(|sig| sig.result)
-                                        .or(result_type)
-                                        .or(left.result),
-                                    ResolvedSideTableCall::Boundary(_) => {
-                                        result_type.or(left.result)
-                                    }
-                                }
-                            };
-                            return Ok(Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Call {
-                                    callee,
-                                    required_contract: None,
-                                    static_reach_binding: None,
-                                    static_reach_arguments: Vec::new(),
-                                    forwarded_binders: Vec::new(),
-                                    proof_arguments: Vec::new(),
-                                    arguments: vec![left, right],
-                                    designated: None,
-                                },
-                                result: call_result,
-                                source,
-                            });
-                        }
-                        if let (
-                            Some(ValueType::Scalar(ScalarType::IeeeFloat(left_fmt), _)),
-                            Some(ValueType::Scalar(ScalarType::IeeeFloat(right_fmt), _)),
-                        ) = (left.result, right.result)
-                            && left_fmt == right_fmt
-                        {
-                            let float_op_name = match other {
-                                BinaryOperator::Add => Some(("Float::add", false)),
-                                BinaryOperator::Subtract => Some(("Float::subtract", false)),
-                                BinaryOperator::Multiply => Some(("Float::multiply", false)),
-                                BinaryOperator::Divide => Some(("Float::divide", false)),
-                                BinaryOperator::Equal => Some(("Float::equal", true)),
-                                BinaryOperator::NotEqual => Some(("Float::not_equal", true)),
-                                BinaryOperator::Less => Some(("Float::less", true)),
-                                BinaryOperator::LessOrEqual => Some(("Float::less_or_equal", true)),
-                                BinaryOperator::Greater => Some(("Float::greater", true)),
-                                BinaryOperator::GreaterOrEqual => {
-                                    Some(("Float::greater_or_equal", true))
-                                }
-                                _ => None,
-                            };
-                            if let Some((op_name, is_comparison)) = float_op_name
-                                && let Some(operation) =
-                                    language_core::float_operations::canonical_exact_entry(op_name)
-                            {
-                                let float_ty = ValueType::plain(ScalarType::IeeeFloat(left_fmt));
-                                let boundary_id = self.context.intern_float_binary_boundary(
-                                    operation,
-                                    left_fmt,
-                                    is_comparison,
-                                );
-                                let call_result = if is_comparison {
-                                    result_type
-                                        .or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
-                                } else {
-                                    Some(float_ty)
-                                };
-                                return Ok(Expression {
-                                    call_context: None,
-                                    kind: ExpressionKind::Call {
-                                        callee: CallTarget::Boundary {
-                                            boundary: boundary_id,
-                                            installed_interrupt: None,
-                                        },
-                                        required_contract: None,
-                                        static_reach_binding: None,
-                                        static_reach_arguments: Vec::new(),
-                                        forwarded_binders: Vec::new(),
-                                        proof_arguments: Vec::new(),
-                                        arguments: vec![left, right],
-                                        designated: None,
-                                    },
-                                    result: call_result,
-                                    source,
-                                });
-                            }
-                        }
-                        let strict_op = lower_binary_operator(other);
-                        if strict_op.is_comparison() {
-                            // Comparisons inspect raw scalar values; keeping a pure numeric-policy
-                            // qualification (`Wrapping` / `Saturating`, no predicate domains) on a
-                            // nested arithmetic operand (`cursor + lag < 32`) forces `operations.rs`
-                            // to insert a `Jump` block parameter via `establish_predicates`, hiding
-                            // the arithmetic expression identity from Stage 06 comparison proofs.
-                            for operand in [&mut left, &mut right] {
-                                if matches!(operand.kind, ExpressionKind::Strict { .. })
-                                    && let Some(ValueType::Scalar(scalar, qual)) = operand.result
-                                    && qual.policy.is_some()
-                                    && qual.domains.is_empty()
-                                {
-                                    operand.result = Some(ValueType::plain(scalar));
-                                }
-                            }
-                        }
-                        let is_bitwise = matches!(
-                            strict_op,
-                            Strict::BitwiseAnd | Strict::BitwiseOr | Strict::BitwiseXor
-                        );
-                        let operand_policy = if strict_op.is_comparison() {
-                            None
-                        } else if matches!(strict_op, Strict::ShiftLeft | Strict::ShiftRight) {
-                            // A qualified count supplies only its stored integer.
-                            left.result.and_then(|value| value.qualification().policy)
-                        } else {
-                            left.result
-                                .and_then(|ty| match ty {
-                                    ValueType::Scalar(_, qual) => qual.policy,
-                                    _ => None,
-                                })
-                                .or_else(|| {
-                                    right.result.and_then(|ty| match ty {
-                                        ValueType::Scalar(_, qual) => qual.policy,
-                                        _ => None,
-                                    })
-                                })
-                        };
-                        let policy = if is_bitwise {
-                            None
-                        } else {
-                            Policy::of_domain(binary.policy).or(operand_policy)
-                        };
-                        let effective_result = if strict_op.is_comparison() {
-                            result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
-                        } else {
-                            let base =
-                                if matches!(strict_op, Strict::ShiftLeft | Strict::ShiftRight) {
-                                    left.result.or(result_type).or(expected_scalar)
-                                } else {
-                                    result_type.or(expected_scalar).or(left.result)
-                                };
-                            if let (Some(base_ty), Some(pol)) = (base, operand_policy) {
-                                base_ty.qualified(crate::body::Qualification::of_policy(pol))
-                            } else {
-                                base
-                            }
-                        };
-                        Ok(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Strict {
-                                operation: strict_op,
-                                policy,
-                                left: Box::new(left),
-                                right: Box::new(right),
-                            },
-                            result: effective_result,
-                            source,
-                        })
-                    }
-                }
+            ExpressionNode::Binary(_) => {
+                self.lower_binary_expression(handle, result_type, expected, source)
             }
             ExpressionNode::Unary(unary) => {
                 let operand = self.lower_expression(unary.operand)?;

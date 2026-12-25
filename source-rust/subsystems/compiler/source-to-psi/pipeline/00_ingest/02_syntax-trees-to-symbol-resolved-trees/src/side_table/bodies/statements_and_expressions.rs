@@ -799,8 +799,16 @@ fn resolve_expression_inner(
             None
         }
         ExpressionNode::Binary(binary) => {
-            resolve_expression(ast, sink, symbols, scope, source_id, binary.left, false);
-            resolve_expression(ast, sink, symbols, scope, source_id, binary.right, false);
+            let mut rights = vec![binary.right];
+            let mut cursor = binary.left;
+            while let ExpressionNode::Binary(inner) = ast.expressions.expression(cursor) {
+                rights.push(inner.right);
+                cursor = inner.left;
+            }
+            resolve_expression(ast, sink, symbols, scope, source_id, cursor, false);
+            for right in rights.into_iter().rev() {
+                resolve_expression(ast, sink, symbols, scope, source_id, right, false);
+            }
             None
         }
         ExpressionNode::Unary(unary) => {

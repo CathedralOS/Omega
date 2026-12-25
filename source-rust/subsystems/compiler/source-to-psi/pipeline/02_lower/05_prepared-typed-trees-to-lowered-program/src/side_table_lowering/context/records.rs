@@ -105,257 +105,33 @@ impl<'a> SideTableContext<'a> {
         } else {
             format!("{name}@{owner_symbol}")
         };
-        let multiplicity = if self
+        let is_layout_storage = self
             .resolved
             .layout_storage_symbols
             .iter()
-            .any(|symbol| symbol.raw() == owner_symbol)
+            .any(|symbol| symbol.raw() == owner_symbol);
+        let record_name = if type_args.is_empty() {
+            base_name.clone()
+        } else {
+            self.format_data_record_name(&base_name, definition, type_args, spec_type_args)
+        };
+        if is_layout_storage
+            && let Some(record_id) = self.try_declare_layout_storage_record(
+                machine_id,
+                owner_symbol,
+                &base_name,
+                &record_name,
+                type_args,
+                spec_type_args,
+            )?
         {
+            return Ok(record_id);
+        }
+        let multiplicity = if is_layout_storage {
             self.layout_storage_multiplicity(machine_id, type_args, spec_type_args)?
         } else {
             source_multiplicity(definition.properties.multiplicity)
         };
-        let record_name = if type_args.is_empty() {
-            base_name.clone()
-        } else {
-            use application_identity::type_identity::encoding::{atom, compound};
-            use application_identity::type_identity::vocabulary::{Label, TypeForm};
-            let definition_type_params = self
-                .syntax
-                .items
-                .type_parameters(definition.type_parameters);
-            let formatted_args: Vec<String> = type_args
-                .iter()
-                .enumerate()
-                .map(|(arg_index, &raw_arg)| {
-                    if definition_type_params
-                        .get(arg_index)
-                        .is_some_and(|parameter| {
-                            matches!(
-                                parameter.kind,
-                                syntax_trees::item::TypeParameterKind::Value { .. }
-                            )
-                        })
-                    {
-                        return compound(TypeForm::Named, [atom(Label::Name, "value_index")]);
-                    }
-                    if let Some(const_val) = self.resolve_raw_const_arg_u64(raw_arg) {
-                        return compound(
-                            TypeForm::Named,
-                            [atom(Label::Name, &const_val.to_string())],
-                        );
-                    }
-                    if let Some(flag) = self.resolve_raw_const_arg_bool(raw_arg) {
-                        return compound(
-                            TypeForm::Named,
-                            [atom(Label::Name, if flag { "true" } else { "false" })],
-                        );
-                    }
-                    if let Some(arg_ty) = TypeId::new(raw_arg)
-                        && let Some(arg_row) = self.typed.type_pool.row(arg_ty)
-                    {
-                        match arg_row.kind {
-                            TypeKind::GenericParam => {
-                                if let Some(witness_id) = self
-                                    .active_some_witness_for_param(arg_row.data_second as usize)
-                                    .or_else(|| {
-                                        self.some_witness_for_owner_param(
-                                            arg_row.data_first,
-                                            arg_row.data_second as usize,
-                                        )
-                                    })
-                                    && let Some(witness_rec) = self.records.get(witness_id)
-                                {
-                                    return witness_rec.identity.as_ref().to_owned();
-                                }
-                            }
-                            TypeKind::Data => {
-                                if let Some(rec_id) = self.record_for_symbol(arg_row.data_first)
-                                    && let Some(rec) = self.records.get(rec_id)
-                                {
-                                    if rec.declaration_identity.is_type_application() {
-                                        return rec.identity.as_ref().to_owned();
-                                    }
-                                    return compound(
-                                        TypeForm::Named,
-                                        [atom(Label::Name, &rec.identity)],
-                                    );
-                                }
-                            }
-                            TypeKind::GenericInstance => {
-                                if let Some(rec_id) = self.record_for_type(arg_ty)
-                                    && let Some(rec) = self.records.get(rec_id)
-                                    && rec.declaration_identity.is_type_application()
-                                {
-                                    return rec.identity.as_ref().to_owned();
-                                }
-                            }
-                            _ => {
-                                if let Some(scalar_name) = self.typed.type_pool.scalar_name(arg_ty)
-                                {
-                                    return compound(
-                                        TypeForm::Named,
-                                        [atom(Label::Name, &scalar_name)],
-                                    );
-                                }
-                            }
-                        }
-                    }
-                    let (canonical, substituted) =
-                        self.canonicalize_generic_arg(raw_arg, spec_type_args, 0);
-                    if substituted || !matches!(canonical, CanonicalGenericArg::Raw(_)) {
-                        return self.format_canonical_generic_arg(&canonical);
-                    }
-                    compound(TypeForm::Named, [atom(Label::Name, &format!("#{raw_arg}"))])
-                })
-                .collect();
-            compound(
-                TypeForm::Generic,
-                std::iter::once(atom(Label::Name, &base_name)).chain(formatted_args),
-            )
-        };
-        // `LayoutStorage<Value, Policy>` clones the schema record's shape with freshly
-        // allocated field/case IDs so its `AuthoredLayout` (`Overlay` vs `SeparateFields`)
-        // does not alias the underlying schema record's structural paths.
-        if self
-            .resolved
-            .layout_storage_symbols
-            .iter()
-            .any(|symbol| symbol.raw() == owner_symbol)
-            && let &[value_raw, policy_raw] = type_args
-            && let Some(value_ty) = TypeId::new(value_raw)
-            && let Some(ValueType::Record(schema_record_id, _, _)) =
-                self.lower_type(machine_id, value_ty, spec_type_args)?
-            && let (Some(schema_record), Some(schema_meta)) = (
-                self.records.get(schema_record_id).cloned(),
-                self.record_metadata_for(schema_record_id).cloned(),
-            )
-        {
-            let mut field_pairs = Vec::new();
-            let mut case_pairs = Vec::new();
-            let shape = match schema_record.shape {
-                StorageShape::Record(fields) => {
-                    let mut new_fields = Vec::with_capacity(fields.len());
-                    for mut field in fields {
-                        let old_id = field.id;
-                        let new_id = self.allocate_field_id();
-                        field.id = new_id;
-                        field_pairs.push((new_id, old_id));
-                        new_fields.push(field);
-                    }
-                    StorageShape::Record(new_fields)
-                }
-                StorageShape::Sum(cases) => {
-                    let mut new_cases = Vec::with_capacity(cases.len());
-                    for mut case_ty in cases {
-                        let old_case_id = case_ty.id;
-                        let new_case_id = self.allocate_case_id();
-                        case_ty.id = new_case_id;
-                        let mut payload_field_pairs = Vec::with_capacity(case_ty.fields.len());
-                        for field in &mut case_ty.fields {
-                            let old_id = field.id;
-                            let new_id = self.allocate_field_id();
-                            field.id = new_id;
-                            payload_field_pairs.push((new_id, old_id));
-                        }
-                        case_pairs.push(super::LoweredLayoutStorageCasePair {
-                            record_case: new_case_id,
-                            schema_case: old_case_id,
-                            payload_field_pairs,
-                        });
-                        new_cases.push(case_ty);
-                    }
-                    StorageShape::Sum(new_cases)
-                }
-                other => other,
-            };
-            let mut erased = Vec::with_capacity(schema_record.erased.len());
-            for mut ef in schema_record.erased {
-                ef.id = self.allocate_field_id();
-                erased.push(ef);
-            }
-            let value_symbol_id = self
-                .typed
-                .type_pool
-                .row(value_ty)
-                .map_or(0, |row| row.data_first);
-            let (policy_symbol_id, policy_const_args) =
-                if let Some(sym) = prepared_source::side_table::decode_spec_symbol(policy_raw) {
-                    (sym, Vec::new())
-                } else {
-                    TypeId::new(policy_raw)
-                        .and_then(|pt| self.typed.type_pool.row(pt))
-                        .map(|prow| {
-                            let consts = if prow.kind == TypeKind::GenericInstance {
-                                self.typed
-                                    .type_pool
-                                    .arguments_slice(prow.data_second, prow.data_third)
-                                    .iter()
-                                    .filter_map(|&raw| {
-                                        self.resolve_raw_const_arg_u64(raw).or_else(|| {
-                                            let arg_ty = TypeId::new(raw)?;
-                                            let arg_row = self.typed.type_pool.row(arg_ty)?;
-                                            if arg_row.kind == TypeKind::GenericParam {
-                                                let slot = arg_row.data_second as usize;
-                                                spec_type_args.get(slot).and_then(|&spec_arg| {
-                                                    self.resolve_raw_const_arg_u64(spec_arg)
-                                                })
-                                            } else {
-                                                None
-                                            }
-                                        })
-                                    })
-                                    .collect()
-                            } else {
-                                Vec::new()
-                            };
-                            (prow.data_first, consts)
-                        })
-                        .unwrap_or((0, Vec::new()))
-                };
-            let mut layouts = self.prepared.fixed_layouts.iter().filter(|entry| {
-                entry.value_symbol_id == value_symbol_id
-                    && entry.policy_symbol_id == policy_symbol_id
-                    && entry.policy_const_args == policy_const_args
-            });
-            let is_overlay = layouts.any(|entry| entry.is_overlay);
-            let record_id = self.records.push(RecordType {
-                declaration_identity: if type_args.is_empty() {
-                    crate::body::RecordIdentity::Structural
-                } else {
-                    crate::body::RecordIdentity::Generic(std::sync::Arc::from(base_name.as_str()))
-                },
-                multiplicity,
-                cleanup: None,
-                identity: std::sync::Arc::from(record_name),
-                shape,
-                requires: Vec::new(),
-                authored_layout: Some(if is_overlay {
-                    crate::body::AuthoredLayout::Overlay
-                } else {
-                    crate::body::AuthoredLayout::SeparateFields
-                }),
-                has_erased_lifetimes: schema_record.has_erased_lifetimes,
-                erased,
-            });
-            self.record_metadata.push(LoweredRecordMetadata {
-                owner: SymbolId::new(owner_symbol),
-                field_names: schema_meta.field_names,
-                case_names: schema_meta.case_names,
-                case_field_names: schema_meta.case_field_names,
-            });
-            self.layout_storage_records
-                .push(LoweredLayoutStorageRecord {
-                    record_id,
-                    schema_record_id,
-                    value_symbol_id,
-                    policy_symbol_id,
-                    policy_const_args,
-                    field_pairs,
-                    case_pairs,
-                });
-            return Ok(record_id);
-        }
         // Existential `some` parameters materialize as linear opaque witness records
         // scoped to this declaration and drained into `package_schemas` once the shape is lowered.
         let prev_witnesses_len = self.active_some_witnesses.len();
@@ -577,95 +353,368 @@ impl<'a> SideTableContext<'a> {
             case_names: case_names.into_iter().map(std::sync::Arc::from).collect(),
             case_field_names,
         });
-        if let Some(policy) = definition.access_policy.as_deref() {
-            let policy_span = policy
-                .path
-                .last()
-                .map_or(definition.name.source_span(), |member| member.source_span());
-            let plan = super::super::access::policy_plan(self, policy).ok_or_else(|| {
-                crate::reject(
-                    machine_id,
-                    crate::SourceOrigin::of(policy_span),
-                    "data access policy could not be resolved",
-                )
-            })?;
-            if !plan.observations.is_empty() {
-                return Err(crate::reject(
-                    machine_id,
-                    crate::SourceOrigin::of(policy_span),
-                    "data declaration access policies do not support field observations; attach observations to a placed view or named domain",
-                ));
-            }
-            for (region, callers) in plan.readers.iter().chain(&plan.writers) {
-                if let super::super::access::PolicyRegion::Field { owner, .. } = region
-                    && *owner != owner_symbol
-                {
-                    return Err(crate::reject(
-                        machine_id,
-                        crate::SourceOrigin::of(policy_span),
-                        "data access policy rule targets another type",
-                    ));
-                }
-                for &expr in callers {
-                    if super::super::access::callable_symbol(self, expr).is_none() {
-                        return Err(crate::reject(
-                            machine_id,
-                            crate::SourceOrigin::of(policy_span),
-                            "data access policy caller entry must resolve to a machine declaration",
-                        ));
-                    }
-                }
-            }
-            let auto_cleanup = plan
-                .auto_cleanup
-                .map(|expr| {
-                    super::super::access::callable_symbol(self, expr).ok_or_else(|| {
-                        crate::reject(
-                            machine_id,
-                            crate::SourceOrigin::of(policy_span),
-                            "auto_cleanup must resolve to a machine declaration",
+        if definition.access_policy.is_some() {
+            self.register_data_access_policy(machine_id, owner_symbol, definition, record_id)?;
+        }
+        Ok(record_id)
+    }
+
+    #[inline(never)]
+    fn format_data_record_name(
+        &self,
+        base_name: &str,
+        definition: &DataDefinition,
+        type_args: &[u32],
+        spec_type_args: &[u32],
+    ) -> String {
+        use application_identity::type_identity::encoding::{atom, compound};
+        use application_identity::type_identity::vocabulary::{Label, TypeForm};
+        let definition_type_params = self
+            .syntax
+            .items
+            .type_parameters(definition.type_parameters);
+        let formatted_args: Vec<String> = type_args
+            .iter()
+            .enumerate()
+            .map(|(arg_index, &raw_arg)| {
+                if definition_type_params
+                    .get(arg_index)
+                    .is_some_and(|parameter| {
+                        matches!(
+                            parameter.kind,
+                            syntax_trees::item::TypeParameterKind::Value { .. }
                         )
                     })
-                })
-                .transpose()?;
-            let mut consumer_rows = Vec::with_capacity(plan.consumers.len());
-            for row in plan.consumers {
-                let mut resolved_row = Vec::with_capacity(row.len());
-                for expr in row {
-                    let entry =
-                        super::super::access::callable_symbol(self, expr).ok_or_else(|| {
-                            crate::reject(
-                                machine_id,
-                                crate::SourceOrigin::of(policy_span),
-                                "allow_consumers entry must resolve to a machine declaration",
-                            )
-                        })?;
-                    resolved_row.push(entry);
+                {
+                    return compound(TypeForm::Named, [atom(Label::Name, "value_index")]);
                 }
-                consumer_rows.push(resolved_row);
+                if let Some(const_val) = self.resolve_raw_const_arg_u64(raw_arg) {
+                    return compound(TypeForm::Named, [atom(Label::Name, &const_val.to_string())]);
+                }
+                if let Some(flag) = self.resolve_raw_const_arg_bool(raw_arg) {
+                    return compound(
+                        TypeForm::Named,
+                        [atom(Label::Name, if flag { "true" } else { "false" })],
+                    );
+                }
+                if let Some(arg_ty) = TypeId::new(raw_arg)
+                    && let Some(arg_row) = self.typed.type_pool.row(arg_ty)
+                {
+                    match arg_row.kind {
+                        TypeKind::GenericParam => {
+                            if let Some(witness_id) = self
+                                .active_some_witness_for_param(arg_row.data_second as usize)
+                                .or_else(|| {
+                                    self.some_witness_for_owner_param(
+                                        arg_row.data_first,
+                                        arg_row.data_second as usize,
+                                    )
+                                })
+                                && let Some(witness_rec) = self.records.get(witness_id)
+                            {
+                                return witness_rec.identity.as_ref().to_owned();
+                            }
+                        }
+                        TypeKind::Data => {
+                            if let Some(rec_id) = self.record_for_symbol(arg_row.data_first)
+                                && let Some(rec) = self.records.get(rec_id)
+                            {
+                                if rec.declaration_identity.is_type_application() {
+                                    return rec.identity.as_ref().to_owned();
+                                }
+                                return compound(
+                                    TypeForm::Named,
+                                    [atom(Label::Name, &rec.identity)],
+                                );
+                            }
+                        }
+                        TypeKind::GenericInstance => {
+                            if let Some(rec_id) = self.record_for_type(arg_ty)
+                                && let Some(rec) = self.records.get(rec_id)
+                                && rec.declaration_identity.is_type_application()
+                            {
+                                return rec.identity.as_ref().to_owned();
+                            }
+                        }
+                        _ => {
+                            if let Some(scalar_name) = self.typed.type_pool.scalar_name(arg_ty) {
+                                return compound(
+                                    TypeForm::Named,
+                                    [atom(Label::Name, &scalar_name)],
+                                );
+                            }
+                        }
+                    }
+                }
+                let (canonical, substituted) =
+                    self.canonicalize_generic_arg(raw_arg, spec_type_args, 0);
+                if substituted || !matches!(canonical, CanonicalGenericArg::Raw(_)) {
+                    return self.format_canonical_generic_arg(&canonical);
+                }
+                compound(TypeForm::Named, [atom(Label::Name, &format!("#{raw_arg}"))])
+            })
+            .collect();
+        compound(
+            TypeForm::Generic,
+            std::iter::once(atom(Label::Name, base_name)).chain(formatted_args),
+        )
+    }
+
+    // `LayoutStorage<Value, Policy>` clones the schema record's shape with freshly
+    // allocated field/case IDs so its `AuthoredLayout` (`Overlay` vs `SeparateFields`)
+    // does not alias the underlying schema record's structural paths.
+    #[inline(never)]
+    fn try_declare_layout_storage_record(
+        &mut self,
+        machine_id: MachineId,
+        owner_symbol: u32,
+        base_name: &str,
+        record_name: &str,
+        type_args: &[u32],
+        spec_type_args: &[u32],
+    ) -> Checked<Option<StructuralTypeId>> {
+        let multiplicity =
+            self.layout_storage_multiplicity(machine_id, type_args, spec_type_args)?;
+        let &[value_raw, policy_raw] = type_args else {
+            return Ok(None);
+        };
+        let Some(value_ty) = TypeId::new(value_raw) else {
+            return Ok(None);
+        };
+        let Some(ValueType::Record(schema_record_id, _, _)) =
+            self.lower_type(machine_id, value_ty, spec_type_args)?
+        else {
+            return Ok(None);
+        };
+        let (Some(schema_record), Some(schema_meta)) = (
+            self.records.get(schema_record_id).cloned(),
+            self.record_metadata_for(schema_record_id).cloned(),
+        ) else {
+            return Ok(None);
+        };
+        let mut field_pairs = Vec::new();
+        let mut case_pairs = Vec::new();
+        let shape = match schema_record.shape {
+            StorageShape::Record(fields) => {
+                let mut new_fields = Vec::with_capacity(fields.len());
+                for mut field in fields {
+                    let old_id = field.id;
+                    let new_id = self.allocate_field_id();
+                    field.id = new_id;
+                    field_pairs.push((new_id, old_id));
+                    new_fields.push(field);
+                }
+                StorageShape::Record(new_fields)
             }
-            if let Some((cleanup_symbol, cleanup_span)) = auto_cleanup
-                && (consumer_rows.is_empty()
-                    || !consumer_rows
-                        .iter()
-                        .all(|row| row.iter().any(|&(sym, _)| sym == cleanup_symbol)))
+            StorageShape::Sum(cases) => {
+                let mut new_cases = Vec::with_capacity(cases.len());
+                for mut case_ty in cases {
+                    let old_case_id = case_ty.id;
+                    let new_case_id = self.allocate_case_id();
+                    case_ty.id = new_case_id;
+                    let mut payload_field_pairs = Vec::with_capacity(case_ty.fields.len());
+                    for field in &mut case_ty.fields {
+                        let old_id = field.id;
+                        let new_id = self.allocate_field_id();
+                        field.id = new_id;
+                        payload_field_pairs.push((new_id, old_id));
+                    }
+                    case_pairs.push(super::LoweredLayoutStorageCasePair {
+                        record_case: new_case_id,
+                        schema_case: old_case_id,
+                        payload_field_pairs,
+                    });
+                    new_cases.push(case_ty);
+                }
+                StorageShape::Sum(new_cases)
+            }
+            other => other,
+        };
+        let mut erased = Vec::with_capacity(schema_record.erased.len());
+        for mut ef in schema_record.erased {
+            ef.id = self.allocate_field_id();
+            erased.push(ef);
+        }
+        let value_symbol_id = self
+            .typed
+            .type_pool
+            .row(value_ty)
+            .map_or(0, |row| row.data_first);
+        let (policy_symbol_id, policy_const_args) =
+            if let Some(sym) = prepared_source::side_table::decode_spec_symbol(policy_raw) {
+                (sym, Vec::new())
+            } else {
+                TypeId::new(policy_raw)
+                    .and_then(|pt| self.typed.type_pool.row(pt))
+                    .map(|prow| {
+                        let consts = if prow.kind == TypeKind::GenericInstance {
+                            self.typed
+                                .type_pool
+                                .arguments_slice(prow.data_second, prow.data_third)
+                                .iter()
+                                .filter_map(|&raw| {
+                                    self.resolve_raw_const_arg_u64(raw).or_else(|| {
+                                        let arg_ty = TypeId::new(raw)?;
+                                        let arg_row = self.typed.type_pool.row(arg_ty)?;
+                                        if arg_row.kind == TypeKind::GenericParam {
+                                            let slot = arg_row.data_second as usize;
+                                            spec_type_args.get(slot).and_then(|&spec_arg| {
+                                                self.resolve_raw_const_arg_u64(spec_arg)
+                                            })
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                })
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        (prow.data_first, consts)
+                    })
+                    .unwrap_or((0, Vec::new()))
+            };
+        let mut layouts = self.prepared.fixed_layouts.iter().filter(|entry| {
+            entry.value_symbol_id == value_symbol_id
+                && entry.policy_symbol_id == policy_symbol_id
+                && entry.policy_const_args == policy_const_args
+        });
+        let is_overlay = layouts.any(|entry| entry.is_overlay);
+        let record_id = self.records.push(RecordType {
+            declaration_identity: if type_args.is_empty() {
+                crate::body::RecordIdentity::Structural
+            } else {
+                crate::body::RecordIdentity::Generic(std::sync::Arc::from(base_name))
+            },
+            multiplicity,
+            cleanup: None,
+            identity: std::sync::Arc::from(record_name),
+            shape,
+            requires: Vec::new(),
+            authored_layout: Some(if is_overlay {
+                crate::body::AuthoredLayout::Overlay
+            } else {
+                crate::body::AuthoredLayout::SeparateFields
+            }),
+            has_erased_lifetimes: schema_record.has_erased_lifetimes,
+            erased,
+        });
+        self.record_metadata.push(LoweredRecordMetadata {
+            owner: SymbolId::new(owner_symbol),
+            field_names: schema_meta.field_names,
+            case_names: schema_meta.case_names,
+            case_field_names: schema_meta.case_field_names,
+        });
+        self.layout_storage_records
+            .push(LoweredLayoutStorageRecord {
+                record_id,
+                schema_record_id,
+                value_symbol_id,
+                policy_symbol_id,
+                policy_const_args,
+                field_pairs,
+                case_pairs,
+            });
+        Ok(Some(record_id))
+    }
+
+    #[inline(never)]
+    fn register_data_access_policy(
+        &mut self,
+        machine_id: MachineId,
+        owner_symbol: u32,
+        definition: &DataDefinition,
+        record_id: StructuralTypeId,
+    ) -> Checked<()> {
+        let Some(policy) = definition.access_policy.as_deref() else {
+            return Ok(());
+        };
+        let policy_span = policy
+            .path
+            .last()
+            .map_or(definition.name.source_span(), |member| member.source_span());
+        let plan = super::super::access::policy_plan(self, policy).ok_or_else(|| {
+            crate::reject(
+                machine_id,
+                crate::SourceOrigin::of(policy_span),
+                "data access policy could not be resolved",
+            )
+        })?;
+        if !plan.observations.is_empty() {
+            return Err(crate::reject(
+                machine_id,
+                crate::SourceOrigin::of(policy_span),
+                "data declaration access policies do not support field observations; attach observations to a placed view or named domain",
+            ));
+        }
+        for (region, callers) in plan.readers.iter().chain(&plan.writers) {
+            if let super::super::access::PolicyRegion::Field { owner, .. } = region
+                && *owner != owner_symbol
             {
                 return Err(crate::reject(
                     machine_id,
-                    crate::SourceOrigin::of(cleanup_span),
-                    "auto_cleanup requires an explicit allow_consumers rule authorizing the cleanup machine",
+                    crate::SourceOrigin::of(policy_span),
+                    "data access policy rule targets another type",
                 ));
             }
-            if auto_cleanup.is_some() || !consumer_rows.is_empty() {
-                self.pending_cleanups.push(super::PendingRecordCleanup {
-                    record: record_id,
-                    auto_cleanup,
-                    consumer_rows,
-                    policy_span,
-                });
+            for &expr in callers {
+                if super::super::access::callable_symbol(self, expr).is_none() {
+                    return Err(crate::reject(
+                        machine_id,
+                        crate::SourceOrigin::of(policy_span),
+                        "data access policy caller entry must resolve to a machine declaration",
+                    ));
+                }
             }
         }
-        Ok(record_id)
+        let auto_cleanup = plan
+            .auto_cleanup
+            .map(|expr| {
+                super::super::access::callable_symbol(self, expr).ok_or_else(|| {
+                    crate::reject(
+                        machine_id,
+                        crate::SourceOrigin::of(policy_span),
+                        "auto_cleanup must resolve to a machine declaration",
+                    )
+                })
+            })
+            .transpose()?;
+        let mut consumer_rows = Vec::with_capacity(plan.consumers.len());
+        for row in plan.consumers {
+            let mut resolved_row = Vec::with_capacity(row.len());
+            for expr in row {
+                let entry = super::super::access::callable_symbol(self, expr).ok_or_else(|| {
+                    crate::reject(
+                        machine_id,
+                        crate::SourceOrigin::of(policy_span),
+                        "allow_consumers entry must resolve to a machine declaration",
+                    )
+                })?;
+                resolved_row.push(entry);
+            }
+            consumer_rows.push(resolved_row);
+        }
+        if let Some((cleanup_symbol, cleanup_span)) = auto_cleanup
+            && (consumer_rows.is_empty()
+                || !consumer_rows
+                    .iter()
+                    .all(|row| row.iter().any(|&(sym, _)| sym == cleanup_symbol)))
+        {
+            return Err(crate::reject(
+                machine_id,
+                crate::SourceOrigin::of(cleanup_span),
+                "auto_cleanup requires an explicit allow_consumers rule authorizing the cleanup machine",
+            ));
+        }
+        if auto_cleanup.is_some() || !consumer_rows.is_empty() {
+            self.pending_cleanups.push(super::PendingRecordCleanup {
+                record: record_id,
+                auto_cleanup,
+                consumer_rows,
+                policy_span,
+            });
+        }
+        Ok(())
     }
 
     /// A literal inferred at an unapplied declaration can acquire its contextual
@@ -1506,6 +1555,7 @@ impl<'a> SideTableContext<'a> {
     // A run owns its elements outside its inline storage and count fields.
     // Keep their lenders in the run's erased lifetime slot so the ordinary
     // boundary lifetime relation transfers them on initialization and move-out.
+    #[inline(never)]
     fn element_arg_retains_borrowed_storage(
         &mut self,
         machine_id: MachineId,
@@ -1639,6 +1689,7 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn erased_scalar_field(
         &mut self,
         machine_id: MachineId,
@@ -1682,6 +1733,7 @@ impl<'a> SideTableContext<'a> {
         })
     }
 
+    #[inline(never)]
     pub(super) fn lower_opaque_data_shape(
         &mut self,
         machine_id: MachineId,
@@ -1761,6 +1813,7 @@ impl<'a> SideTableContext<'a> {
         )
     }
 
+    #[inline(never)]
     pub(super) fn lower_data_shape(
         &mut self,
         machine_id: MachineId,
@@ -1773,142 +1826,49 @@ impl<'a> SideTableContext<'a> {
         let has_variants = members
             .iter()
             .any(|member| matches!(member, DataMember::Variant(_)));
-
         if has_variants {
-            let mut cases = Vec::new();
-            let mut case_names = Vec::new();
-            let mut case_field_names = CaseFieldNames::new();
-
-            for member in members {
-                let DataMember::Variant(variant) = member else {
-                    continue;
-                };
-                let case_id = self.allocate_case_id();
-                let case_name = variant.name.as_str(self.syntax).to_owned();
-                let mut payload_fields = Vec::new();
-
-                for (position, field) in self
-                    .syntax
-                    .items
-                    .data_payload_fields(variant.payload)
-                    .iter()
-                    .enumerate()
-                {
-                    if field.relevance == language_core::BindingRelevance::Erased {
-                        if let Some(field_type_id) = self.type_reference_type(field.type_reference)
-                            && let Some(lowered_value) = self.lower_type_for_reference(
-                                machine_id,
-                                field.type_reference,
-                                field_type_id,
-                                type_args,
-                            )?
-                            && let ValueType::Record(inner_record, ..) = lowered_value
-                            && self.is_erased_structural_record(inner_record)
-                        {
-                            let effective_field_type =
-                                self.substitute_generic_field_type(field_type_id, type_args);
-                            let value_type = self.stored_field_type(
-                                machine_id,
-                                field.type_reference,
-                                effective_field_type,
-                                lowered_value,
-                            )?;
-                            let field_id = self.allocate_field_id();
-                            let field_name = field.name.as_str(self.syntax).to_owned();
-                            erased_structural.push(field_id);
-                            case_field_names.push_field(field_name.clone());
-                            payload_fields.push(RecordField {
-                                id: field_id,
-                                identity: std::sync::Arc::from(field_name),
-                                value_type,
-                                byte_predicates: ByteSequencePredicateSet::EMPTY,
-                            });
-                            continue;
-                        }
-                        erased.push(self.erased_scalar_field(
-                            machine_id,
-                            field.name.as_str(self.syntax).to_owned(),
-                            field.type_reference,
-                            type_args,
-                            Some(cases.len()),
-                            position,
-                        )?);
-                        continue;
-                    }
-                    let field_type_id =
-                        self.type_reference_type(field.type_reference)
-                            .ok_or_else(|| {
-                                refuse(
-                                    machine_id,
-                                    Construct::Machine,
-                                    Unserved::Type(
-                                        "sum variant field missing TypeId in TypedSideTable",
-                                    ),
-                                )
-                            })?;
-                    let lowered_value = self
-                        .lower_type_for_reference(
-                            machine_id,
-                            field.type_reference,
-                            field_type_id,
-                            type_args,
-                        )?
-                        .ok_or_else(|| {
-                            refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type("unit payload field in sum variant"),
-                            )
-                        })?;
-                    let effective_field_type =
-                        self.substitute_generic_field_type(field_type_id, type_args);
-                    let value_type = self.stored_field_type(
-                        machine_id,
-                        field.type_reference,
-                        effective_field_type,
-                        lowered_value,
-                    )?;
-                    let field_id = self.allocate_field_id();
-                    let field_name = field.name.as_str(self.syntax).to_owned();
-                    case_field_names.push_field(field_name.clone());
-                    payload_fields.push(RecordField {
-                        id: field_id,
-                        identity: std::sync::Arc::from(field_name),
-                        value_type,
-                        byte_predicates: ByteSequencePredicateSet::EMPTY,
-                    });
-                }
-
-                case_names.push(case_name.clone());
-                case_field_names.finish_case();
-                cases.push(CaseType {
-                    id: case_id,
-                    identity: std::sync::Arc::from(case_name),
-                    fields: payload_fields,
-                });
-            }
-
-            Ok((
-                StorageShape::Sum(cases),
-                Vec::new(),
-                case_names,
-                case_field_names,
-            ))
+            self.lower_sum_data_shape(machine_id, definition, type_args, erased, erased_structural)
         } else {
-            let mut fields = Vec::new();
-            let mut field_names = Vec::new();
+            self.lower_record_data_shape(
+                machine_id,
+                definition,
+                type_args,
+                erased,
+                erased_structural,
+            )
+        }
+    }
 
-            for member in members {
-                let DataMember::Field(field) = member else {
-                    continue;
-                };
+    #[inline(never)]
+    fn lower_sum_data_shape(
+        &mut self,
+        machine_id: MachineId,
+        definition: &DataDefinition,
+        type_args: &[u32],
+        erased: &mut Vec<crate::body::ErasedField>,
+        erased_structural: &mut Vec<semantic_vocabulary::StructuralFieldId>,
+    ) -> Checked<(StorageShape, Vec<String>, Vec<String>, CaseFieldNames)> {
+        let members = self.syntax.items.data_members(definition.members);
+        let mut cases = Vec::new();
+        let mut case_names = Vec::new();
+        let mut case_field_names = CaseFieldNames::new();
+
+        for member in members {
+            let DataMember::Variant(variant) = member else {
+                continue;
+            };
+            let case_id = self.allocate_case_id();
+            let case_name = variant.name.as_str(self.syntax).to_owned();
+            let mut payload_fields = Vec::new();
+
+            for (position, field) in self
+                .syntax
+                .items
+                .data_payload_fields(variant.payload)
+                .iter()
+                .enumerate()
+            {
                 if field.relevance == language_core::BindingRelevance::Erased {
-                    let field_name = field.name.as_str(self.syntax).to_owned();
-                    let field_position = fields.len() + erased.len();
-                    if field.mathematical_type.is_some() {
-                        erased.push(self.erased_evidence_field(field_name, None, field_position));
-                        continue;
-                    }
                     if let Some(field_type_id) = self.type_reference_type(field.type_reference)
                         && let Some(lowered_value) = self.lower_type_for_reference(
                             machine_id,
@@ -1928,9 +1888,10 @@ impl<'a> SideTableContext<'a> {
                             lowered_value,
                         )?;
                         let field_id = self.allocate_field_id();
+                        let field_name = field.name.as_str(self.syntax).to_owned();
                         erased_structural.push(field_id);
-                        field_names.push(field_name.clone());
-                        fields.push(RecordField {
+                        case_field_names.push_field(field_name.clone());
+                        payload_fields.push(RecordField {
                             id: field_id,
                             identity: std::sync::Arc::from(field_name),
                             value_type,
@@ -1940,11 +1901,11 @@ impl<'a> SideTableContext<'a> {
                     }
                     erased.push(self.erased_scalar_field(
                         machine_id,
-                        field_name,
+                        field.name.as_str(self.syntax).to_owned(),
                         field.type_reference,
                         type_args,
-                        None,
-                        field_position,
+                        Some(cases.len()),
+                        position,
                     )?);
                     continue;
                 }
@@ -1954,7 +1915,9 @@ impl<'a> SideTableContext<'a> {
                             refuse(
                                 machine_id,
                                 Construct::Machine,
-                                Unserved::Type("record field missing TypeId in TypedSideTable"),
+                                Unserved::Type(
+                                    "sum variant field missing TypeId in TypedSideTable",
+                                ),
                             )
                         })?;
                 let lowered_value = self
@@ -1968,7 +1931,7 @@ impl<'a> SideTableContext<'a> {
                         refuse(
                             machine_id,
                             Construct::Machine,
-                            Unserved::Type("unit field in data record"),
+                            Unserved::Type("unit payload field in sum variant"),
                         )
                     })?;
                 let effective_field_type =
@@ -1981,8 +1944,8 @@ impl<'a> SideTableContext<'a> {
                 )?;
                 let field_id = self.allocate_field_id();
                 let field_name = field.name.as_str(self.syntax).to_owned();
-                field_names.push(field_name.clone());
-                fields.push(RecordField {
+                case_field_names.push_field(field_name.clone());
+                payload_fields.push(RecordField {
                     id: field_id,
                     identity: std::sync::Arc::from(field_name),
                     value_type,
@@ -1990,13 +1953,133 @@ impl<'a> SideTableContext<'a> {
                 });
             }
 
-            Ok((
-                StorageShape::Record(fields),
-                field_names,
-                Vec::new(),
-                CaseFieldNames::new(),
-            ))
+            case_names.push(case_name.clone());
+            case_field_names.finish_case();
+            cases.push(CaseType {
+                id: case_id,
+                identity: std::sync::Arc::from(case_name),
+                fields: payload_fields,
+            });
         }
+
+        Ok((
+            StorageShape::Sum(cases),
+            Vec::new(),
+            case_names,
+            case_field_names,
+        ))
+    }
+
+    #[inline(never)]
+    fn lower_record_data_shape(
+        &mut self,
+        machine_id: MachineId,
+        definition: &DataDefinition,
+        type_args: &[u32],
+        erased: &mut Vec<crate::body::ErasedField>,
+        erased_structural: &mut Vec<semantic_vocabulary::StructuralFieldId>,
+    ) -> Checked<(StorageShape, Vec<String>, Vec<String>, CaseFieldNames)> {
+        let members = self.syntax.items.data_members(definition.members);
+        let mut fields = Vec::new();
+        let mut field_names = Vec::new();
+
+        for member in members {
+            let DataMember::Field(field) = member else {
+                continue;
+            };
+            if field.relevance == language_core::BindingRelevance::Erased {
+                let field_name = field.name.as_str(self.syntax).to_owned();
+                let field_position = fields.len() + erased.len();
+                if field.mathematical_type.is_some() {
+                    erased.push(self.erased_evidence_field(field_name, None, field_position));
+                    continue;
+                }
+                if let Some(field_type_id) = self.type_reference_type(field.type_reference)
+                    && let Some(lowered_value) = self.lower_type_for_reference(
+                        machine_id,
+                        field.type_reference,
+                        field_type_id,
+                        type_args,
+                    )?
+                    && let ValueType::Record(inner_record, ..) = lowered_value
+                    && self.is_erased_structural_record(inner_record)
+                {
+                    let effective_field_type =
+                        self.substitute_generic_field_type(field_type_id, type_args);
+                    let value_type = self.stored_field_type(
+                        machine_id,
+                        field.type_reference,
+                        effective_field_type,
+                        lowered_value,
+                    )?;
+                    let field_id = self.allocate_field_id();
+                    erased_structural.push(field_id);
+                    field_names.push(field_name.clone());
+                    fields.push(RecordField {
+                        id: field_id,
+                        identity: std::sync::Arc::from(field_name),
+                        value_type,
+                        byte_predicates: ByteSequencePredicateSet::EMPTY,
+                    });
+                    continue;
+                }
+                erased.push(self.erased_scalar_field(
+                    machine_id,
+                    field_name,
+                    field.type_reference,
+                    type_args,
+                    None,
+                    field_position,
+                )?);
+                continue;
+            }
+            let field_type_id =
+                self.type_reference_type(field.type_reference)
+                    .ok_or_else(|| {
+                        refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("record field missing TypeId in TypedSideTable"),
+                        )
+                    })?;
+            let lowered_value = self
+                .lower_type_for_reference(
+                    machine_id,
+                    field.type_reference,
+                    field_type_id,
+                    type_args,
+                )?
+                .ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("unit field in data record"),
+                    )
+                })?;
+            let effective_field_type = self.substitute_generic_field_type(field_type_id, type_args);
+            let value_type = self.stored_field_type(
+                machine_id,
+                field.type_reference,
+                effective_field_type,
+                lowered_value,
+            )?;
+            let field_id = self.allocate_field_id();
+            let field_name = field.name.as_str(self.syntax).to_owned();
+            field_names.push(field_name.clone());
+            fields.push(RecordField {
+                id: field_id,
+                identity: std::sync::Arc::from(field_name),
+                value_type,
+                byte_predicates: ByteSequencePredicateSet::EMPTY,
+            });
+        }
+
+        Ok((
+            StorageShape::Record(fields),
+            field_names,
+            Vec::new(),
+            CaseFieldNames::new(),
+        ))
     }
 
     pub(super) fn substitute_generic_field_type(
