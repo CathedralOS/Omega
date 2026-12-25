@@ -287,6 +287,59 @@ machine compact_u64_slice(
     }
 }
 
+data StageStepResult [copy] {
+    capacity_error: bool8;
+    end: u64;
+    sorted_end: u64;
+}
+
+machine stage_value_when_full(
+    destination: @mutable [u64],
+    count: u64,
+    end: u64,
+    sorted_end: u64,
+    value: u64
+) -> StageStepResult
+    requires count <= sorted_end && sorted_end <= end && end <= destination.length
+    ensures count <= result.sorted_end && result.sorted_end <= result.end && result.end <= destination.length {
+    transition end == count {
+        true -> StageStepResult { capacity_error: true, end: count, sorted_end: count },
+        false -> {
+            let compacted_end: u64 = match sorted_end == end {
+                true -> end,
+                false -> count + compact_u64_slice(@mutable destination[count..end], end - count)
+            };
+            transition count <= compacted_end && compacted_end <= destination.length {
+                false -> StageStepResult { capacity_error: true, end: count, sorted_end: count },
+                true -> {
+                    let staged_len: u64 = compacted_end - count;
+                    let staged_pos: u64 = lower_bound(@destination[count..compacted_end], 0u64, staged_len, value);
+                    transition staged_pos < staged_len && destination[count + staged_pos] == value {
+                        true -> StageStepResult {
+                                capacity_error: false,
+                                end: compacted_end,
+                                sorted_end: compacted_end
+                            },
+                        false -> {
+                            transition compacted_end < destination.length {
+                                true -> {
+                                    destination[compacted_end] = value;
+                                    StageStepResult {
+                                        capacity_error: false,
+                                        end: compacted_end + 1u64,
+                                        sorted_end: compacted_end
+                                    }
+                                },
+                                false -> StageStepResult { capacity_error: true, end: count, sorted_end: count }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Buffer missing candidates in the spare tail in O(1) and compact via O(K log K)
 // heapsort+dedup only when the tail fills or once staging finishes. Preserves
 // `destination[0..count]` untouched on capacity overflow.
@@ -325,33 +378,10 @@ machine stage_missing(
                             stage_missing(destination, count, source, index + 1u64, end + 1u64, sorted_end)
                         },
                         false -> {
-                            transition end == count {
+                            let step: StageStepResult = stage_value_when_full(destination, count, end, sorted_end, value);
+                            transition step.capacity_error {
                                 true -> UnionResult { count: count, capacity_error: true },
-                                false -> {
-                                    let compacted_end: u64 = match sorted_end == end {
-                                        true -> end,
-                                        false -> count + compact_u64_slice(@mutable destination[count..end], end - count)
-                                    };
-                                    transition count <= compacted_end && compacted_end <= destination.length {
-                                        false -> UnionResult { count: count, capacity_error: true },
-                                        true -> {
-                                            let staged_len: u64 = compacted_end - count;
-                                            let staged_pos: u64 = lower_bound(@destination[count..compacted_end], 0u64, staged_len, value);
-                                            transition staged_pos < staged_len && destination[count + staged_pos] == value {
-                                                true -> stage_missing(destination, count, source, index + 1u64, compacted_end, compacted_end),
-                                                false -> {
-                                                    transition compacted_end < destination.length {
-                                                        true -> {
-                                                            destination[compacted_end] = value;
-                                                            stage_missing(destination, count, source, index + 1u64, compacted_end + 1u64, compacted_end)
-                                                        },
-                                                        false -> UnionResult { count: count, capacity_error: true }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                false -> stage_missing(destination, count, source, index + 1u64, step.end, step.sorted_end)
                             }
                         }
                     }
