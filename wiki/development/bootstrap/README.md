@@ -2,7 +2,7 @@
 
 ## Construction status
 
-[Cold construction measurements](current-construction.md) cover the 2,871,416-byte Epsilon source. The native constructor passes both controls. The pure Alpha route stops at the tape size check. The smaller constructors below are historical results.
+[Cold construction measurements](current-construction.md) cover the 2,852,010-byte Epsilon source. The pure Alpha and native constructors agree on the accepted package and the undeclared-name refusal. The smaller constructors below are historical results.
 
 Follow the [current bootstrap route](../../../bootstrap/README.md) to see what each stage runs. The regular Omega compiler still needs Alpha emission through its shared pipeline. Self-rebuilds of the retired program below are historical measurements.
 
