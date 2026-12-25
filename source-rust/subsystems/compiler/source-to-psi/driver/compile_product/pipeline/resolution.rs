@@ -19,10 +19,12 @@ pub(in super::super) fn resolve_product(
         timings.record_scope_counted(
             stages::RESOLVE,
             |_| {
-                syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces_and_deferred_bodies(
+                syntax_trees_to_symbol_resolved_trees::resolve_side_table(
                     resolution,
-                    imported_interfaces,
-                    &groups,
+                    syntax_trees_to_symbol_resolved_trees::ResolutionOptions {
+                        imported_interfaces,
+                        deferred_test_groups: Some(&groups),
+                    },
                 )
             },
             |resolved| {
@@ -128,14 +130,16 @@ pub(in super::super) fn resolve_product(
                 .collect();
             syntax.roots.items = kept;
             resolved = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
-                syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces_and_deferred_bodies(
+                syntax_trees_to_symbol_resolved_trees::resolve_side_table(
                     syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
                         syntax,
                         sources: Some(Arc::clone(&source.parsed.files)),
                         top_level_bindings: source.parsed.imports.clone(),
                     },
-                    imported_interfaces,
-                    &groups,
+                    syntax_trees_to_symbol_resolved_trees::ResolutionOptions {
+                        imported_interfaces,
+                        deferred_test_groups: Some(&groups),
+                    },
                 )
             });
         }

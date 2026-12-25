@@ -578,7 +578,7 @@ mod tests {
     use std::time::Instant;
     use symbol_resolved_trees::side_table::ResolveRefusalKind;
     use syntax_trees_to_symbol_resolved_trees::{
-        ResolutionRequest, resolve_to_side_table_with_imported_interfaces,
+        ResolutionOptions, ResolutionRequest, resolve_side_table,
     };
     use terminal_codec::{InterfaceAbiDigest, InterfaceContentDigest};
 
@@ -692,9 +692,12 @@ mod tests {
             1,
             "upstream AST must NOT be lexed or parsed when loading cached Section 6 interface"
         );
-        let resolved = resolve_to_side_table_with_imported_interfaces(
+        let resolved = resolve_side_table(
             request.resolution,
-            &request.imported_interfaces,
+            ResolutionOptions {
+                imported_interfaces: &request.imported_interfaces,
+                deferred_test_groups: None,
+            },
         );
         assert!(
             resolved.is_ok(),
@@ -920,9 +923,12 @@ mod tests {
         // 8. Stage 02 negative twin: zero abi_hash commitment -> InvalidImportedInterface refusal.
         let mut invalid_stage02 = stored.stage02_imported_interface().clone();
         invalid_stage02.abi_hash = [0u8; 32];
-        let resolved_invalid = resolve_to_side_table_with_imported_interfaces(
+        let resolved_invalid = resolve_side_table(
             ResolutionRequest::new(syntax_trees::SyntaxTrees::default()),
-            &[invalid_stage02],
+            ResolutionOptions {
+                imported_interfaces: &[invalid_stage02],
+                deferred_test_groups: None,
+            },
         );
         assert!(!resolved_invalid.is_ok());
         assert_eq!(
@@ -974,9 +980,12 @@ mod tests {
                     &[Arc::new(loaded)],
                 )
                 .expect("downstream parse succeeds");
-            let resolved = resolve_to_side_table_with_imported_interfaces(
+            let resolved = resolve_side_table(
                 request.resolution,
-                &request.imported_interfaces,
+                ResolutionOptions {
+                    imported_interfaces: &request.imported_interfaces,
+                    deferred_test_groups: None,
+                },
             );
             assert!(resolved.is_ok());
             assert_eq!(resolved.side_table.imported_machine_summaries.len(), 64);
@@ -994,9 +1003,12 @@ mod tests {
                     &[retained],
                 )
                 .expect("downstream parse succeeds");
-            let resolved = resolve_to_side_table_with_imported_interfaces(
+            let resolved = resolve_side_table(
                 request.resolution,
-                &request.imported_interfaces,
+                ResolutionOptions {
+                    imported_interfaces: &request.imported_interfaces,
+                    deferred_test_groups: None,
+                },
             );
             assert!(resolved.is_ok());
             assert_eq!(resolved.side_table.imported_machine_summaries.len(), 64);

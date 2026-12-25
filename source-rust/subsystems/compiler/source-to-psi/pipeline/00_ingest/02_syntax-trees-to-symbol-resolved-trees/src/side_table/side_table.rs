@@ -159,33 +159,40 @@ impl ResolveSink<'_> {
     }
 }
 
+/// Optional upstream interfaces and deferred test-group registrations for
+/// Stage 02 resolution.
+#[derive(Default)]
+pub struct ResolutionOptions<'a, 'g> {
+    pub imported_interfaces: &'a [ImportedInterfaceSummary],
+    pub deferred_test_groups: Option<&'a TestGroups<'g>>,
+}
+
 /// Resolve a [`ResolutionRequest`] directly into a zero-copy [`ResolvedSyntaxProgram`]
 /// without cloning or mutating syntax nodes.
 ///
 /// Callers check [`ResolvedSyntaxProgram::is_ok`] and inspect
 /// `program.side_table.refusals()` for fail-closed Stage 02 resolution diagnostics.
 pub fn resolve_to_side_table(request: ResolutionRequest) -> ResolvedSyntaxProgram {
-    resolve(request, &[], None, &mut Vec::new(), false, None)
+    resolve_side_table(request, ResolutionOptions::default())
 }
 
-/// Resolve a [`ResolutionRequest`] with pre-verified upstream Section 6 `.psi`
-/// [`ImportedInterfaceSummary`] records indexed directly into Stage 02 in O(interface size)
-/// without lexing, parsing, or resolving upstream bodies.
+/// Resolve a [`ResolutionRequest`] with optional pre-verified upstream Section 6
+/// [`ImportedInterfaceSummary`] records and deferred root test groups.
 ///
 /// Fails closed by recording [`ResolveRefusalKind::InvalidImportedInterface`] if any imported
 /// summary carries zero cryptographic commitments, empty declaration names, or non-canonical
 /// `decl_id` ordering.
-pub fn resolve_to_side_table_with_imported_interfaces(
+pub fn resolve_side_table(
     request: ResolutionRequest,
-    imported_interfaces: &[ImportedInterfaceSummary],
+    options: ResolutionOptions<'_, '_>,
 ) -> ResolvedSyntaxProgram {
     resolve(
         request,
-        imported_interfaces,
+        options.imported_interfaces,
         None,
         &mut Vec::new(),
         false,
-        None,
+        options.deferred_test_groups,
     )
 }
 
@@ -303,24 +310,6 @@ fn resolve_test_groups(
         }
     }
     deferred
-}
-
-/// Resolve a [`ResolutionRequest`] with imported interfaces while deferring body resolution
-/// for the specified root machine handles (e.g. disabled registered test groups) unless
-/// referenced by resolved code.
-pub fn resolve_to_side_table_with_imported_interfaces_and_deferred_bodies(
-    request: ResolutionRequest,
-    imported_interfaces: &[ImportedInterfaceSummary],
-    groups: &TestGroups<'_>,
-) -> ResolvedSyntaxProgram {
-    resolve(
-        request,
-        imported_interfaces,
-        None,
-        &mut Vec::new(),
-        false,
-        Some(groups),
-    )
 }
 
 /// A selected Product header and the types a declaration description observes.
