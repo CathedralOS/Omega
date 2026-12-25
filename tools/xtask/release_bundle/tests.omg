@@ -53,6 +53,13 @@ public machine test_version_validation()
     assert_true(|release_bundle|::validate_release_version("0.1.0") && |release_bundle|::validate_release_version("1.2.3-alpha.1") && !|release_bundle|::validate_release_version("")
         && !|release_bundle|::validate_release_version("v0.1.0") && !|release_bundle|::validate_release_version("0.1_0") && !|release_bundle|::validate_release_version("0.1/0")
         && !|release_bundle|::validate_release_version("-0.1.0"));
+    assert_true(|tree_identity|::is_excluded_from_capture("", ".git") && |tree_identity|::is_excluded_from_capture("sub", ".git") && |tree_identity|::is_excluded_from_capture(
+        "",
+        "build"
+    ) && !|tree_identity|::is_excluded_from_capture("sub", "build") && |tree_identity|::is_excluded_from_capture("", "omega.lock") && |tree_identity|::is_excluded_from_capture(
+        "",
+        "OMEGA.LOCK"
+    ) && !|tree_identity|::is_excluded_from_capture("sub", "omega.lock") && !|tree_identity|::is_excluded_from_capture("", "core"));
 }
 
 public machine test_verbatim_stripping()
@@ -341,27 +348,7 @@ public machine test_tree_identity_empty_and_domain()
     crashes? Abort {
     mutable domain_hasher: |blake3|::Hasher = |blake3|::init();
     let domain_tag: [u8; 21] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        45u8,
-        115u8,
-        111u8,
-        117u8,
-        114u8,
-        99u8,
-        101u8,
-        45u8,
-        116u8,
-        114u8,
-        101u8,
-        101u8,
-        45u8,
-        118u8,
-        52u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 45u8, 115u8, 111u8, 117u8, 114u8, 99u8, 101u8, 45u8, 116u8, 114u8, 101u8, 101u8, 45u8, 118u8, 52u8, 0u8
     ];
     |blake3|::update_slice(@mutable domain_hasher, @domain_tag[..]);
     let zero_count: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
