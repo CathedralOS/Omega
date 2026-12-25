@@ -6861,6 +6861,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine emit_adapter_recursive() {
         transition (self.tape.emit_imm(199, 0, 1) == 1) &&
+            (self.tape.emit_const_pool_init() == 1) &&
             (self.tape.emit_jump_label(19, self.machine_labels[self.selected_machine]) == 1) &&
             (self.tape.emit_r(0, 0) == 1) {
             true -> adapter_ready()
