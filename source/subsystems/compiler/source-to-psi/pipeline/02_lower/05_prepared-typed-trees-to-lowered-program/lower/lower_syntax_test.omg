@@ -12676,7 +12676,9 @@ public machine test_refused_root_leaves_no_nested_machines()
                                                     );
                                                     // The first child has no body or installed header. Its sibling still waits.
                                                     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY && program.refusal.related_symbol == first);
-                                                    require_ok(values.nested.len == 1 && values.nested.items[0].machine_sym == second);
+                                                    let has_second: bool8 = |dyn|::as_slice::<|lowerer|::MachineLowerItem>(@values.nested.items).length > 0
+                                                        && |dyn|::as_slice::<|lowerer|::MachineLowerItem>(@values.nested.items)[0].machine_sym == second;
+                                                    require_ok(values.nested.len == 1 && has_second);
 
                                                     |lowerer|::init_lowered_program(@mutable program);
                                                     |lowerer|::lower_machine_with_core(

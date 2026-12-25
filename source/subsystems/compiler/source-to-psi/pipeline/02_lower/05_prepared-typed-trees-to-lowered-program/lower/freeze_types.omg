@@ -45,9 +45,9 @@ public machine freeze(
                     output.pool.args_count = input.pool.args_count;
                     output.symbol_count = symbols;
                     let sym_types_ok: bool8 = symbols_into(resolved, |declarations|::default_entry_name(@resolved.names), input, output, 0, symbols);
-                    types_into(input, output, 0, type_count);
-                    arguments_into(input, output, 0, args_count);
-                    lengths_into(input, output, 0, length_count);
+                    types_into_hoisted(input, output, type_count);
+                    arguments_into_hoisted(input, output, args_count);
+                    lengths_into_hoisted(input, output, length_count);
                     let fields_ok: bool8 = fields_into(input, output, 0, input.field_application_count);
                     let boundaries_ok: bool8 = boundaries_into(input, output, 0, input.boundary_count);
                     let selections_ok: bool8 = selections_into(input, output, 0, input.selection_count);
@@ -83,11 +83,123 @@ machine erased_data_into(
     }
 }
 
+machine copy_u8_column(
+    source: @[u8],
+    destination: @mutable [u8],
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    terminates by count - index {
+    transition index < count && index < destination.length {
+        false -> {},
+        true -> {
+            destination[index] = match index < source.length {
+                true -> source[index],
+                false -> 0u8
+            };
+            copy_u8_column(source, destination, index + 1u64, count)
+        }
+    }
+}
+
+machine copy_u32_column(
+    source: @[u32],
+    destination: @mutable [u32],
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    terminates by count - index {
+    transition index < count && index < destination.length {
+        false -> {},
+        true -> {
+            destination[index] = match index < source.length {
+                true -> source[index],
+                false -> 0u32
+            };
+            copy_u32_column(source, destination, index + 1u64, count)
+        }
+    }
+}
+
 machine symbols_into(
     resolved: @|declarations|::ResolvedSyntaxSideTable,
     default_name: u32,
     input: @|tside|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes,
+    start_index: u64,
+    count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    requires start_index <= count
+    requires count <= |tside|::MAX_TYPED_SYMBOLS && count <= |declarations|::MAX_SYMBOLS {
+    let res_kind: @[u8] = |declarations|::symbol_kind_slice(resolved);
+    let res_name: @[u32] = |declarations|::symbol_name_slice(resolved);
+    let res_parent: @[u32] = |declarations|::symbol_parent_slice(resolved);
+    copy_u8_column(res_kind, |publication|::symbol_kind_mut_slice(@mutable output.publication), start_index, count);
+    copy_u32_column(res_name, |publication|::symbol_name_mut_slice(@mutable output.publication), start_index, count);
+    copy_u32_column(res_parent, |publication|::symbol_parent_mut_slice(@mutable output.publication), start_index, count);
+    copy_u32_column(
+        |declarations|::symbol_decl_index_slice(resolved),
+        |publication|::symbol_decl_index_mut_slice(@mutable output.publication),
+        start_index,
+        count
+    );
+    copy_u32_column(|declarations|::module_filename_slice(resolved), |publication|::module_filename_mut_slice(@mutable output.publication), start_index, count);
+    copy_u8_column(|declarations|::multiplicity_slice(resolved), |publication|::multiplicity_mut_slice(@mutable output.publication), start_index, count);
+    copy_u32_column(|tside|::sym_types_slice(input), |frozen|::sym_types_mut_slice(output), start_index, count);
+    symbols_sparse_into(
+        resolved,
+        default_name,
+        input,
+        output,
+        res_kind,
+        res_name,
+        res_parent,
+        |declarations|::symbol_is_public_slice(resolved),
+        |declarations|::symbol_is_boundary_trait_slice(resolved),
+        |declarations|::module_is_toolchain_slice(resolved),
+        |declarations|::module_in_build_scope_slice(resolved),
+        |declarations|::has_applied_boundary_parent_slice(resolved),
+        |declarations|::build_prelude_data_slice(resolved),
+        |declarations|::data_lifetime_count_slice(resolved),
+        |declarations|::stored_view_owner_slice(resolved),
+        |declarations|::machine_attached_data_slice(resolved),
+        |tside|::binding_domains_slice(input),
+        |tside|::byte_field_domains_slice(input),
+        |tside|::boundary_owner_slice(input),
+        |tside|::boundary_crashes_slice(input),
+        |tside|::variant_owner_slice(input),
+        |tside|::variant_arity_slice(input),
+        start_index,
+        count
+    )
+}
+
+machine symbols_sparse_into(
+    resolved: @|declarations|::ResolvedSyntaxSideTable,
+    default_name: u32,
+    input: @|tside|::TypedSyntaxSideTable,
+    output: @mutable |frozen|::LoweredTypes,
+    res_kind: @[u8],
+    res_name: @[u32],
+    res_parent: @[u32],
+    res_is_public: @[bool8],
+    res_is_boundary_trait: @[bool8],
+    res_is_toolchain: @[bool8],
+    res_in_build_scope: @[bool8],
+    res_applied_boundary_parent: @[bool8],
+    res_build_prelude_data: @[bool8],
+    res_data_lifetime_count: @[u32],
+    res_stored_view_owner: @[u32],
+    res_machine_attached_data: @[u32],
+    in_binding_domains: @[u32],
+    in_byte_field_domains: @[u32],
+    in_boundary_owner: @[u32],
+    in_boundary_crashes: @[u8],
+    in_variant_owner: @[u32],
+    in_variant_arity: @[u32],
     index: u64,
     count: u64
 ) -> bool8
@@ -98,148 +210,103 @@ machine symbols_into(
     transition index < count {
         false -> true,
         true -> {
-            match |tside|::data_parameters_get(input, index).arguments != 0u32 || |tside|::data_parameters_get(input, index).lifetimes != 0u32 {
+            let dp: |tside|::DataParameters = |tside|::data_parameters_get(input, index);
+            match dp.arguments != 0u32 || dp.lifetimes != 0u32 {
                 true -> {
-                    _ = |frozen|::set_data_parameters(
-                        output,
-                        index,
-                        |frozen|::DataParameters {
-                            arguments: |tside|::data_parameters_get(input, index).arguments,
-                            lifetimes: |tside|::data_parameters_get(input, index).lifetimes
-                        }
-                    );
+                    _ = |frozen|::set_data_parameters(output, index, |frozen|::DataParameters { arguments: dp.arguments, lifetimes: dp.lifetimes });
                 },
                 false -> {}
             };
-            match |tside|::waiting_get(input, index).suspend_modality != 0u8 || |tside|::waiting_get(input, index).block_modality != 0u8 {
+            let wt: |tside|::WaitingContract = |tside|::waiting_get(input, index);
+            match wt.suspend_modality != 0u8 || wt.block_modality != 0u8 {
                 true -> {
                     _ = |frozen|::set_waiting(
                         output,
                         index,
                         |frozen|::WaitingContract {
-                            suspend_modality: |tside|::waiting_get(input, index).suspend_modality,
-                            block_modality: |tside|::waiting_get(input, index).block_modality
+                            suspend_modality: wt.suspend_modality,
+                            block_modality: wt.block_modality
                         }
                     );
                 },
                 false -> {}
             };
-            match |tside|::callable_contracts_get(input, index).may_diverge || |tside|::callable_contracts_get(input, index).signature != 0u32
-                    || |tside|::callable_contracts_get(input, index).service_reach_is_explicit || |tside|::callable_contracts_get(input, index).plain_closed {
+            let cc: |tside|::CallableContract = |tside|::callable_contracts_get(input, index);
+            match cc.may_diverge || cc.signature != 0u32 || cc.service_reach_is_explicit || cc.plain_closed {
                 true -> {
                     _ = |frozen|::set_callable_contract(
                         output,
                         index,
                         |frozen|::CallableContract {
-                            may_diverge: |tside|::callable_contracts_get(input, index).may_diverge,
-                            signature: |tside|::callable_contracts_get(input, index).signature,
-                            service_reach_is_explicit: |tside|::callable_contracts_get(input, index).service_reach_is_explicit,
-                            plain_closed: |tside|::callable_contracts_get(input, index).plain_closed
+                            may_diverge: cc.may_diverge,
+                            signature: cc.signature,
+                            service_reach_is_explicit: cc.service_reach_is_explicit,
+                            plain_closed: cc.plain_closed
                         }
                     );
                 },
                 false -> {}
             };
-            let name: u32 = |declarations|::symbol_name_get(resolved, index);
-            let mut_slice_1: @mutable [u8] = |publication|::symbol_kind_mut_slice(@mutable output.publication);
-            match index < mut_slice_1.length {
+            let sym_kind: u8 = match index < res_kind.length {
+                true -> res_kind[index],
+                false -> 0u8
+            };
+            let name: u32 = match index < res_name.length {
+                true -> res_name[index],
+                false -> 0u32
+            };
+            let sym_parent: u32 = match index < res_parent.length {
+                true -> res_parent[index],
+                false -> 0u32
+            };
+            match index < res_is_public.length && res_is_public[index] {
+                true -> |publication|::set_symbol_flag(@mutable output.publication, index, |publication|::PUB_FLAG_IS_PUBLIC, true),
+                false -> {}
+            };
+            match index < res_is_boundary_trait.length && res_is_boundary_trait[index] {
+                true -> |publication|::set_symbol_flag(@mutable output.publication, index, |publication|::PUB_FLAG_IS_BOUNDARY_TRAIT, true),
+                false -> {}
+            };
+            match index < res_is_toolchain.length && res_is_toolchain[index] {
+                true -> |publication|::set_symbol_flag(@mutable output.publication, index, |publication|::PUB_FLAG_MODULE_IS_TOOLCHAIN, true),
+                false -> {}
+            };
+            match index < res_in_build_scope.length && res_in_build_scope[index] {
+                true -> |publication|::set_symbol_flag(@mutable output.publication, index, |publication|::PUB_FLAG_MODULE_IN_BUILD_SCOPE, true),
+                false -> {}
+            };
+            match index < res_applied_boundary_parent.length && res_applied_boundary_parent[index] {
+                true -> |publication|::set_symbol_flag(@mutable output.publication, index, |publication|::PUB_FLAG_HAS_APPLIED_BOUNDARY_PARENT, true),
+                false -> {}
+            };
+            match index < res_data_lifetime_count.length && res_data_lifetime_count[index] != 0u32 {
                 true -> {
-                    mut_slice_1[index] = |declarations|::symbol_kind_get(resolved, index);
+                    _ = |publication|::set_data_lifetime_count(@mutable output.publication, index, res_data_lifetime_count[index]);
                 },
                 false -> {}
             };
-            let mut_slice_2: @mutable [u32] = |publication|::symbol_name_mut_slice(@mutable output.publication);
-            match index < mut_slice_2.length {
+            match index < res_stored_view_owner.length && res_stored_view_owner[index] != 0u32 {
                 true -> {
-                    mut_slice_2[index] = name;
+                    _ = |publication|::set_stored_view_owner(@mutable output.publication, index, res_stored_view_owner[index]);
                 },
                 false -> {}
             };
-            let mut_slice_3: @mutable [u32] = |publication|::symbol_parent_mut_slice(@mutable output.publication);
-            match index < mut_slice_3.length {
-                true -> {
-                    mut_slice_3[index] = |declarations|::symbol_parent_get(resolved, index);
-                },
-                false -> {}
-            };
-            |publication|::set_symbol_flag(
-                @mutable output.publication,
-                index,
-                |publication|::PUB_FLAG_IS_PUBLIC,
-                |declarations|::symbol_is_public_get(resolved, index)
-            );
-            |publication|::set_symbol_flag(
-                @mutable output.publication,
-                index,
-                |publication|::PUB_FLAG_IS_BOUNDARY_TRAIT,
-                |declarations|::symbol_is_boundary_trait_get(resolved, index)
-            );
-            |publication|::set_symbol_flag(
-                @mutable output.publication,
-                index,
-                |publication|::PUB_FLAG_MODULE_IS_TOOLCHAIN,
-                |declarations|::module_is_toolchain_get(resolved, index)
-            );
-            |publication|::set_symbol_flag(
-                @mutable output.publication,
-                index,
-                |publication|::PUB_FLAG_MODULE_IN_BUILD_SCOPE,
-                |declarations|::module_in_build_scope_get(resolved, index)
-            );
-            |publication|::set_symbol_flag(
-                @mutable output.publication,
-                index,
-                |publication|::PUB_FLAG_HAS_APPLIED_BOUNDARY_PARENT,
-                |declarations|::has_applied_boundary_parent_get(resolved, index)
-            );
-            let mut_slice_4: @mutable [u32] = |publication|::symbol_decl_index_mut_slice(@mutable output.publication);
-            match index < mut_slice_4.length {
-                true -> {
-                    mut_slice_4[index] = |declarations|::symbol_decl_index_get(resolved, index);
-                },
-                false -> {}
-            };
-            let mut_slice_5: @mutable [u32] = |publication|::module_filename_mut_slice(@mutable output.publication);
-            match index < mut_slice_5.length {
-                true -> {
-                    mut_slice_5[index] = |declarations|::module_filename_get(resolved, index);
-                },
-                false -> {}
-            };
-            match |declarations|::data_lifetime_count_get(resolved, index) != 0u32 {
-                true -> {
-                    _ = |publication|::set_data_lifetime_count(@mutable output.publication, index, |declarations|::data_lifetime_count_get(resolved, index));
-                },
-                false -> {}
-            };
-            match |declarations|::stored_view_owner_get(resolved, index) != 0u32 {
-                true -> {
-                    _ = |publication|::set_stored_view_owner(@mutable output.publication, index, |declarations|::stored_view_owner_get(resolved, index));
-                },
-                false -> {}
-            };
-            let mut_slice_6: @mutable [u8] = |publication|::multiplicity_mut_slice(@mutable output.publication);
-            match index < mut_slice_6.length {
-                true -> {
-                    mut_slice_6[index] = |declarations|::multiplicity_get(resolved, index);
-                },
-                false -> {}
-            };
-            match |declarations|::build_prelude_data_get(resolved, index) {
+            match index < res_build_prelude_data.length && res_build_prelude_data[index] {
                 true -> {
                     _ = |publication|::set_build_prelude_data(@mutable output.publication, index, true);
                 },
                 false -> {}
             };
-            match |declarations|::machine_attached_data_get(resolved, index) != 0u32 {
+            match index < res_machine_attached_data.length && res_machine_attached_data[index] != 0u32 {
                 true -> {
-                    _ = |publication|::set_machine_attached_data(@mutable output.publication, index, |declarations|::machine_attached_data_get(resolved, index));
+                    _ = |publication|::set_machine_attached_data(@mutable output.publication, index, res_machine_attached_data[index]);
                 },
                 false -> {}
             };
-            match |declarations|::core_vocabulary_get(resolved, index).found {
+            let cv: |vocabulary|::CoreVocabularyResult = |declarations|::core_vocabulary_get(resolved, index);
+            match cv.found {
                 true -> {
-                    _ = |publication|::set_core_vocabulary(@mutable output.publication, index, |declarations|::core_vocabulary_get(resolved, index));
+                    _ = |publication|::set_core_vocabulary(@mutable output.publication, index, cv);
                 },
                 false -> {}
             };
@@ -257,7 +324,8 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            let ps: u32 = |declarations|::type_parameters_get(resolved, index).start.arena_index;
+            let tp: |location|::PageHandleSpan = |declarations|::type_parameters_get(resolved, index);
+            let ps: u32 = tp.start.arena_index;
             match ps != 0u32 {
                 true -> {
                     _ = |publication|::set_parameter_start(@mutable output.publication, index, ps);
@@ -267,7 +335,7 @@ machine symbols_into(
             let mut_slice_7: @mutable [u32] = |publication|::parameter_count_mut_slice(@mutable output.publication);
             match index < mut_slice_7.length {
                 true -> {
-                    mut_slice_7[index] = |declarations|::type_parameters_get(resolved, index).count;
+                    mut_slice_7[index] = tp.count;
                 },
                 false -> {}
             };
@@ -342,10 +410,7 @@ machine symbols_into(
                 }
             };
             let decl_val: |frozen|::Declaration = |frozen|::Declaration {
-                entry_name: match |declarations|::symbol_kind_get(resolved, index) == |declarations|::KIND_MACHINE && |declarations|::symbol_parent_get(
-                        resolved,
-                        index
-                    ) == |declarations|::ROOT_SYMBOL {
+                entry_name: match sym_kind == |declarations|::KIND_MACHINE && sym_parent == |declarations|::ROOT_SYMBOL {
                     true -> name,
                     false -> 0
                 },
@@ -358,129 +423,159 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            let mut_slice_8: @mutable [u32] = |frozen|::sym_types_mut_slice(output);
-            match index < mut_slice_8.length {
+            match index < in_binding_domains.length && in_binding_domains[index] != 0u32 {
                 true -> {
-                    mut_slice_8[index] = |tside|::sym_types_get(input, index);
+                    _ = |frozen|::set_binding_domain(output, index, in_binding_domains[index]);
                 },
                 false -> {}
             };
-            match |tside|::binding_domains_get(input, index) != 0u32 {
+            match index < in_byte_field_domains.length && in_byte_field_domains[index] != 0u32 {
                 true -> {
-                    _ = |frozen|::set_binding_domain(output, index, |tside|::binding_domains_get(input, index));
+                    _ = |frozen|::set_byte_field_domain(output, index, in_byte_field_domains[index]);
                 },
                 false -> {}
             };
-            match |tside|::byte_field_domains_get(input, index) != 0u32 {
+            match index < in_boundary_owner.length && in_boundary_owner[index] != 0u32 {
                 true -> {
-                    _ = |frozen|::set_byte_field_domain(output, index, |tside|::byte_field_domains_get(input, index));
+                    _ = |frozen|::set_boundary_owner(output, index, in_boundary_owner[index]);
                 },
                 false -> {}
             };
-            match |tside|::boundary_owner_get(input, index) != 0u32 {
+            match index < in_boundary_crashes.length && in_boundary_crashes[index] != 0u8 {
                 true -> {
-                    _ = |frozen|::set_boundary_owner(output, index, |tside|::boundary_owner_get(input, index));
+                    _ = |frozen|::set_boundary_crash(output, index, in_boundary_crashes[index]);
                 },
                 false -> {}
             };
-            match |tside|::boundary_crashes_get(input, index) != 0u8 {
+            match index < in_variant_owner.length && in_variant_owner[index] != 0u32 {
                 true -> {
-                    _ = |frozen|::set_boundary_crash(output, index, |tside|::boundary_crashes_get(input, index));
+                    _ = |frozen|::set_variant_owner(output, index, in_variant_owner[index]);
                 },
                 false -> {}
             };
-            match |tside|::variant_owner_get(input, index) != 0u32 {
+            match index < in_variant_arity.length && in_variant_arity[index] != 0u32 {
                 true -> {
-                    _ = |frozen|::set_variant_owner(output, index, |tside|::variant_owner_get(input, index));
+                    _ = |frozen|::set_variant_arity(output, index, in_variant_arity[index]);
                 },
                 false -> {}
             };
-            match |tside|::variant_arity_get(input, index) != 0u32 {
+            let dp_mask: u8 = |tside|::domain_predicates_get(input, index).byte_mask;
+            match dp_mask != 0u8 {
                 true -> {
-                    _ = |frozen|::set_variant_arity(output, index, |tside|::variant_arity_get(input, index));
-                },
-                false -> {}
-            };
-            match |tside|::domain_predicates_get(input, index).byte_mask != 0u8 {
-                true -> {
-                    _ = |frozen|::set_domain_predicate_mask(output, index, |tside|::domain_predicates_get(input, index).byte_mask);
+                    _ = |frozen|::set_domain_predicate_mask(output, index, dp_mask);
                 },
                 false -> {}
             };
             transition count <= output.publication.symbol_kind.length {
-                true -> symbols_into(resolved, default_name, input, output, index + 1, count),
+                true ->
+                    symbols_sparse_into(
+                        resolved,
+                        default_name,
+                        input,
+                        output,
+                        res_kind,
+                        res_name,
+                        res_parent,
+                        res_is_public,
+                        res_is_boundary_trait,
+                        res_is_toolchain,
+                        res_in_build_scope,
+                        res_applied_boundary_parent,
+                        res_build_prelude_data,
+                        res_data_lifetime_count,
+                        res_stored_view_owner,
+                        res_machine_attached_data,
+                        in_binding_domains,
+                        in_byte_field_domains,
+                        in_boundary_owner,
+                        in_boundary_crashes,
+                        in_variant_owner,
+                        in_variant_arity,
+                        index + 1,
+                        count
+                    ),
                 false -> false
             }
         }
     }
 }
 
-machine types_into(
+machine types_into_hoisted(
     input: @|tside|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes,
+    count: u64
+)
+    requires count <= |tside|::MAX_TYPES {
+    let in_kind: @[u8] = |tside|::pool_kind_slice(@input.pool);
+    let in_data_a: @[u32] = |tside|::pool_data_a_slice(@input.pool);
+    copy_u8_column(in_kind, |frozen|::pool_kind_mut_slice(@mutable output.pool), 0u64, count);
+    copy_pool_data_a(input, in_kind, in_data_a, |frozen|::pool_data_a_mut_slice(@mutable output.pool), 0u64, count);
+    copy_u32_column(|tside|::pool_data_b_slice(@input.pool), |frozen|::pool_data_b_mut_slice(@mutable output.pool), 0u64, count);
+    copy_u32_column(|tside|::pool_data_c_slice(@input.pool), |frozen|::pool_data_c_mut_slice(@mutable output.pool), 0u64, count);
+    copy_pool_geometry(@input.pool, |frozen|::pool_standalone_mut_slice(@mutable output.pool), false, 0u64, count);
+    copy_pool_geometry(@input.pool, |frozen|::pool_fields_mut_slice(@mutable output.pool), true, 0u64, count);
+}
+
+machine copy_pool_data_a(
+    input: @|tside|::TypedSyntaxSideTable,
+    in_kind: @[u8],
+    in_data_a: @[u32],
+    out_data_a: @mutable [u32],
     index: u64,
     count: u64
 )
-    requires index <= count
-    requires count <= |tside|::MAX_TYPES
+    requires index <= count && count <= |tside|::MAX_TYPES
     terminates by count - index {
-    transition index < count {
+    transition index < count && index < out_data_a.length {
         false -> {},
         true -> {
-            let mut_slice_9: @mutable [u8] = |frozen|::pool_kind_mut_slice(@mutable output.pool);
-            match index < mut_slice_9.length {
-                true -> {
-                    mut_slice_9[index] = |tside|::pool_kind_get(@input.pool, index);
-                },
-                false -> {}
+            let kind: u8 = match index < in_kind.length {
+                true -> in_kind[index],
+                false -> 0u8
             };
-            let mut_slice_10: @mutable [u32] = |frozen|::pool_data_a_mut_slice(@mutable output.pool);
-            match index < mut_slice_10.length {
-                true -> {
-                    mut_slice_10[index] = match |tside|::pool_kind_get(@input.pool, index) == |tside|::TY_KIND_POLICY_INTEGER {
-                        true -> |tside|::runtime_carrier(input, (index + 1) as u32),
-                        false -> |tside|::pool_data_a_get(@input.pool, index)
-                    };
-                },
-                false -> {}
+            out_data_a[index] = match kind == |tside|::TY_KIND_POLICY_INTEGER {
+                true -> |tside|::runtime_carrier(input, (index + 1) as u32),
+                false ->
+                    match index < in_data_a.length {
+                        true -> in_data_a[index],
+                        false -> 0u32
+                    }
             };
-            let mut_slice_11: @mutable [u32] = |frozen|::pool_data_b_mut_slice(@mutable output.pool);
-            match index < mut_slice_11.length {
-                true -> {
-                    mut_slice_11[index] = |tside|::pool_data_b_get(@input.pool, index);
-                },
-                false -> {}
-            };
-            let mut_slice_12: @mutable [u32] = |frozen|::pool_data_c_mut_slice(@mutable output.pool);
-            match index < mut_slice_12.length {
-                true -> {
-                    mut_slice_12[index] = |tside|::pool_data_c_get(@input.pool, index);
-                },
-                false -> {}
-            };
-            let subject: u32 = (index + 1) as u32;
-            let mut_slice_13: @mutable [|frozen|::PrimitiveGeometry] = |frozen|::pool_standalone_mut_slice(@mutable output.pool);
-            match index < mut_slice_13.length {
-                true -> {
-                    mut_slice_13[index] = geometry(|tside|::primitive_geometry(@input.pool, subject, false));
-                },
-                false -> {}
-            };
-            let mut_slice_14: @mutable [|frozen|::PrimitiveGeometry] = |frozen|::pool_fields_mut_slice(@mutable output.pool);
-            match index < mut_slice_14.length {
-                true -> {
-                    mut_slice_14[index] = geometry(|tside|::primitive_geometry(@input.pool, subject, true));
-                },
-                false -> {}
-            };
-            types_into(input, output, index + 1, count)
+            copy_pool_data_a(input, in_kind, in_data_a, out_data_a, index + 1u64, count)
         }
     }
 }
 
-machine arguments_into(
+machine copy_pool_geometry(
+    pool: @|tside|::TypePool,
+    out_geom: @mutable [|frozen|::PrimitiveGeometry],
+    is_field: bool8,
+    index: u64,
+    count: u64
+)
+    requires index <= count && count <= |tside|::MAX_TYPES
+    terminates by count - index {
+    transition index < count && index < out_geom.length {
+        false -> {},
+        true -> {
+            out_geom[index] = geometry(|tside|::primitive_geometry(pool, (index + 1) as u32, is_field));
+            copy_pool_geometry(pool, out_geom, is_field, index + 1u64, count)
+        }
+    }
+}
+
+machine arguments_into_hoisted(
     input: @|tside|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes,
+    count: u64
+)
+    requires count <= |tside|::MAX_TYPE_ARGS {
+    arguments_into(|tside|::pool_args_slice(@input.pool), |frozen|::pool_args_mut_slice(@mutable output.pool), 0u64, count)
+}
+
+machine arguments_into(
+    in_args: @[u32],
+    out_args: @mutable [u32],
     index: u64,
     count: u64
 )
@@ -490,21 +585,32 @@ machine arguments_into(
     transition index < count {
         false -> {},
         true -> {
-            let mut_slice_15: @mutable [u32] = |frozen|::pool_args_mut_slice(@mutable output.pool);
-            match index < mut_slice_15.length {
+            match index < out_args.length {
                 true -> {
-                    mut_slice_15[index] = |tside|::pool_args_get(@input.pool, index);
+                    out_args[index] = match index < in_args.length {
+                        true -> in_args[index],
+                        false -> 0u32
+                    };
                 },
                 false -> {}
             };
-            arguments_into(input, output, index + 1, count)
+            arguments_into(in_args, out_args, index + 1, count)
         }
     }
 }
 
-machine lengths_into(
+machine lengths_into_hoisted(
     input: @|tside|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes,
+    count: u64
+)
+    requires count <= |tside|::MAX_TYPES {
+    lengths_into(|tside|::pool_lengths_slice(@input.pool), |frozen|::pool_lengths_mut_slice(@mutable output.pool), 0u64, count)
+}
+
+machine lengths_into(
+    in_lengths: @[|tside|::FixedArrayLength],
+    out_lengths: @mutable [|frozen|::FixedArrayLength],
     index: u64,
     count: u64
 )
@@ -514,19 +620,22 @@ machine lengths_into(
     transition index < count {
         false -> {},
         true -> {
-            let mut_slice_16: @mutable [|frozen|::FixedArrayLength] = |frozen|::pool_lengths_mut_slice(@mutable output.pool);
-            match index < mut_slice_16.length {
+            match index < out_lengths.length {
                 true -> {
-                    mut_slice_16[index] = match |tside|::pool_lengths_get(@input.pool, index) {
-                        |tside|::FixedArrayLength::Literal { value } -> |frozen|::FixedArrayLength::Literal { value: value },
-                        |tside|::FixedArrayLength::Expression { .. } -> |frozen|::FixedArrayLength::Deferred,
-                        |tside|::FixedArrayLength::ConstParameter { symbol } -> |frozen|::FixedArrayLength::ConstParameter { symbol: symbol },
-                        |tside|::FixedArrayLength::Missing -> |frozen|::FixedArrayLength::Missing
+                    out_lengths[index] = match index < in_lengths.length {
+                        true ->
+                            match in_lengths[index] {
+                                |tside|::FixedArrayLength::Literal { value } -> |frozen|::FixedArrayLength::Literal { value: value },
+                                |tside|::FixedArrayLength::Expression { .. } -> |frozen|::FixedArrayLength::Deferred,
+                                |tside|::FixedArrayLength::ConstParameter { symbol } -> |frozen|::FixedArrayLength::ConstParameter { symbol: symbol },
+                                |tside|::FixedArrayLength::Missing -> |frozen|::FixedArrayLength::Missing
+                            },
+                        false -> |frozen|::FixedArrayLength::Missing
                     };
                 },
                 false -> {}
             };
-            lengths_into(input, output, index + 1, count)
+            lengths_into(in_lengths, out_lengths, index + 1, count)
         }
     }
 }
