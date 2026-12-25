@@ -695,6 +695,190 @@ machine packed_fields_finish_loop(
     }
 }
 
+data GeomStepOut {
+    done: bool8;
+    status: u64;
+    next_stack_len: u64;
+    next_unvisited: u64;
+    next_stack_rem: u64;
+}
+
+machine geom_step_stop(
+    status: u64
+) -> GeomStepOut {
+    GeomStepOut {
+        done: true,
+        status: status,
+        next_stack_len: 0u64,
+        next_unvisited: 0u64,
+        next_stack_rem: 0u64
+    }
+}
+
+machine geom_step_continue(
+    next_stack_len: u64,
+    next_unvisited: u64,
+    next_stack_rem: u64
+) -> GeomStepOut {
+    GeomStepOut {
+        done: false,
+        status: GEOM_OK,
+        next_stack_len: next_stack_len,
+        next_unvisited: next_unvisited,
+        next_stack_rem: next_stack_rem
+    }
+}
+
+machine geom_push_child(
+    nodes_len: u64,
+    edges_len: u64,
+    state: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64],
+    stack_len: u64,
+    unvisited: u64,
+    stack_rem: u64,
+    child: u64
+) -> GeomStepOut
+    requires stack_node.length == stack_cursor.length
+    requires stack_len <= stack_node.length
+    requires edges_len <= 1000000u64
+    requires unvisited <= 1000000u64
+    requires stack_rem > 0u64 && stack_rem <= 1000000000000u64 {
+    match child < nodes_len && child < state.length {
+        false -> geom_step_stop(GEOM_ERR_MISSING),
+        true -> {
+            let child_state: u64 = state [child];
+            match {
+                child_state == 1u64 -> geom_step_stop(GEOM_ERR_RECURSIVE),
+                child_state == 2u64 -> geom_step_continue(stack_len, unvisited, stack_rem - 1u64),
+                !(stack_len < stack_node.length && unvisited > 0u64 && stack_rem + edges_len + 1u64 <= 1000000000000u64) -> geom_step_stop(GEOM_ERR_UNRESOLVED),
+                _ -> {
+                    let next_u: u64 = unvisited - 1u64;
+                    let next_s: u64 = stack_rem + edges_len + 1u64;
+                    match 1000002u64 * next_u + next_s < 1000002u64 * unvisited + stack_rem {
+                        false -> geom_step_stop(GEOM_ERR_UNRESOLVED),
+                        true -> {
+                            state [child] = 1u64;
+                            stack_node[stack_len] = child;
+                            stack_cursor[stack_len] = 0u64;
+                            geom_step_continue(stack_len + 1u64, next_u, next_s)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine geom_step_array_node(
+    nodes_len: u64,
+    edges_len: u64,
+    node: TypeNodeRow,
+    cur: u64,
+    top: u64,
+    cursor: u64,
+    state: @mutable [u64],
+    node_size: @mutable [u64],
+    node_align: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64],
+    stack_len: u64,
+    unvisited: u64,
+    stack_rem: u64
+) -> GeomStepOut
+    requires state.length == node_size.length && state.length == node_align.length
+    requires cur < state.length
+    requires stack_node.length == stack_cursor.length
+    requires top < stack_len && stack_len <= stack_node.length
+    requires edges_len <= 1000000u64
+    requires unvisited <= 1000000u64
+    requires stack_rem > 0u64 && stack_rem <= 1000000000000u64 {
+    let child: u64 = node.element_node;
+    match {
+        node.symbolic_length -> geom_step_stop(GEOM_ERR_UNRESOLVED),
+        !(child < nodes_len && child < state.length) -> geom_step_stop(GEOM_ERR_MISSING),
+        cursor == 0u64 -> {
+            stack_cursor[top] = 1u64;
+            geom_push_child(nodes_len, edges_len, state, stack_node, stack_cursor, stack_len, unvisited, stack_rem, child)
+        },
+        _ -> {
+            let stride: U64Option = align_up(node_size[child], node_align[child]);
+            match stride.valid {
+                false -> geom_step_stop(GEOM_ERR_OVERFLOW),
+                true -> {
+                    let total: U64Option = checked_mul_u64(stride.value, node.array_length);
+                    match total.valid {
+                        false -> geom_step_stop(GEOM_ERR_OVERFLOW),
+                        true -> {
+                            node_size[cur] = total.value;
+                            node_align[cur] = node_align[child];
+                            state [cur] = 2u64;
+                            geom_step_continue(top, unvisited, stack_rem - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine geom_step_packed_node(
+    nodes_len: u64,
+    edges: @[TypeEdgeRow],
+    node: TypeNodeRow,
+    cur: u64,
+    top: u64,
+    cursor: u64,
+    state: @mutable [u64],
+    node_size: @mutable [u64],
+    node_align: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64],
+    stack_len: u64,
+    unvisited: u64,
+    stack_rem: u64
+) -> GeomStepOut
+    requires state.length == node_size.length && state.length == node_align.length
+    requires cur < state.length
+    requires stack_node.length == stack_cursor.length
+    requires top < stack_len && stack_len <= stack_node.length
+    requires edges.length <= 1000000u64
+    requires unvisited <= 1000000u64
+    requires stack_rem > 0u64 && stack_rem <= 1000000000000u64 {
+    match {
+        !(node.edge_start <= edges.length && node.edge_len <= edges.length - node.edge_start) -> geom_step_stop(GEOM_ERR_MISSING),
+        cursor >= node.edge_len -> {
+            let finished: GeometryResult = packed_fields_finish_loop(
+                edges,
+                node.edge_start,
+                node.edge_start + node.edge_len,
+                @node_size[..],
+                @node_align[..],
+                0u64,
+                1u64
+            );
+            match finished.status != GEOM_OK {
+                true -> geom_step_stop(finished.status),
+                false -> {
+                    node_size[cur] = finished.byte_size;
+                    node_align[cur] = finished.byte_alignment;
+                    state [cur] = 2u64;
+                    geom_step_continue(top, unvisited, stack_rem - 1u64)
+                }
+            }
+        },
+        _ -> {
+            let edge: TypeEdgeRow = edges[node.edge_start + cursor];
+            stack_cursor[top] = cursor + 1u64;
+            match edge.is_erased {
+                true -> geom_step_continue(stack_len, unvisited, stack_rem - 1u64),
+                false -> geom_push_child(nodes_len, edges.length, state, stack_node, stack_cursor, stack_len, unvisited, stack_rem, edge.child_node)
+            }
+        }
+    }
+}
+
 machine geom_dfs_loop(
     nodes: @[TypeNodeRow],
     edges: @[TypeEdgeRow],
@@ -715,244 +899,87 @@ machine geom_dfs_loop(
         && unvisited <= 1000000u64
         && stack_rem <= 1000000000000u64
     terminates by 1000002u64 * unvisited + stack_rem {
-    match stack_len == 0u64 {
-        true -> GEOM_OK,
-        false ->
-            match stack_rem == 0u64 {
-                true -> GEOM_ERR_UNRESOLVED,
-                false -> {
-                    let top: u64 = stack_len - 1u64;
-                    let cur: u64 = stack_node[top];
-                    let cursor: u64 = stack_cursor[top];
-                    match cur < nodes.length && cur < state.length {
-                        false -> GEOM_ERR_MISSING,
-                        true -> {
-                            let node: TypeNodeRow = nodes[cur];
-                            match node.kind {
-                                0u64 -> {
-                                    node_size[cur] = node.leaf_size;
-                                    node_align[cur] = node.leaf_align;
-                                    state [cur] = 2u64;
-                                    geom_dfs_loop(nodes, edges, state, node_size, node_align, stack_node, stack_cursor, top, unvisited, stack_rem - 1u64)
-                                },
-                                2u64 -> {
-                                    node_size[cur] = node.leaf_size;
-                                    node_align[cur] = node.leaf_align;
-                                    state [cur] = 2u64;
-                                    geom_dfs_loop(nodes, edges, state, node_size, node_align, stack_node, stack_cursor, top, unvisited, stack_rem - 1u64)
-                                },
-                                3u64 ->
-                                    match node.symbolic_length {
-                                        true -> GEOM_ERR_UNRESOLVED,
-                                        false -> {
-                                            let child: u64 = node.element_node;
-                                            match child < nodes.length && child < state.length {
-                                                false -> GEOM_ERR_MISSING,
-                                                true ->
-                                                    match cursor == 0u64 {
-                                                        true -> {
-                                                            stack_cursor[top] = 1u64;
-                                                            let cs: u64 = state [child];
-                                                            match cs == 1u64 {
-                                                                true -> GEOM_ERR_RECURSIVE,
-                                                                false ->
-                                                                    match cs == 2u64 {
-                                                                        true ->
-                                                                            geom_dfs_loop(
-                                                                                nodes,
-                                                                                edges,
-                                                                                state,
-                                                                                node_size,
-                                                                                node_align,
-                                                                                stack_node,
-                                                                                stack_cursor,
-                                                                                stack_len,
-                                                                                unvisited,
-                                                                                stack_rem - 1u64
-                                                                            ),
-                                                                        false ->
-                                                                            match stack_len < stack_node.length && unvisited > 0u64 && stack_rem + edges.length + 1u64 <= 1000000000000u64 {
-                                                                                false -> GEOM_ERR_UNRESOLVED,
-                                                                                true -> {
-                                                                                    let next_u: u64 = unvisited - 1u64;
-                                                                                    let next_s: u64 = stack_rem + edges.length + 1u64;
-                                                                                    match 1000002u64 * next_u + next_s < 1000002u64 * unvisited + stack_rem {
-                                                                                        false -> GEOM_ERR_UNRESOLVED,
-                                                                                        true -> {
-                                                                                            state [child] = 1u64;
-                                                                                            stack_node[stack_len] = child;
-                                                                                            stack_cursor[stack_len] = 0u64;
-                                                                                            geom_dfs_loop(
-                                                                                                nodes,
-                                                                                                edges,
-                                                                                                state,
-                                                                                                node_size,
-                                                                                                node_align,
-                                                                                                stack_node,
-                                                                                                stack_cursor,
-                                                                                                stack_len + 1u64,
-                                                                                                next_u,
-                                                                                                next_s
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                    }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            let stride: U64Option = align_up(node_size[child], node_align[child]);
-                                                            match stride.valid {
-                                                                false -> GEOM_ERR_OVERFLOW,
-                                                                true -> {
-                                                                    let total: U64Option = checked_mul_u64(stride.value, node.array_length);
-                                                                    match total.valid {
-                                                                        false -> GEOM_ERR_OVERFLOW,
-                                                                        true -> {
-                                                                            node_size[cur] = total.value;
-                                                                            node_align[cur] = node_align[child];
-                                                                            state [cur] = 2u64;
-                                                                            geom_dfs_loop(
-                                                                                nodes,
-                                                                                edges,
-                                                                                state,
-                                                                                node_size,
-                                                                                node_align,
-                                                                                stack_node,
-                                                                                stack_cursor,
-                                                                                top,
-                                                                                unvisited,
-                                                                                stack_rem - 1u64
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    },
-                                4u64 ->
-                                    match node.edge_start <= edges.length && node.edge_len <= edges.length - node.edge_start {
-                                        false -> GEOM_ERR_MISSING,
-                                        true ->
-                                            match cursor >= node.edge_len {
-                                                true -> {
-                                                    let finished: GeometryResult = packed_fields_finish_loop(
-                                                        edges,
-                                                        node.edge_start,
-                                                        node.edge_start + node.edge_len,
-                                                        @node_size[..],
-                                                        @node_align[..],
-                                                        0u64,
-                                                        1u64
-                                                    );
-                                                    match finished.status != GEOM_OK {
-                                                        true -> finished.status,
-                                                        false -> {
-                                                            node_size[cur] = finished.byte_size;
-                                                            node_align[cur] = finished.byte_alignment;
-                                                            state [cur] = 2u64;
-                                                            geom_dfs_loop(
-                                                                nodes,
-                                                                edges,
-                                                                state,
-                                                                node_size,
-                                                                node_align,
-                                                                stack_node,
-                                                                stack_cursor,
-                                                                top,
-                                                                unvisited,
-                                                                stack_rem - 1u64
-                                                            )
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    let edge: TypeEdgeRow = edges[node.edge_start + cursor];
-                                                    stack_cursor[top] = cursor + 1u64;
-                                                    match edge.is_erased {
-                                                        true ->
-                                                            geom_dfs_loop(
-                                                                nodes,
-                                                                edges,
-                                                                state,
-                                                                node_size,
-                                                                node_align,
-                                                                stack_node,
-                                                                stack_cursor,
-                                                                stack_len,
-                                                                unvisited,
-                                                                stack_rem - 1u64
-                                                            ),
-                                                        false -> {
-                                                            let child: u64 = edge.child_node;
-                                                            match child < nodes.length && child < state.length {
-                                                                false -> GEOM_ERR_MISSING,
-                                                                true -> {
-                                                                    let cs: u64 = state [child];
-                                                                    match cs == 1u64 {
-                                                                        true -> GEOM_ERR_RECURSIVE,
-                                                                        false ->
-                                                                            match cs == 2u64 {
-                                                                                true ->
-                                                                                    geom_dfs_loop(
-                                                                                        nodes,
-                                                                                        edges,
-                                                                                        state,
-                                                                                        node_size,
-                                                                                        node_align,
-                                                                                        stack_node,
-                                                                                        stack_cursor,
-                                                                                        stack_len,
-                                                                                        unvisited,
-                                                                                        stack_rem - 1u64
-                                                                                    ),
-                                                                                false ->
-                                                                                    match stack_len < stack_node.length && unvisited > 0u64 && stack_rem + edges.length + 1u64 <= 1000000000000u64 {
-                                                                                        false -> GEOM_ERR_UNRESOLVED,
-                                                                                        true -> {
-                                                                                            let next_u: u64 = unvisited - 1u64;
-                                                                                            let next_s: u64 = stack_rem + edges.length + 1u64;
-                                                                                            match 1000002u64 * next_u + next_s < 1000002u64 * unvisited + stack_rem {
-                                                                                                false -> GEOM_ERR_UNRESOLVED,
-                                                                                                true -> {
-                                                                                                    state [child] = 1u64;
-                                                                                                    stack_node[stack_len] = child;
-                                                                                                    stack_cursor[stack_len] = 0u64;
-                                                                                                    geom_dfs_loop(
-                                                                                                        nodes,
-                                                                                                        edges,
-                                                                                                        state,
-                                                                                                        node_size,
-                                                                                                        node_align,
-                                                                                                        stack_node,
-                                                                                                        stack_cursor,
-                                                                                                        stack_len + 1u64,
-                                                                                                        next_u,
-                                                                                                        next_s
-                                                                                                    )
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    },
-                                _ -> GEOM_ERR_UNRESOLVED
-                            }
-                        }
+    match {
+        stack_len == 0u64 -> GEOM_OK,
+        stack_rem == 0u64 -> GEOM_ERR_UNRESOLVED,
+        _ -> {
+            let top: u64 = stack_len - 1u64;
+            let cur: u64 = stack_node[top];
+            let cursor: u64 = stack_cursor[top];
+            match cur < nodes.length && cur < state.length {
+                false -> GEOM_ERR_MISSING,
+                true -> {
+                    let node: TypeNodeRow = nodes[cur];
+                    let step: GeomStepOut = match node.kind {
+                        0u64 -> {
+                            node_size[cur] = node.leaf_size;
+                            node_align[cur] = node.leaf_align;
+                            state [cur] = 2u64;
+                            geom_step_continue(top, unvisited, stack_rem - 1u64)
+                        },
+                        2u64 -> {
+                            node_size[cur] = node.leaf_size;
+                            node_align[cur] = node.leaf_align;
+                            state [cur] = 2u64;
+                            geom_step_continue(top, unvisited, stack_rem - 1u64)
+                        },
+                        3u64 ->
+                            geom_step_array_node(
+                                nodes.length,
+                                edges.length,
+                                node,
+                                cur,
+                                top,
+                                cursor,
+                                state,
+                                node_size,
+                                node_align,
+                                stack_node,
+                                stack_cursor,
+                                stack_len,
+                                unvisited,
+                                stack_rem
+                            ),
+                        4u64 ->
+                            geom_step_packed_node(
+                                nodes.length,
+                                edges,
+                                node,
+                                cur,
+                                top,
+                                cursor,
+                                state,
+                                node_size,
+                                node_align,
+                                stack_node,
+                                stack_cursor,
+                                stack_len,
+                                unvisited,
+                                stack_rem
+                            ),
+                        _ -> geom_step_stop(GEOM_ERR_UNRESOLVED)
+                    };
+                    match {
+                        step.done -> step.status,
+                        !(step.next_stack_len <= stack_node.length && step.next_unvisited <= 1000000u64 && step.next_stack_rem <= 1000000000000u64 && 1000002u64 * step.next_unvisited + step.next_stack_rem < 1000002u64 * unvisited + stack_rem) ->
+                            GEOM_ERR_UNRESOLVED,
+                        _ ->
+                            geom_dfs_loop(
+                                nodes,
+                                edges,
+                                state,
+                                node_size,
+                                node_align,
+                                stack_node,
+                                stack_cursor,
+                                step.next_stack_len,
+                                step.next_unvisited,
+                                step.next_stack_rem
+                            )
                     }
                 }
             }
+        }
     }
 }
 

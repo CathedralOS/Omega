@@ -523,6 +523,226 @@ data CheckOneStep [copy] {
     clauses_delta: u64;
 }
 
+machine step_err(
+    error: u8,
+    next_w: u64
+) -> CheckOneStep
+    ensures result.next_w == next_w
+    reaches none {
+    CheckOneStep {
+        error: error,
+        next_w: next_w,
+        skipped_delta: 0u64,
+        clauses_delta: 0u64
+    }
+}
+
+machine finish_node_clauses(
+    clauses: @[SchemaClause],
+    req_start: u64,
+    req_len: u64,
+    fields: @[SchemaFieldDecl],
+    field_start: u64,
+    field_len: u64,
+    field_bindings: @[SchemaFieldBinding],
+    binding_start: u64,
+    binding_len: u64,
+    values: @[SchemaValueNode],
+    next_w: u64,
+    skipped_delta: u64
+) -> CheckOneStep
+    requires field_start <= fields.length && field_len <= fields.length - field_start
+    requires binding_start <= field_bindings.length && binding_len <= field_bindings.length - binding_start
+    requires field_len == binding_len
+    ensures result.next_w == next_w
+    reaches none {
+    match {
+        req_len == 0u64 -> CheckOneStep {
+                error: SCHEMA_OK,
+                next_w: next_w,
+                skipped_delta: skipped_delta,
+                clauses_delta: 0u64
+            },
+        !(req_start <= clauses.length && req_len <= clauses.length - req_start) ->
+            CheckOneStep {
+                error: SCHEMA_ERR_CAPACITY,
+                next_w: next_w,
+                skipped_delta: skipped_delta,
+                clauses_delta: 0u64
+            },
+        _ -> {
+            let clause_err: u8 = check_clauses_loop(
+                clauses,
+                req_start,
+                req_start + req_len,
+                fields,
+                field_start,
+                field_len,
+                field_bindings,
+                binding_start,
+                binding_len,
+                values
+            );
+            CheckOneStep {
+                error: clause_err,
+                next_w: next_w,
+                skipped_delta: skipped_delta,
+                clauses_delta: req_len
+            }
+        }
+    }
+}
+
+machine check_fields_and_clauses(
+    fields: @[SchemaFieldDecl],
+    field_start: u64,
+    field_len: u64,
+    field_bindings: @[SchemaFieldBinding],
+    binding_start: u64,
+    binding_len: u64,
+    clauses: @[SchemaClause],
+    req_start: u64,
+    req_len: u64,
+    values: @[SchemaValueNode],
+    work: @mutable [WorkEntry],
+    pop_w: u64
+) -> CheckOneStep
+    requires pop_w <= work.length
+    ensures result.next_w <= work.length
+    reaches none {
+    let valid_roster: bool8 = field_len == binding_len && field_start <= fields.length && field_len <= fields.length - field_start && binding_start <= field_bindings.length
+        && binding_len <= field_bindings.length - binding_start;
+    match valid_roster {
+        false -> step_err(SCHEMA_ERR_FIELD_ROSTER, pop_w),
+        true -> {
+            let field_res: CheckFieldsResult = check_fields_loop(fields, field_start, field_bindings, binding_start, values, 0u64, field_len, work, pop_w);
+            match field_res.error != SCHEMA_OK {
+                true -> step_err(field_res.error, field_res.next_w),
+                false ->
+                    finish_node_clauses(
+                        clauses,
+                        req_start,
+                        req_len,
+                        fields,
+                        field_start,
+                        field_len,
+                        field_bindings,
+                        binding_start,
+                        binding_len,
+                        values,
+                        field_res.next_w,
+                        0u64
+                    )
+            }
+        }
+    }
+}
+
+machine check_array_node(
+    decl: SchemaTypeDecl,
+    val: SchemaValueNode,
+    fields: @[SchemaFieldDecl],
+    clauses: @[SchemaClause],
+    values: @[SchemaValueNode],
+    array_items: @[u32],
+    field_bindings: @[SchemaFieldBinding],
+    work: @mutable [WorkEntry],
+    pop_w: u64
+) -> CheckOneStep
+    requires pop_w <= work.length
+    ensures result.next_w <= work.length
+    reaches none {
+    let child_start: u64 = val.child_start;
+    let child_len: u64 = val.child_len;
+    let valid_array: bool8 = val.kind == VAL_ARRAY && decl.array_has_literal_len && decl.array_literal_len == child_len && child_start <= array_items.length
+        && child_len <= array_items.length - child_start;
+    match valid_array {
+        false -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
+        true -> {
+            let pushed: PushArrayResult = push_array_runs_loop(
+                decl.array_element_type,
+                array_items,
+                values,
+                child_start,
+                child_start + child_len,
+                values.length,
+                work,
+                pop_w,
+                0u64
+            );
+            match pushed.error != SCHEMA_OK {
+                true -> CheckOneStep {
+                        error: pushed.error,
+                        next_w: pushed.next_w,
+                        skipped_delta: pushed.skipped,
+                        clauses_delta: 0u64
+                    },
+                false ->
+                    finish_node_clauses(
+                        clauses,
+                        decl.requires_start,
+                        decl.requires_len,
+                        fields,
+                        0u64,
+                        0u64,
+                        field_bindings,
+                        0u64,
+                        0u64,
+                        values,
+                        pushed.next_w,
+                        pushed.skipped
+                    )
+            }
+        }
+    }
+}
+
+machine check_case_node(
+    decl: SchemaTypeDecl,
+    val: SchemaValueNode,
+    cases: @[SchemaCaseDecl],
+    fields: @[SchemaFieldDecl],
+    clauses: @[SchemaClause],
+    values: @[SchemaValueNode],
+    field_bindings: @[SchemaFieldBinding],
+    work: @mutable [WorkEntry],
+    pop_w: u64
+) -> CheckOneStep
+    requires pop_w <= work.length
+    ensures result.next_w <= work.length
+    reaches none {
+    let case_start: u64 = decl.case_start;
+    let case_len: u64 = decl.case_len;
+    match {
+        val.kind != VAL_CASE -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
+        !(case_start <= cases.length && case_len <= cases.length - case_start) -> step_err(SCHEMA_ERR_ABSENT_CASE, pop_w),
+        _ -> {
+            let case_end: u64 = case_start + case_len;
+            let case_idx: u64 = find_case_loop(cases, case_start, case_end, val.variant_identity);
+            match case_idx >= case_end || case_idx >= cases.length {
+                true -> step_err(SCHEMA_ERR_ABSENT_CASE, pop_w),
+                false -> {
+                    let case_decl: SchemaCaseDecl = cases[case_idx];
+                    check_fields_and_clauses(
+                        fields,
+                        case_decl.field_start,
+                        case_decl.field_len,
+                        field_bindings,
+                        val.child_start,
+                        val.child_len,
+                        clauses,
+                        decl.requires_start,
+                        decl.requires_len,
+                        values,
+                        work,
+                        pop_w
+                    )
+                }
+            }
+        }
+    }
+}
+
 machine check_one_node(
     types: @[SchemaTypeDecl],
     cases: @[SchemaCaseDecl],
@@ -541,396 +761,63 @@ machine check_one_node(
     reaches none {
     let t_u64: u64 = ty_id as u64;
     let v_u64: u64 = val_idx as u64;
-    match t_u64 >= types.length {
-        true -> CheckOneStep {
-                error: SCHEMA_ERR_MISSING_TYPE,
-                next_w: pop_w,
-                skipped_delta: 0u64,
-                clauses_delta: 0u64
-            },
-        false ->
-            match v_u64 >= values.length {
-                true -> CheckOneStep {
-                        error: SCHEMA_ERR_SHAPE_MISMATCH,
-                        next_w: pop_w,
-                        skipped_delta: 0u64,
-                        clauses_delta: 0u64
-                    },
+    match {
+        t_u64 >= types.length -> step_err(SCHEMA_ERR_MISSING_TYPE, pop_w),
+        v_u64 >= values.length -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
+        _ -> {
+            let decl: SchemaTypeDecl = types[t_u64];
+            let not_plain: bool8 = decl.has_quotient_carrier || decl.owns_linear_claim || decl.has_nominal_cleanup || !decl.no_code_affine_cleanup
+                || decl.has_scalar_restriction;
+            match not_plain {
+                true -> step_err(SCHEMA_ERR_NOT_PLAIN_DATA, pop_w),
                 false -> {
-                    let decl: SchemaTypeDecl = types[t_u64];
-                    match decl.has_quotient_carrier || decl.owns_linear_claim || decl.has_nominal_cleanup || !decl.no_code_affine_cleanup || decl.has_scalar_restriction {
-                        true -> CheckOneStep {
-                                error: SCHEMA_ERR_NOT_PLAIN_DATA,
-                                next_w: pop_w,
-                                skipped_delta: 0u64,
-                                clauses_delta: 0u64
+                    let val: SchemaValueNode = values[v_u64];
+                    match decl.shape_kind {
+                        0u8 -> check_array_node(decl, val, fields, clauses, values, array_items, field_bindings, work, pop_w),
+                        1u8 ->
+                            match val.kind == VAL_INT && integer_admits(decl.prim_int_spec, val.int_bits) {
+                                false -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
+                                true ->
+                                    finish_node_clauses(
+                                        clauses,
+                                        decl.requires_start,
+                                        decl.requires_len,
+                                        fields,
+                                        0u64,
+                                        0u64,
+                                        field_bindings,
+                                        0u64,
+                                        0u64,
+                                        values,
+                                        pop_w,
+                                        0u64
+                                    )
                             },
-                        false -> {
-                            let val: SchemaValueNode = values[v_u64];
-                            let req_start: u64 = decl.requires_start;
-                            let req_len: u64 = decl.requires_len;
-                            match decl.shape_kind {
-                                0u8 ->
-                                    match val.kind == VAL_ARRAY && decl.array_has_literal_len && decl.array_literal_len == val.child_len {
-                                        false -> CheckOneStep {
-                                                error: SCHEMA_ERR_SHAPE_MISMATCH,
-                                                next_w: pop_w,
-                                                skipped_delta: 0u64,
-                                                clauses_delta: 0u64
-                                            },
-                                        true -> {
-                                            let cs: u64 = val.child_start;
-                                            let cl: u64 = val.child_len;
-                                            match cs <= array_items.length && cl <= array_items.length - cs {
-                                                false ->
-                                                    CheckOneStep {
-                                                        error: SCHEMA_ERR_SHAPE_MISMATCH,
-                                                        next_w: pop_w,
-                                                        skipped_delta: 0u64,
-                                                        clauses_delta: 0u64
-                                                    },
-                                                true -> {
-                                                    let pr: PushArrayResult = push_array_runs_loop(
-                                                        decl.array_element_type,
-                                                        array_items,
-                                                        values,
-                                                        cs,
-                                                        cs + cl,
-                                                        values.length,
-                                                        work,
-                                                        pop_w,
-                                                        0u64
-                                                    );
-                                                    match pr.error != SCHEMA_OK {
-                                                        true ->
-                                                            CheckOneStep {
-                                                                error: pr.error,
-                                                                next_w: pr.next_w,
-                                                                skipped_delta: pr.skipped,
-                                                                clauses_delta: 0u64
-                                                            },
-                                                        false ->
-                                                            match req_len == 0u64 {
-                                                                true ->
-                                                                    CheckOneStep {
-                                                                        error: SCHEMA_OK,
-                                                                        next_w: pr.next_w,
-                                                                        skipped_delta: pr.skipped,
-                                                                        clauses_delta: 0u64
-                                                                    },
-                                                                false ->
-                                                                    match req_start <= clauses.length && req_len <= clauses.length - req_start {
-                                                                        false ->
-                                                                            CheckOneStep {
-                                                                                error: SCHEMA_ERR_CAPACITY,
-                                                                                next_w: pr.next_w,
-                                                                                skipped_delta: pr.skipped,
-                                                                                clauses_delta: 0u64
-                                                                            },
-                                                                        true -> {
-                                                                            let ce: u8 = check_clauses_loop(
-                                                                                clauses,
-                                                                                req_start,
-                                                                                req_start + req_len,
-                                                                                fields,
-                                                                                0u64,
-                                                                                0u64,
-                                                                                field_bindings,
-                                                                                0u64,
-                                                                                0u64,
-                                                                                values
-                                                                            );
-                                                                            CheckOneStep {
-                                                                                error: ce,
-                                                                                next_w: pr.next_w,
-                                                                                skipped_delta: pr.skipped,
-                                                                                clauses_delta: req_len
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                1u8 ->
-                                    match val.kind == VAL_INT && integer_admits(decl.prim_int_spec, val.int_bits) {
-                                        false -> CheckOneStep {
-                                                error: SCHEMA_ERR_SHAPE_MISMATCH,
-                                                next_w: pop_w,
-                                                skipped_delta: 0u64,
-                                                clauses_delta: 0u64
-                                            },
-                                        true ->
-                                            match req_len == 0u64 {
-                                                true -> CheckOneStep {
-                                                        error: SCHEMA_OK,
-                                                        next_w: pop_w,
-                                                        skipped_delta: 0u64,
-                                                        clauses_delta: 0u64
-                                                    },
-                                                false ->
-                                                    match req_start <= clauses.length && req_len <= clauses.length - req_start {
-                                                        false ->
-                                                            CheckOneStep {
-                                                                error: SCHEMA_ERR_CAPACITY,
-                                                                next_w: pop_w,
-                                                                skipped_delta: 0u64,
-                                                                clauses_delta: 0u64
-                                                            },
-                                                        true -> {
-                                                            let ce: u8 = check_clauses_loop(
-                                                                clauses,
-                                                                req_start,
-                                                                req_start + req_len,
-                                                                fields,
-                                                                0u64,
-                                                                0u64,
-                                                                field_bindings,
-                                                                0u64,
-                                                                0u64,
-                                                                values
-                                                            );
-                                                            CheckOneStep {
-                                                                error: ce,
-                                                                next_w: pop_w,
-                                                                skipped_delta: 0u64,
-                                                                clauses_delta: req_len
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    },
-                                2u8 ->
-                                    match val.kind != VAL_STRUCT {
-                                        true -> CheckOneStep {
-                                                error: SCHEMA_ERR_SHAPE_MISMATCH,
-                                                next_w: pop_w,
-                                                skipped_delta: 0u64,
-                                                clauses_delta: 0u64
-                                            },
-                                        false -> {
-                                            let fs: u64 = decl.field_start;
-                                            let fl: u64 = decl.field_len;
-                                            let bs: u64 = val.child_start;
-                                            let bl: u64 = val.child_len;
-                                            match fl != bl {
-                                                true -> CheckOneStep {
-                                                        error: SCHEMA_ERR_FIELD_ROSTER,
-                                                        next_w: pop_w,
-                                                        skipped_delta: 0u64,
-                                                        clauses_delta: 0u64
-                                                    },
-                                                false ->
-                                                    match fs <= fields.length && fl <= fields.length - fs && bs <= field_bindings.length && bl <= field_bindings.length - bs {
-                                                        false ->
-                                                            CheckOneStep {
-                                                                error: SCHEMA_ERR_FIELD_ROSTER,
-                                                                next_w: pop_w,
-                                                                skipped_delta: 0u64,
-                                                                clauses_delta: 0u64
-                                                            },
-                                                        true -> {
-                                                            let cf: CheckFieldsResult = check_fields_loop(
-                                                                fields,
-                                                                fs,
-                                                                field_bindings,
-                                                                bs,
-                                                                values,
-                                                                0u64,
-                                                                fl,
-                                                                work,
-                                                                pop_w
-                                                            );
-                                                            match cf.error != SCHEMA_OK {
-                                                                true ->
-                                                                    CheckOneStep {
-                                                                        error: cf.error,
-                                                                        next_w: cf.next_w,
-                                                                        skipped_delta: 0u64,
-                                                                        clauses_delta: 0u64
-                                                                    },
-                                                                false ->
-                                                                    match req_len == 0u64 {
-                                                                        true ->
-                                                                            CheckOneStep {
-                                                                                error: SCHEMA_OK,
-                                                                                next_w: cf.next_w,
-                                                                                skipped_delta: 0u64,
-                                                                                clauses_delta: 0u64
-                                                                            },
-                                                                        false ->
-                                                                            match req_start <= clauses.length && req_len <= clauses.length - req_start {
-                                                                                false ->
-                                                                                    CheckOneStep {
-                                                                                        error: SCHEMA_ERR_CAPACITY,
-                                                                                        next_w: cf.next_w,
-                                                                                        skipped_delta: 0u64,
-                                                                                        clauses_delta: 0u64
-                                                                                    },
-                                                                                true -> {
-                                                                                    let ce: u8 = check_clauses_loop(
-                                                                                        clauses,
-                                                                                        req_start,
-                                                                                        req_start + req_len,
-                                                                                        fields,
-                                                                                        fs,
-                                                                                        fl,
-                                                                                        field_bindings,
-                                                                                        bs,
-                                                                                        bl,
-                                                                                        values
-                                                                                    );
-                                                                                    CheckOneStep {
-                                                                                        error: ce,
-                                                                                        next_w: cf.next_w,
-                                                                                        skipped_delta: 0u64,
-                                                                                        clauses_delta: req_len
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    },
-                                3u8 ->
-                                    match val.kind != VAL_CASE {
-                                        true -> CheckOneStep {
-                                                error: SCHEMA_ERR_SHAPE_MISMATCH,
-                                                next_w: pop_w,
-                                                skipped_delta: 0u64,
-                                                clauses_delta: 0u64
-                                            },
-                                        false -> {
-                                            let cas: u64 = decl.case_start;
-                                            let cal: u64 = decl.case_len;
-                                            match cas <= cases.length && cal <= cases.length - cas {
-                                                false -> CheckOneStep {
-                                                        error: SCHEMA_ERR_ABSENT_CASE,
-                                                        next_w: pop_w,
-                                                        skipped_delta: 0u64,
-                                                        clauses_delta: 0u64
-                                                    },
-                                                true -> {
-                                                    let c_end: u64 = cas + cal;
-                                                    let c_idx: u64 = find_case_loop(cases, cas, c_end, val.variant_identity);
-                                                    match c_idx >= c_end || c_idx >= cases.length {
-                                                        true ->
-                                                            CheckOneStep {
-                                                                error: SCHEMA_ERR_ABSENT_CASE,
-                                                                next_w: pop_w,
-                                                                skipped_delta: 0u64,
-                                                                clauses_delta: 0u64
-                                                            },
-                                                        false -> {
-                                                            let cdecl: SchemaCaseDecl = cases[c_idx];
-                                                            let fs: u64 = cdecl.field_start;
-                                                            let fl: u64 = cdecl.field_len;
-                                                            let bs: u64 = val.child_start;
-                                                            let bl: u64 = val.child_len;
-                                                            match fl != bl {
-                                                                true ->
-                                                                    CheckOneStep {
-                                                                        error: SCHEMA_ERR_FIELD_ROSTER,
-                                                                        next_w: pop_w,
-                                                                        skipped_delta: 0u64,
-                                                                        clauses_delta: 0u64
-                                                                    },
-                                                                false ->
-                                                                    match fs <= fields.length && fl <= fields.length - fs && bs <= field_bindings.length
-                                                                            && bl <= field_bindings.length - bs {
-                                                                        false ->
-                                                                            CheckOneStep {
-                                                                                error: SCHEMA_ERR_FIELD_ROSTER,
-                                                                                next_w: pop_w,
-                                                                                skipped_delta: 0u64,
-                                                                                clauses_delta: 0u64
-                                                                            },
-                                                                        true -> {
-                                                                            let cf: CheckFieldsResult = check_fields_loop(
-                                                                                fields,
-                                                                                fs,
-                                                                                field_bindings,
-                                                                                bs,
-                                                                                values,
-                                                                                0u64,
-                                                                                fl,
-                                                                                work,
-                                                                                pop_w
-                                                                            );
-                                                                            match cf.error != SCHEMA_OK {
-                                                                                true ->
-                                                                                    CheckOneStep {
-                                                                                        error: cf.error,
-                                                                                        next_w: cf.next_w,
-                                                                                        skipped_delta: 0u64,
-                                                                                        clauses_delta: 0u64
-                                                                                    },
-                                                                                false ->
-                                                                                    match req_len == 0u64 {
-                                                                                        true ->
-                                                                                            CheckOneStep {
-                                                                                                error: SCHEMA_OK,
-                                                                                                next_w: cf.next_w,
-                                                                                                skipped_delta: 0u64,
-                                                                                                clauses_delta: 0u64
-                                                                                            },
-                                                                                        false ->
-                                                                                            match req_start <= clauses.length && req_len <= clauses.length - req_start {
-                                                                                                false ->
-                                                                                                    CheckOneStep {
-                                                                                                        error: SCHEMA_ERR_CAPACITY,
-                                                                                                        next_w: cf.next_w,
-                                                                                                        skipped_delta: 0u64,
-                                                                                                        clauses_delta: 0u64
-                                                                                                    },
-                                                                                                true -> {
-                                                                                                    let ce: u8 = check_clauses_loop(
-                                                                                                        clauses,
-                                                                                                        req_start,
-                                                                                                        req_start + req_len,
-                                                                                                        fields,
-                                                                                                        fs,
-                                                                                                        fl,
-                                                                                                        field_bindings,
-                                                                                                        bs,
-                                                                                                        bl,
-                                                                                                        values
-                                                                                                    );
-                                                                                                    CheckOneStep {
-                                                                                                        error: ce,
-                                                                                                        next_w: cf.next_w,
-                                                                                                        skipped_delta: 0u64,
-                                                                                                        clauses_delta: req_len
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                _ -> CheckOneStep {
-                                        error: SCHEMA_ERR_SHAPE_MISMATCH,
-                                        next_w: pop_w,
-                                        skipped_delta: 0u64,
-                                        clauses_delta: 0u64
-                                    }
-                            }
-                        }
+                        2u8 ->
+                            match val.kind != VAL_STRUCT {
+                                true -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
+                                false ->
+                                    check_fields_and_clauses(
+                                        fields,
+                                        decl.field_start,
+                                        decl.field_len,
+                                        field_bindings,
+                                        val.child_start,
+                                        val.child_len,
+                                        clauses,
+                                        decl.requires_start,
+                                        decl.requires_len,
+                                        values,
+                                        work,
+                                        pop_w
+                                    )
+                            },
+                        3u8 -> check_case_node(decl, val, cases, fields, clauses, values, field_bindings, work, pop_w),
+                        _ -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w)
                     }
                 }
             }
+        }
     }
 }
 
