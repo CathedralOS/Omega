@@ -1144,9 +1144,9 @@ enum Pending {
         prefix: usize,
     },
     Conversion(comparison::Work),
-    ConversionType(Box<comparison::Query>),
-    ConversionLeft(Box<ConversionLeftFrame>),
-    ConversionRight(Box<ConversionRightFrame>),
+    ConversionType(comparison::Query),
+    ConversionLeft(ConversionLeftFrame),
+    ConversionRight(ConversionRightFrame),
     IdentityProof {
         motive: TermHandle,
         base: TermHandle,
@@ -1264,7 +1264,7 @@ enum Pending {
         expected_domain: TermHandle,
         codomain: TermHandle,
     },
-    CheckLambdaAnnotation(Box<CheckLambdaAnnotationFrame>),
+    CheckLambdaAnnotation(CheckLambdaAnnotationFrame),
     ApplyPair {
         argument: TermHandle,
         codomain: TermHandle,
