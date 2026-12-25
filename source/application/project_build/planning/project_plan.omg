@@ -155,7 +155,8 @@ public machine resolve_retained_product(
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |build_sources|::ExtraMembers
-) -> ProductPass {
+) -> ProductPass
+    reaches |os_vm|::OsPageMemory {
     transition captured {
         |batch|::BatchResult::Complete { .. } -> {
             let result: |resolver|::ModuleResult = |build_sources|::resolve_entry(
@@ -167,7 +168,7 @@ public machine resolve_retained_product(
                 product_pool,
                 resolved
             );
-            let previous: u64 = extras.count;
+            let previous: u64 = extras.rows.length;
             let collected: bool8 = |providers|::collect_missing_root_providers(build, build_pool, build_roots, planning, inputs, @product_pool[..], extras);
             transition prepare_providers(result, previous, collected, retained_children, inputs, @additional_bindings[..], product_pool, resolved, extras) {
                 ProviderStep::Stop { pass } -> pass,
@@ -237,7 +238,8 @@ public machine resolve_unbound_product(
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |build_sources|::ExtraMembers
-) -> ProductPass {
+) -> ProductPass
+    reaches |os_vm|::OsPageMemory {
     transition captured {
         |batch|::BatchResult::Complete { .. } -> {
             let result: |resolver|::ModuleResult = |build_sources|::resolve_entry(
@@ -249,7 +251,7 @@ public machine resolve_unbound_product(
                 product_pool,
                 resolved
             );
-            let previous: u64 = extras.count;
+            let previous: u64 = extras.rows.length;
             transition prepare_providers(result, previous, true, retained_children, inputs, @additional_bindings[..], product_pool, resolved, extras) {
                 ProviderStep::Stop { pass } -> pass,
                 ProviderStep::Ready -> finish_bodies(result, inputs, additional, additional_bindings, scratch, product_pool, resolved)
@@ -288,18 +290,19 @@ machine prepare_providers(
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |build_sources|::ExtraMembers
-) -> ProviderStep {
+) -> ProviderStep
+    reaches |os_vm|::OsPageMemory {
     transition {
         !(result in |resolver|::ModuleResult::Complete) -> ProviderStep::Stop { pass: finished(result) },
-        retained_children.provider_count != 0 && !|child_selections|::collect_missing_providers(retained_children, inputs, additional_bindings, product_pool, resolved, extras) ->
+        retained_children.providers.length != 0 && !|child_selections|::collect_missing_providers(retained_children, inputs, additional_bindings, product_pool, resolved, extras) ->
             ProviderStep::Stop {
                 pass: ProductPass::Finished { result: ProductResolution::MissingProviders }
             },
         !root_collected -> ProviderStep::Stop {
                 pass: ProductPass::Finished { result: ProductResolution::MissingProviders }
             },
-        extras.count > previous -> ProviderStep::Stop { pass: ProductPass::RetainMore },
-        retained_children.provider_count != 0 && !|child_selections|::request_providers(retained_children, inputs, additional_bindings, product_pool, resolved) ->
+        extras.rows.length > previous -> ProviderStep::Stop { pass: ProductPass::RetainMore },
+        retained_children.providers.length != 0 && !|child_selections|::request_providers(retained_children, inputs, additional_bindings, product_pool, resolved) ->
             ProviderStep::Stop { pass: finished(|resolver|::ModuleResult::Capacity) },
         _ -> ProviderStep::Ready
     }
@@ -1521,7 +1524,8 @@ public machine product_reach(
     product: @|bound|::Workspace,
     checked: @|frontend|::Stage06Workspace,
     scratch: @mutable |canonical|::CanonicalPublishInput
-) -> |reach|::Result {
+) -> |reach|::Result
+    reaches |os_vm|::OsPageMemory {
     |reach|::check(
         packages,
         |reach|::Selection { registered: registered, target: product.slot.owner },
@@ -1537,7 +1541,8 @@ public machine snapshot_reach(
     product: @|bound|::Workspace,
     checked: @|frontend|::Stage06Workspace,
     scratch: @mutable |canonical|::CanonicalPublishInput
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     product_reach(graph, |packages|::readable(graph), product, checked, scratch) in |reach|::Result::Admitted
 }
 
@@ -1616,7 +1621,7 @@ public machine parse_member(
         _ -> {
             let source: @[u8] = @bound_pool[body.start..body.start + body.len];
             match {
-                checked.verdict.admitted && checked.lowered.boundary_provider_selection_count == 0 && checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
+                checked.verdict.admitted && checked.lowered.boundary_provider_selection_count == 0 && checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.providers.length == 0 && retained_children.natives.length == 0 ->
                     MemberParse::Reused,
                 !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) ->
                     MemberParse::Failed { reason: |bound|::Preparation::InvalidEncoding },
@@ -1652,6 +1657,7 @@ public machine check_snapshot(
     plan_buffers: @|planner|::DynamicPlanBuffers,
     checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let prepared: |bound|::Preparation = prepare_snapshot(
@@ -1715,6 +1721,7 @@ machine prepare_snapshot(
     bound_pool: @[u8],
     checked: @mutable |frontend|::Stage06Workspace
 ) -> |bound|::Preparation
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
@@ -1730,34 +1737,62 @@ machine prepare_snapshot(
             transition parse_member(path, body, used, children, product, bound_pool, checked) {
                 MemberParse::Failed { reason } -> reason,
                 MemberParse::Reused -> |bound|::Preparation::InvalidSource,
-                MemberParse::Parsed -> {
-                    mutable extras: |build_sources|::ExtraMembers;
-                    transition {
-                        !resolve_snapshot(inputs, inputs_pool, roots, bytes, entries, inventory, path, body, used, product, bound_pool, checked, pages, additional, additional_bindings, scratch, product_pool, successor_pool, children, @mutable extras, |child_selections|::MAX_CHILD_PROVIDERS) ->
-                            |bound|::Preparation::InvalidSources,
-                        !(lower_resolved(pages, additional, @additional_bindings[..], typed_pages, prepared_pages, scratch, @product_pool[..], checked) in ProductStep::Ready) ->
-                            |bound|::Preparation::InvalidSources,
-                        _ -> {
-                            let loaded: SourceCheck = load_entry_from_slabs(@pages.entry_binding, @typed_pages[..], @prepared_pages[..], checked);
-                            check_bound_member(
-                                loaded,
+                MemberParse::Parsed ->
+                    match |build_sources|::extra_members_create() {
+                        |build_sources|::ExtraMembersOutcome::Failed -> |bound|::Preparation::InvalidSources,
+                        |build_sources|::ExtraMembersOutcome::Ok { extras as owned_extras } -> {
+                            mutable extras: |build_sources|::ExtraMembers = move owned_extras;
+                            let max_passes: u64 = children.providers.length +| product.planning.providers.requests.count +| 1u64;
+                            let resolved_ok: bool8 = resolve_snapshot(
                                 inputs,
                                 inputs_pool,
                                 roots,
-                                children,
-                                pages,
-                                @additional_bindings[..],
-                                @product_pool[..],
+                                bytes,
+                                entries,
+                                inventory,
                                 path,
                                 body,
                                 used,
                                 product,
                                 bound_pool,
-                                checked
-                            )
+                                checked,
+                                pages,
+                                additional,
+                                additional_bindings,
+                                scratch,
+                                product_pool,
+                                successor_pool,
+                                children,
+                                @mutable extras,
+                                max_passes
+                            );
+                            |build_sources|::extra_members_release(move extras);
+                            transition {
+                                !resolved_ok -> |bound|::Preparation::InvalidSources,
+                                !(lower_resolved(pages, additional, @additional_bindings[..], typed_pages, prepared_pages, scratch, @product_pool[..], checked) in ProductStep::Ready) ->
+                                    |bound|::Preparation::InvalidSources,
+                                _ -> {
+                                    let loaded: SourceCheck = load_entry_from_slabs(@pages.entry_binding, @typed_pages[..], @prepared_pages[..], checked);
+                                    check_bound_member(
+                                        loaded,
+                                        inputs,
+                                        inputs_pool,
+                                        roots,
+                                        children,
+                                        pages,
+                                        @additional_bindings[..],
+                                        @product_pool[..],
+                                        path,
+                                        body,
+                                        used,
+                                        product,
+                                        bound_pool,
+                                        checked
+                                    )
+                                }
+                            }
                         }
                     }
-                }
             }
         }
     }
@@ -1786,6 +1821,7 @@ machine resolve_snapshot(
     extras: @mutable |build_sources|::ExtraMembers,
     remaining: u64
 ) -> bool8
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let captured: |batch|::BatchResult = retain_bound_snapshot(

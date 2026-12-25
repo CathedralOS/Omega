@@ -745,41 +745,46 @@ machine evaluate_with_artifact(
     let arguments: |capture|::BuildArguments = |capture|::BuildArguments { .. };
     mutable returns: |staged|::Returns;
     mutable pages: |build_sources|::Workspace;
-    mutable selections: |child_selections|::Retained;
     |packages|::reset(@mutable pages.packages);
-    |child_selections|::reset(@mutable selections);
     mutable candidates: |children|::Workspace;
-    let selected: Selection = owners(
-        bytes,
-        subject,
-        sources,
-        order,
-        @mutable returns,
-        @mutable pages,
-        @mutable selections,
-        @mutable candidates,
-        0,
-        @arguments,
-        inputs,
-        additional,
-        additional_bindings,
-        typed_pages,
-        prepared_pages,
-        scratch,
-        product_pool,
-        successor_pool,
-        original_pool,
-        bound_pool,
-        dec_scratch,
-        checked,
-        publication,
-        artifact,
-        execution,
-        application,
-        buffers,
-        bound_checked
-    );
-    finish_selected(selected, @pages.packages, application, @bound_pool[..], bound_checked, publication, output)
+    transition |child_selections|::retained_create() {
+        |child_selections|::RetainedOutcome::Failed -> Result::Incomplete,
+        |child_selections|::RetainedOutcome::Ok { retained as owned_selections } -> {
+            mutable selections: |child_selections|::Retained = move owned_selections;
+            let selected: Selection = owners(
+                bytes,
+                subject,
+                sources,
+                order,
+                @mutable returns,
+                @mutable pages,
+                @mutable selections,
+                @mutable candidates,
+                0,
+                @arguments,
+                inputs,
+                additional,
+                additional_bindings,
+                typed_pages,
+                prepared_pages,
+                scratch,
+                product_pool,
+                successor_pool,
+                original_pool,
+                bound_pool,
+                dec_scratch,
+                checked,
+                publication,
+                artifact,
+                execution,
+                application,
+                buffers,
+                bound_checked
+            );
+            |child_selections|::retained_release(move selections);
+            finish_selected(selected, @pages.packages, application, @bound_pool[..], bound_checked, publication, output)
+        }
+    }
 }
 
 machine finish_selected(
@@ -791,6 +796,7 @@ machine finish_selected(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> Result
+    reaches |vm|::OsPageMemory
     crashes? Trap
     terminates? {
     match selected {
@@ -1612,7 +1618,8 @@ machine retain_supplier(
     graph: @mutable |packages|::Closure,
     selections: @mutable |child_selections|::Retained,
     returns: @mutable |staged|::Returns
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let length: u64 = |children|::package_length(invocation);
     transition {
         length == 0 || length > execution.product_text.length || !|request|::matches_supplier(bytes, owner, @execution.product_text[..length]) -> false,

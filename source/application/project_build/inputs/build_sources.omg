@@ -34,6 +34,7 @@ use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as pa
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -258,19 +259,95 @@ public machine owner_file(
     }
 }
 
-public const MAX_EXTRA_MEMBERS: u64 = 128u64;
-public const MAX_EXTRA_MEMBER_TEXT: u64 = 16384u64;
-
 public data ExtraMember [copy] {
     owner: u64;
     stem: |custody|::TextSpan;
 }
 
-public data ExtraMembers {
-    rows: [ExtraMember; MAX_EXTRA_MEMBERS];
-    count: u64;
-    text: [u8; MAX_EXTRA_MEMBER_TEXT];
-    used: u64;
+public data ExtraMembers [linear] {
+    rows: |db|::DynamicBuffer<ExtraMember>;
+    text: |db|::DynamicBuffer<u8>;
+}
+
+public data ExtraMembersOutcome {
+    case Ok(extras: ExtraMembers);
+    case Failed;
+}
+
+public machine extra_members_create(
+) -> ExtraMembersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<ExtraMember>(0u64) {
+        |db|::CreateOutcome::<ExtraMember>::Failed -> ExtraMembersOutcome::Failed,
+        |db|::CreateOutcome::<ExtraMember>::Ok { buffer as rows } ->
+            match |db|::allocate::<u8>(0u64) {
+                |db|::CreateOutcome::<u8>::Failed -> {
+                    |db|::release::<ExtraMember>(move rows);
+                    ExtraMembersOutcome::Failed
+                },
+                |db|::CreateOutcome::<u8>::Ok { buffer as text } -> ExtraMembersOutcome::Ok { extras: ExtraMembers { rows: move rows, text: move text } }
+            }
+    }
+}
+
+public machine extra_members_release(
+    extras: ExtraMembers
+)
+    reaches |vm|::OsPageMemory {
+    let { rows, text } = move extras;
+    |db|::release::<u8>(move text);
+    |db|::release::<ExtraMember>(move rows);
+}
+
+public machine extra_members_has(
+    extras: @ExtraMembers,
+    owner: u64,
+    stem: @[u8]
+) -> bool8 {
+    let rows: @[ExtraMember] = |db|::as_slice::<ExtraMember>(@extras.rows);
+    let text: @[u8] = |db|::as_slice::<u8>(@extras.text);
+    scan(rows, text, owner, stem, 0u64)
+
+    machine scan(
+        rows: @[ExtraMember],
+        text: @[u8],
+        owner: u64,
+        stem: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition {
+            index == rows.length -> false,
+            rows[index].owner != owner -> scan(rows, text, owner, stem, index + 1u64),
+            _ -> {
+                let span: |custody|::TextSpan = rows[index].stem;
+                let span_end: u64 = span.start +| span.len;
+                transition span.start <= span_end && span_end <= text.length && |byte_obs|::bytes_equal(@text[span.start..span_end], stem) {
+                    true -> true,
+                    false -> scan(rows, text, owner, stem, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine extra_members_push(
+    extras: @mutable ExtraMembers,
+    owner: u64,
+    stem: @[u8]
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let start: u64 = extras.text.length;
+    transition {
+        stem.length == 0u64 -> false,
+        !|db|::extend_bytes_in_place(@mutable extras.text, stem) -> false,
+        !|db|::push_in_place::<ExtraMember>(@mutable extras.rows, ExtraMember { owner: owner, stem: |custody|::TextSpan { start: start, len: stem.length } }) -> {
+            |db|::truncate::<u8>(@mutable extras.text, start);
+            false
+        },
+        _ -> true
+    }
 }
 
 public data ExtraSupply<'extras> [copy] {
@@ -396,9 +473,10 @@ public machine seed_with_supply<'extras>(
             let extras_failed: bool8 = match extras_supply {
                 ExtraSupply::None -> false,
                 ExtraSupply::Present { extras } ->
-                    extras.count != 0 && !reserve_extra_members(
+                    extras.rows.length != 0 && !reserve_extra_members(
                         has_packages(origin),
-                        extras,
+                        |db|::as_slice::<ExtraMember>(@extras.rows),
+                        |db|::as_slice::<u8>(@extras.text),
                         @mutable workspace.requests,
                         @mutable workspace.prepared.roots.implementations[..],
                         0
@@ -428,29 +506,30 @@ public machine seed_with_supply<'extras>(
 
     machine reserve_extra_members(
         allow_dependencies: bool8,
-        extras: @ExtraMembers,
+        rows: @[ExtraMember],
+        text: @[u8],
         files: @mutable |authored|::EntryImports,
         implementations: @mutable [bool8],
         index: u64
     ) -> bool8
-        requires index <= extras.count
-        terminates by extras.count - index {
+        requires index <= rows.length
+        terminates by rows.length - index {
         transition {
-            index == extras.count -> true,
-            index >= extras.rows.length || extras.used > extras.text.length -> false,
+            index == rows.length -> true,
             _ -> {
-                let row: ExtraMember = extras.rows[index];
+                let row: ExtraMember = rows[index];
                 let start: u64 = row.stem.start;
                 let byte_length: u64 = row.stem.len;
+                let end: u64 = start +| byte_length;
                 transition {
-                    (row.owner != 0 && !allow_dependencies) || byte_length == 0 || start > extras.used || byte_length > extras.used - start -> false,
+                    (row.owner != 0 && !allow_dependencies) || byte_length == 0 || start > end || end > text.length -> false,
                     _ -> {
-                        let slot: u64 = |authored|::enqueue_member(@extras.text[start..start + byte_length], row.owner, files);
+                        let slot: u64 = |authored|::enqueue_member(@text[start..end], row.owner, files);
                         transition slot < files.local_count && slot < files.local_paths.length && slot < implementations.length {
                             false -> false,
                             true -> {
                                 implementations[slot] = true;
-                                reserve_extra_members(allow_dependencies, extras, files, implementations, index + 1)
+                                reserve_extra_members(allow_dependencies, rows, text, files, implementations, index + 1)
                             }
                         }
                     }

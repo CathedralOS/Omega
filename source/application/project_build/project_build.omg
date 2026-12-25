@@ -144,14 +144,9 @@ public data Project {
 // while a child uses its own compiler and interpreter. Siblings reuse it.
 public data ChildWorkspace {
     query: |standalone_query|::Workspace;
-    selections: |child_selections|::Retained;
     native_queue: |requirements|::Queue;
     measured: |measurement|::Workspace;
-    entries: [|entered|::Evidence; |canonical|::CANONICAL_MAX_STRUCT_OPS];
-    seeds: [|consumed|::Seed; |canonical|::CANONICAL_MAX_STRUCT_OPS];
-    leaves: [|leaf|::Result; |canonical|::CANONICAL_MAX_STRUCT_OPS];
     library_count: u64;
-    libraries: [|incoming|::Library; |canonical|::CANONICAL_MAX_STRUCT_OPS];
     issuer: u64;
     preparing: |entered|::Evidence;
     successor_entry: |entered|::Evidence;
@@ -170,6 +165,161 @@ public data ChildWorkspace {
     used_retained_prelude: bool8;
 }
 
+public data ChildSlotBuffers [linear] {
+    entries: |db|::DynamicBuffer<|entered|::Evidence>;
+    seeds: |db|::DynamicBuffer<|consumed|::Seed>;
+    leaves: |db|::DynamicBuffer<|leaf|::Result>;
+    libraries: |db|::DynamicBuffer<|incoming|::Library>;
+}
+
+data ChildSlotBuffersOutcome {
+    case Ok(slots: ChildSlotBuffers);
+    case Failed;
+}
+
+machine allocate_child_slot_buffers(
+) -> ChildSlotBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<|entered|::Evidence>(0u64) {
+        |db|::CreateOutcome::<|entered|::Evidence>::Failed -> ChildSlotBuffersOutcome::Failed,
+        |db|::CreateOutcome::<|entered|::Evidence>::Ok { buffer as entries } ->
+            match |db|::allocate::<|consumed|::Seed>(0u64) {
+                |db|::CreateOutcome::<|consumed|::Seed>::Failed -> {
+                    |db|::release::<|entered|::Evidence>(move entries);
+                    ChildSlotBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<|consumed|::Seed>::Ok { buffer as seeds } ->
+                    match |db|::allocate::<|leaf|::Result>(0u64) {
+                        |db|::CreateOutcome::<|leaf|::Result>::Failed -> {
+                            |db|::release::<|consumed|::Seed>(move seeds);
+                            |db|::release::<|entered|::Evidence>(move entries);
+                            ChildSlotBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<|leaf|::Result>::Ok { buffer as leaves } ->
+                            match |db|::allocate::<|incoming|::Library>(0u64) {
+                                |db|::CreateOutcome::<|incoming|::Library>::Failed -> {
+                                    |db|::release::<|leaf|::Result>(move leaves);
+                                    |db|::release::<|consumed|::Seed>(move seeds);
+                                    |db|::release::<|entered|::Evidence>(move entries);
+                                    ChildSlotBuffersOutcome::Failed
+                                },
+                                |db|::CreateOutcome::<|incoming|::Library>::Ok { buffer as libraries } ->
+                                    ChildSlotBuffersOutcome::Ok {
+                                        slots: ChildSlotBuffers {
+                                            entries: move entries,
+                                            seeds: move seeds,
+                                            leaves: move leaves,
+                                            libraries: move libraries
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine release_child_slot_buffers(
+    slots: ChildSlotBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let { entries, seeds, leaves, libraries } = move slots;
+    |db|::release::<|incoming|::Library>(move libraries);
+    |db|::release::<|leaf|::Result>(move leaves);
+    |db|::release::<|consumed|::Seed>(move seeds);
+    |db|::release::<|entered|::Evidence>(move entries);
+}
+
+machine ensure_child_slot(
+    slots: @mutable ChildSlotBuffers,
+    slot: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let needed: u64 = slot +| 1u64;
+    let entries_ok: bool8 = match slots.entries.length >= needed {
+        true -> true,
+        false -> |db|::resize_fill_in_place::<|entered|::Evidence>(@mutable slots.entries, needed, |entered|::Evidence::Refused)
+    };
+    let seeds_ok: bool8 = match !entries_ok {
+        true -> false,
+        false ->
+            match slots.seeds.length >= needed {
+                true -> true,
+                false -> |db|::resize_fill_in_place::<|consumed|::Seed>(@mutable slots.seeds, needed, |consumed|::Seed::Pending)
+            }
+    };
+    let leaves_ok: bool8 = match !seeds_ok {
+        true -> false,
+        false ->
+            match slots.leaves.length >= needed {
+                true -> true,
+                false -> |db|::resize_fill_in_place::<|leaf|::Result>(@mutable slots.leaves, needed, |leaf|::Result::Pending)
+            }
+    };
+    needed > slot && leaves_ok && slot < slots.entries.length && slot < slots.seeds.length && slot < slots.leaves.length
+}
+
+machine set_child_entry(
+    slots: @mutable ChildSlotBuffers,
+    slot: u64,
+    value: |entered|::Evidence
+) {
+    let slice: @mutable [|entered|::Evidence] = |db|::as_mut_slice::<|entered|::Evidence>(@mutable slots.entries);
+    match slot < slice.length {
+        true -> {
+            slice[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+machine set_child_seed(
+    slots: @mutable ChildSlotBuffers,
+    slot: u64,
+    value: |consumed|::Seed
+) {
+    let slice: @mutable [|consumed|::Seed] = |db|::as_mut_slice::<|consumed|::Seed>(@mutable slots.seeds);
+    match slot < slice.length {
+        true -> {
+            slice[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+machine set_child_leaf(
+    slots: @mutable ChildSlotBuffers,
+    slot: u64,
+    value: |leaf|::Result
+) {
+    let slice: @mutable [|leaf|::Result] = |db|::as_mut_slice::<|leaf|::Result>(@mutable slots.leaves);
+    match slot < slice.length {
+        true -> {
+            slice[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+machine set_child_library_zero(
+    libraries: @mutable |db|::DynamicBuffer<|incoming|::Library>,
+    value: |incoming|::Library
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition libraries.length == 0u64 {
+        true -> |db|::push_in_place::<|incoming|::Library>(libraries, value),
+        false -> {
+            let slice: @mutable [|incoming|::Library] = |db|::as_mut_slice::<|incoming|::Library>(libraries);
+            transition slice.length == 0u64 {
+                true -> false,
+                false -> {
+                    slice[0] = value;
+                    true
+                }
+            }
+        }
+    }
+}
+
 public data BuildBuffers [linear] {
     root_session: |installed|::SessionBuffers;
     child_session: |installed|::SessionBuffers;
@@ -183,6 +333,8 @@ public data BuildBuffers [linear] {
     bundled_buffers: |bundled|::WorkspaceBuffers;
     child_scopes: |scope|::Buffers;
     build_prelude: |build_sources|::BuildPreludeBlock;
+    child_selections: |child_selections|::Retained;
+    child_slots: ChildSlotBuffers;
 }
 
 public data BuildBuffersOutcome {
@@ -358,23 +510,93 @@ machine allocate_hosted_buffers(
                                     BuildBuffersOutcome::Failed
                                 },
                                 |build_sources|::BuildPreludeOutcome::Ok { prelude as build_prelude } ->
-                                    BuildBuffersOutcome::Ok {
-                                        buffers: BuildBuffers {
-                                            root_session: move root_session,
-                                            child_session: move child_session,
-                                            child_manifest: move child_manifest,
-                                            child_plan: move child_plan,
-                                            product_manifest: move product_manifest,
-                                            product_plan: move product_plan,
-                                            subject_manifest: move subject_manifest,
-                                            subject_plan: move subject_plan,
-                                            cursor_spellings: move cursor_spellings,
-                                            bundled_buffers: move bundled_buffers,
-                                            child_scopes: move child_scopes,
-                                            build_prelude: move build_prelude
-                                        }
-                                    }
+                                    allocate_child_buffers(
+                                        move root_session,
+                                        move child_session,
+                                        move child_manifest,
+                                        move child_plan,
+                                        move product_manifest,
+                                        move product_plan,
+                                        move subject_manifest,
+                                        move subject_plan,
+                                        move cursor_spellings,
+                                        move bundled_buffers,
+                                        move child_scopes,
+                                        move build_prelude
+                                    )
                             }
+                    }
+            }
+    }
+}
+
+machine allocate_child_buffers(
+    root_session: |installed|::SessionBuffers,
+    child_session: |installed|::SessionBuffers,
+    child_manifest: |planner|::DynamicManifestBuffers,
+    child_plan: |planner|::DynamicPlanBuffers,
+    product_manifest: |planner|::DynamicManifestBuffers,
+    product_plan: |planner|::DynamicPlanBuffers,
+    subject_manifest: |planner|::DynamicManifestBuffers,
+    subject_plan: |planner|::DynamicPlanBuffers,
+    cursor_spellings: |db|::DynamicBuffer<u8>,
+    bundled_buffers: |bundled|::WorkspaceBuffers,
+    child_scopes: |scope|::Buffers,
+    build_prelude: |build_sources|::BuildPreludeBlock
+) -> BuildBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |child_selections|::retained_create() {
+        |child_selections|::RetainedOutcome::Failed -> {
+            |build_sources|::release_build_prelude(move build_prelude);
+            |scope|::release_buffers(move child_scopes);
+            |bundled|::release_workspace_buffers(move bundled_buffers);
+            |db|::release::<u8>(move cursor_spellings);
+            |planner|::release_dynamic_plan_buffers(move subject_plan);
+            |planner|::release_dynamic_manifest_buffers(move subject_manifest);
+            |planner|::release_dynamic_plan_buffers(move product_plan);
+            |planner|::release_dynamic_manifest_buffers(move product_manifest);
+            |planner|::release_dynamic_plan_buffers(move child_plan);
+            |planner|::release_dynamic_manifest_buffers(move child_manifest);
+            |installed|::release_session_buffers(move child_session);
+            |installed|::release_session_buffers(move root_session);
+            BuildBuffersOutcome::Failed
+        },
+        |child_selections|::RetainedOutcome::Ok { retained as child_selections } ->
+            match allocate_child_slot_buffers() {
+                ChildSlotBuffersOutcome::Failed -> {
+                    |child_selections|::retained_release(move child_selections);
+                    |build_sources|::release_build_prelude(move build_prelude);
+                    |scope|::release_buffers(move child_scopes);
+                    |bundled|::release_workspace_buffers(move bundled_buffers);
+                    |db|::release::<u8>(move cursor_spellings);
+                    |planner|::release_dynamic_plan_buffers(move subject_plan);
+                    |planner|::release_dynamic_manifest_buffers(move subject_manifest);
+                    |planner|::release_dynamic_plan_buffers(move product_plan);
+                    |planner|::release_dynamic_manifest_buffers(move product_manifest);
+                    |planner|::release_dynamic_plan_buffers(move child_plan);
+                    |planner|::release_dynamic_manifest_buffers(move child_manifest);
+                    |installed|::release_session_buffers(move child_session);
+                    |installed|::release_session_buffers(move root_session);
+                    BuildBuffersOutcome::Failed
+                },
+                ChildSlotBuffersOutcome::Ok { slots as child_slots } ->
+                    BuildBuffersOutcome::Ok {
+                        buffers: BuildBuffers {
+                            root_session: move root_session,
+                            child_session: move child_session,
+                            child_manifest: move child_manifest,
+                            child_plan: move child_plan,
+                            product_manifest: move product_manifest,
+                            product_plan: move product_plan,
+                            subject_manifest: move subject_manifest,
+                            subject_plan: move subject_plan,
+                            cursor_spellings: move cursor_spellings,
+                            bundled_buffers: move bundled_buffers,
+                            child_scopes: move child_scopes,
+                            build_prelude: move build_prelude,
+                            child_selections: move child_selections,
+                            child_slots: move child_slots
+                        }
                     }
             }
     }
@@ -396,8 +618,12 @@ public machine release_build_buffers(
         cursor_spellings,
         bundled_buffers,
         child_scopes,
-        build_prelude
+        build_prelude,
+        child_selections,
+        child_slots
     } = move buffers;
+    release_child_slot_buffers(move child_slots);
+    |child_selections|::retained_release(move child_selections);
     |build_sources|::release_build_prelude(move build_prelude);
     |scope|::release_buffers(move child_scopes);
     |bundled|::release_workspace_buffers(move bundled_buffers);
@@ -1065,7 +1291,8 @@ machine resolve_product_pass<'children, 'build>(
     parsed: @|syntax|::ParsedText,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |build_sources|::ExtraMembers
-) -> |plan_core|::ProductPass {
+) -> |plan_core|::ProductPass
+    reaches |vm|::OsPageMemory {
     match retained_children {
         |plan_core|::RetainedChildren::None ->
             |plan_core|::resolve_unbound_product_no_children(
@@ -1240,24 +1467,39 @@ machine lower_product<'stage, 'library, 'children, 'build>(
                         @workspace.parsed,
                         @mutable workspace.resolved
                     ),
-                false -> {
-                    mutable extras: |build_sources|::ExtraMembers;
-                    blocks? resolve_product(
-                        origin,
-                        source,
-                        logical_path,
-                        prefix,
-                        inventory,
-                        retained_children,
-                        root_providers,
-                        inputs,
-                        slabs,
-                        @workspace.parsed,
-                        @mutable workspace.resolved,
-                        @mutable extras,
-                        |child_selections|::MAX_CHILD_PROVIDERS
-                    )
-                }
+                false ->
+                    match |build_sources|::extra_members_create() {
+                        |build_sources|::ExtraMembersOutcome::Failed -> |plan_core|::ProductResolution::PageCapacity,
+                        |build_sources|::ExtraMembersOutcome::Ok { extras as owned_extras } -> {
+                            mutable extras: |build_sources|::ExtraMembers = move owned_extras;
+                            let child_provider_count: u64 = match retained_children {
+                                |plan_core|::RetainedChildren::None -> 0u64,
+                                |plan_core|::RetainedChildren::Present { retained } -> retained.providers.length
+                            };
+                            let root_provider_count: u64 = match root_providers {
+                                RootProviders::None -> 0u64,
+                                RootProviders::Active { planning,.. } -> planning.providers.requests.count
+                            };
+                            let max_passes: u64 = child_provider_count +| root_provider_count +| 1u64;
+                            let resolved_product: |plan_core|::ProductResolution = blocks? resolve_product(
+                                origin,
+                                source,
+                                logical_path,
+                                prefix,
+                                inventory,
+                                retained_children,
+                                root_providers,
+                                inputs,
+                                slabs,
+                                @workspace.parsed,
+                                @mutable workspace.resolved,
+                                @mutable extras,
+                                max_passes
+                            );
+                            |build_sources|::extra_members_release(move extras);
+                            resolved_product
+                        }
+                    }
             };
             transition resolution {
                 |plan_core|::ProductResolution::PageCapacity -> |plan_core|::SourceCheck::PageCapacity,
@@ -3217,22 +3459,31 @@ machine supply_library(
     library: @|bundled|::Workspace,
     library_bytes: @[u8],
     child: @mutable ChildWorkspace,
-    buffers: @BuildBuffers
-) -> bool8 {
+    buffers: @mutable BuildBuffers
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
         !library.opened || host.registrations.count != 1 || child.candidates.pending != 1 -> false,
         host.roots.issued != 0 || host.roots.consumed != 0 || host.roots.committed != 0 || host.roots.service_count != 0 || host.roots.provider_count != 0 ->
             false,
         host.roots.group_count != 0 || host.roots.deferred_count != 0 || host.roots.option_count != 0 || host.roots.enabled_unsafe_atoms.bits != 0 -> false,
         host.artifact_only_requests != 0 || host.validation_count != 0 -> false,
+        buffers.child_slots.leaves.length == 0u64 || buffers.child_slots.entries.length == 0u64 || buffers.child_slots.seeds.length == 0u64 -> false,
         _ -> {
             let audit_records: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.bundled_buffers.audit.records);
+            let leaves_slice: @[|leaf|::Result] = |db|::as_slice::<|leaf|::Result>(@buffers.child_slots.leaves);
+            let entries_slice: @[|entered|::Evidence] = |db|::as_slice::<|entered|::Evidence>(@buffers.child_slots.entries);
+            let seeds_slice: @[|consumed|::Seed] = |db|::as_slice::<|consumed|::Seed>(@buffers.child_slots.seeds);
             transition library.library {
                 |toolchain|::Snapshot::Verified { count, used, identity as digest } -> {
                     transition {
-                        count > audit_records.length || used > library_bytes.length -> false,
+                        count > audit_records.length || used > library_bytes.length || leaves_slice.length == 0u64 || entries_slice.length == 0u64 || seeds_slice.length == 0u64 ->
+                            false,
                         _ -> {
-                            transition child.leaves[0] {
+                            let first_leaf: |leaf|::Result = leaves_slice[0];
+                            let first_entry: |entered|::Evidence = entries_slice[0];
+                            let first_seed: |consumed|::Seed = seeds_slice[0];
+                            transition first_leaf {
                                 |leaf|::Result::Retained { record } -> {
                                     let selected: |incoming|::Selection = |incoming|::select(
                                         record,
@@ -3242,18 +3493,22 @@ machine supply_library(
                                         @child.plan,
                                         @buffers.child_plan,
                                         |hosted|::HostTarget::profile(),
-                                        child.entries[0],
-                                        child.seeds[0],
+                                        first_entry,
+                                        first_seed,
                                         digest,
                                         @library_bytes[..used],
                                         @audit_records[..count]
                                     );
                                     transition selected {
                                         |incoming|::Selection::Supplied { value } -> {
-                                            child.libraries[0] = value;
-                                            child.issuer = host.registrations.owner.activation_id;
-                                            child.library_count = 1;
-                                            true
+                                            transition set_child_library_zero(@mutable buffers.child_slots.libraries, value) {
+                                                false -> false,
+                                                true -> {
+                                                    child.issuer = host.registrations.owner.activation_id;
+                                                    child.library_count = 1;
+                                                    true
+                                                }
+                                            }
                                         },
                                         _ -> false
                                     }
@@ -3285,14 +3540,15 @@ machine library_error(
 }
 
 machine clear_slot(
-    child: @mutable ChildWorkspace,
+    child_slots: @mutable ChildSlotBuffers,
     slot: u64
-) {
-    transition slot < child.entries.length && slot < child.seeds.length && slot < child.leaves.length {
+)
+    reaches |vm|::OsPageMemory {
+    transition ensure_child_slot(child_slots, slot) {
         true -> {
-            child.entries[slot] = |entered|::Evidence::Refused;
-            child.seeds[slot] = |consumed|::Seed::Pending;
-            child.leaves[slot] = |leaf|::Result::Pending;
+            set_child_entry(child_slots, slot, |entered|::Evidence::Refused);
+            set_child_seed(child_slots, slot, |consumed|::Seed::Pending);
+            set_child_leaf(child_slots, slot, |leaf|::Result::Pending);
         },
         false -> {}
     }
@@ -3358,7 +3614,7 @@ machine evaluate_selected_with_artifact(
     // Only the outer batch can supply installed entry evidence. Nested
     // evaluations use the same scratch pages without writing these slots.
     match child.scopes.depth == 0 {
-        true -> clear_slot(child, slot),
+        true -> clear_slot(@mutable buffers.child_slots, slot),
         false -> {}
     };
     |requirements|::clear(@mutable child.native_queue);
@@ -3403,7 +3659,7 @@ machine evaluate_selected_with_artifact(
                 _ -> 0
             };
             transition {
-                slot >= child.entries.length || slot >= child.seeds.length || slot >= child.leaves.length || ordinal != slot || !library.opened || library.batch.count != 1 || sources_view.length == 0 ->
+                !ensure_child_slot(@mutable buffers.child_slots, slot) || ordinal != slot || !library.opened || library.batch.count != 1 || sources_view.length == 0 ->
                     |plan_core|::BuildInputResult::InvalidSelection,
                 sources_view[0].slot != slot || sources_view[0].first != 0 || sources_view[0].count != count || count == 0 || count > members_view.length || used == 0 || used > library_bytes.length ->
                     |plan_core|::BuildInputResult::InvalidSelection,
@@ -3437,6 +3693,7 @@ machine evaluate_selected_with_artifact(
                         @buffers.bundled_buffers,
                         library_bytes,
                         child,
+                        @mutable buffers.child_slots,
                         child_workspace,
                         child_slabs,
                         query_slabs,
@@ -3466,6 +3723,7 @@ machine finish_bundled_selection(
     library_buffers: @|bundled|::WorkspaceBuffers,
     library_bytes: @[u8],
     child: @mutable ChildWorkspace,
+    child_slots: @mutable ChildSlotBuffers,
     child_workspace: @|frontend|::Stage06Workspace,
     child_slabs: @|page_slabs|::PageStorage,
     query_slabs: @mutable |page_slabs|::PageStorage,
@@ -3482,7 +3740,7 @@ machine finish_bundled_selection(
     crashes? Abort {
     let members_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@library_buffers.batch_members);
     transition {
-        slot >= child.entries.length || slot >= child.seeds.length || slot >= child.leaves.length || count > members_view.length || used > library_bytes.length ->
+        slot >= child_slots.entries.length || slot >= child_slots.seeds.length || slot >= child_slots.leaves.length || count > members_view.length || used > library_bytes.length ->
             |plan_core|::BuildInputResult::InvalidSelection,
         _ -> {
             transition outcome {
@@ -3502,9 +3760,7 @@ machine finish_bundled_selection(
                             )
                     };
                     match child.scopes.depth == 0 {
-                        true -> {
-                            child.entries[slot] = evidence;
-                        },
+                        true -> set_child_entry(child_slots, slot, evidence),
                         false -> {}
                     };
                     // Keep one consumption across all Product queries and native
@@ -3545,6 +3801,7 @@ machine finish_bundled_selection(
                                 evidence,
                                 result,
                                 child,
+                                child_slots,
                                 child_workspace,
                                 child_slabs,
                                 query_slabs,
@@ -3555,9 +3812,7 @@ machine finish_bundled_selection(
                                 stage03
                             );
                             match child.scopes.depth == 0 {
-                                true -> {
-                                    child.leaves[slot] = saved;
-                                },
+                                true -> set_child_leaf(child_slots, slot, saved),
                                 false -> {}
                             };
                             transition saved in |leaf|::Result::Invalid {
@@ -3589,6 +3844,7 @@ machine finish_bundled_selection(
                                 library_buffers,
                                 library_bytes,
                                 child,
+                                child_slots,
                                 child_workspace,
                                 child_slabs,
                                 query_slabs,
@@ -3620,6 +3876,7 @@ machine answer_and_retain_with_slots(
     library_buffers: @|bundled|::WorkspaceBuffers,
     library_bytes: @[u8],
     child: @mutable ChildWorkspace,
+    child_slots: @mutable ChildSlotBuffers,
     child_workspace: @|frontend|::Stage06Workspace,
     child_slabs: @|page_slabs|::PageStorage,
     query_slabs: @mutable |page_slabs|::PageStorage,
@@ -3635,7 +3892,7 @@ machine answer_and_retain_with_slots(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition slot >= child.leaves.length {
+    transition slot >= child_slots.leaves.length {
         true -> |plan_core|::BuildInputResult::InvalidSelection,
         false -> {
             let entry: u64 = machine_id as u64;
@@ -3679,6 +3936,7 @@ machine answer_and_retain_with_slots(
                         evidence,
                         resumed,
                         child,
+                        child_slots,
                         child_workspace,
                         child_slabs,
                         query_slabs,
@@ -3689,9 +3947,7 @@ machine answer_and_retain_with_slots(
                         product
                     );
                     match child.scopes.depth == 0 {
-                        true -> {
-                            child.leaves[slot] = saved;
-                        },
+                        true -> set_child_leaf(child_slots, slot, saved),
                         false -> {}
                     };
                     transition saved in |leaf|::Result::Invalid {
@@ -3716,6 +3972,7 @@ machine finish_retained_native_leaf(
     snapshot: @[u8],
     members: @[|member|::Entry],
     child: @mutable ChildWorkspace,
+    child_slots: @mutable ChildSlotBuffers,
     child_vm: @|storage|::InterpreterState
 ) -> |leaf|::Result
     reaches |vm|::OsPageMemory
@@ -3726,10 +3983,8 @@ machine finish_retained_native_leaf(
         |consumed|::Start::Invalid -> |consumed|::Seed::Invalid,
         |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
     };
-    match depth == 0 && slot < child.seeds.length {
-        true -> {
-            child.seeds[slot] = seed;
-        },
+    match depth == 0 && slot < child_slots.seeds.length {
+        true -> set_child_seed(child_slots, slot, seed),
         false -> {}
     };
     let record: |measurement|::Record = |measurement|::capture(
@@ -3762,6 +4017,7 @@ machine retain_leaf_with_stage03(
     evidence: |entered|::Evidence,
     result: |initial|::Invocation,
     child: @mutable ChildWorkspace,
+    child_slots: @mutable ChildSlotBuffers,
     child_workspace: @|frontend|::Stage06Workspace,
     child_slabs: @|page_slabs|::PageStorage,
     query_slabs: @mutable |page_slabs|::PageStorage,
@@ -3779,7 +4035,7 @@ machine retain_leaf_with_stage03(
     let live: u64 = child.inputs.prepared.file_count;
     let size: u64 = child.inputs.source_length;
     transition {
-        depth >= child.cursors.length || slot >= child.seeds.length -> |leaf|::Result::Invalid,
+        depth >= child.cursors.length || slot >= child_slots.seeds.length -> |leaf|::Result::Invalid,
         child.cursors[depth].slot != slot || row.slot != slot -> |leaf|::Result::Invalid,
         live == 0 || live > child.inputs.files.length || size == 0 || size > extent || extent > child_slabs.product_pool.count -> |leaf|::Result::Invalid,
         !(row.entry in |member|::EntryPath::Build) -> |leaf|::Result::Pending,
@@ -3804,7 +4060,7 @@ machine retain_leaf_with_stage03(
                     child_session
                 ) {
                 false -> |leaf|::Result::Invalid,
-                true -> finish_retained_native_leaf(slot, row, snapshot, members, child, child_vm)
+                true -> finish_retained_native_leaf(slot, row, snapshot, members, child, child_slots, child_vm)
             },
         _ ->
             retain_leaf(
@@ -3819,6 +4075,7 @@ machine retain_leaf_with_stage03(
                 evidence,
                 result,
                 child,
+                child_slots,
                 child_workspace,
                 child_slabs,
                 query_slabs,
@@ -3866,6 +4123,7 @@ machine retain_leaf(
     evidence: |entered|::Evidence,
     result: |initial|::Invocation,
     child: @mutable ChildWorkspace,
+    child_slots: @mutable ChildSlotBuffers,
     child_workspace: @|frontend|::Stage06Workspace,
     child_slabs: @|page_slabs|::PageStorage,
     query_slabs: @mutable |page_slabs|::PageStorage,
@@ -3883,7 +4141,7 @@ machine retain_leaf(
     let size: u64 = child.inputs.source_length;
     let queries: u64 = child.query.trace.count;
     transition {
-        depth >= child.cursors.length || slot >= child.seeds.length -> |leaf|::Result::Invalid,
+        depth >= child.cursors.length || slot >= child_slots.seeds.length -> |leaf|::Result::Invalid,
         child.cursors[depth].slot != slot || row.slot != slot -> |leaf|::Result::Invalid,
         live == 0 || live > child.inputs.files.length || size == 0 || size > extent || extent > child_slabs.product_pool.count -> |leaf|::Result::Invalid,
         !(row.entry in |member|::EntryPath::Build) -> |leaf|::Result::Pending,
@@ -3915,10 +4173,8 @@ machine retain_leaf(
                         |consumed|::Start::Invalid -> |consumed|::Seed::Invalid,
                         |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
                     };
-                    match depth == 0 && slot < child.seeds.length {
-                        true -> {
-                            child.seeds[slot] = seed;
-                        },
+                    match depth == 0 && slot < child_slots.seeds.length {
+                        true -> set_child_seed(child_slots, slot, seed),
                         false -> {}
                     };
                     // The declaration anchors are tied to this snapshot. A separate
@@ -3989,10 +4245,8 @@ machine retain_leaf(
                                                         |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
                                                     }
                                             };
-                                            match depth == 0 && slot < child.seeds.length {
-                                                true -> {
-                                                    child.seeds[slot] = seed;
-                                                },
+                                            match depth == 0 && slot < child_slots.seeds.length {
+                                                true -> set_child_seed(child_slots, slot, seed),
                                                 false -> {}
                                             };
                                             match depth < child.cursors.length {
@@ -4392,7 +4646,7 @@ machine visit_children(
             let accepted: bool8 = match selected {
                 |acquisition|::Result::Reused { result } -> {
                     match depth == 0 {
-                        true -> clear_slot(child, slot),
+                        true -> clear_slot(@mutable buffers.child_slots, slot),
                         false -> {}
                     };
                     finish_child(command, path, host, result, 0, |children|::package_length(result), child, buffers)
@@ -4779,7 +5033,7 @@ machine accept_child(
                                     @mutable query_slabs.scratch.parsed,
                                     @child_workspace.parsed.roots,
                                     @child.execution.dependencies,
-                                    @mutable child.selections
+                                    @mutable buffers.child_selections
                                 ) {
                                 true ->
                                     |packages|::record_admission_required(@mutable child.query.inputs.packages, |packages|::ADMISSION_CHILD_SELECTIONS_CAPTURE),
@@ -4934,7 +5188,7 @@ machine acquire_children(
     crashes? Trap
     crashes? Abort {
     |children|::reset(@mutable child.candidates);
-    |child_selections|::reset(@mutable child.selections);
+    |child_selections|::reset(@mutable buffers.child_selections);
     let stage: |custody|::TextSpan = inputs.files[0].path;
     let used: u64 = inputs.prepared.byte_count;
     transition {
@@ -5515,14 +5769,18 @@ machine supplied_application(
         _ -> {
             let returned_name: @[u8] = @execution.product_text[..length];
             let audit_records: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.bundled_buffers.audit.records);
+            let libraries_slice: @[|incoming|::Library] = |db|::as_slice::<|incoming|::Library>(@buffers.child_slots.libraries);
+            let entries_slice: @[|entered|::Evidence] = |db|::as_slice::<|entered|::Evidence>(@buffers.child_slots.entries);
+            let seeds_slice: @[|consumed|::Seed] = |db|::as_slice::<|consumed|::Seed>(@buffers.child_slots.seeds);
             transition library.library {
                 |toolchain|::Snapshot::Verified { count, used, identity as digest } -> {
                     transition {
-                        count > audit_records.length || used > library_bytes.length -> false,
-                        !|targets|::bytes_eq(@plan_text[name.offset..name.offset + name.length], returned_name) -> false,
-                        !registered && !|incoming|::current(child.libraries[0], child.issuer, @child.candidates, @child.plan, @buffers.child_plan, profile, child.entries[0], child.seeds[0], digest, @library_bytes[..used], @audit_records[..count]) ->
+                        count > audit_records.length || used > library_bytes.length || libraries_slice.length == 0u64 || entries_slice.length == 0u64 || seeds_slice.length == 0u64 ->
                             false,
-                        _ -> |graph|::validate(root, returned_name, target, profile, @child.plan, @buffers.child_plan, @child.libraries[0])
+                        !|targets|::bytes_eq(@plan_text[name.offset..name.offset + name.length], returned_name) -> false,
+                        !registered && !|incoming|::current(libraries_slice[0], child.issuer, @child.candidates, @child.plan, @buffers.child_plan, profile, entries_slice[0], seeds_slice[0], digest, @library_bytes[..used], @audit_records[..count]) ->
+                            false,
+                        _ -> |graph|::validate(root, returned_name, target, profile, @child.plan, @buffers.child_plan, @libraries_slice[0])
                     }
                 },
                 _ -> false
@@ -5794,8 +6052,8 @@ machine prepare_after_admission(
                             }
                         }
                     };
-                    let prior_natives: u64 = child.selections.native_count;
-                    let prior_text: u64 = child.selections.used;
+                    let prior_natives: u64 = buffers.child_selections.natives.length;
+                    let prior_text: u64 = buffers.child_selections.text.length;
                     let natives_ok: bool8 = |child_selections|::capture_root_natives(
                         author.package_identity,
                         target,
@@ -5805,8 +6063,9 @@ machine prepare_after_admission(
                         @mutable child_slabs.scratch.parsed,
                         @parsed.roots,
                         @execution.dependencies.native,
-                        @mutable child.selections
+                        @mutable buffers.child_selections
                     );
+                    let buffers_view: @BuildBuffers = buffers;
                     let ready: bool8 = match {
                         !natives_ok -> fail_child(command, root_display, "invalid native binding declaration"),
                         stage.is_successor ->
@@ -5821,14 +6080,14 @@ machine prepare_after_admission(
                                 inventory,
                                 prefix,
                                 target,
-                                @child.selections,
+                                @buffers_view.child_selections,
                                 @mutable child.query.inputs,
                                 query_slabs,
                                 frozen_successor,
                                 origin,
                                 product,
                                 root_bound_pool,
-                                buffers,
+                                buffers_view,
                                 product_checked
                             ),
                         _ ->
@@ -5843,19 +6102,18 @@ machine prepare_after_admission(
                                 inventory,
                                 prefix,
                                 target,
-                                @child.selections,
+                                @buffers_view.child_selections,
                                 @mutable child.query.inputs,
                                 query_slabs,
                                 frozen_successor,
                                 origin,
                                 product,
                                 root_bound_pool,
-                                buffers,
+                                buffers_view,
                                 product_checked
                             )
                     };
-                    child.selections.native_count = prior_natives;
-                    child.selections.used = prior_text;
+                    |child_selections|::truncate_natives(@mutable buffers.child_selections, prior_natives, prior_text);
                     let used: u64 = product.files.used;
                     transition {
                         !ready -> false,
@@ -5895,7 +6153,7 @@ machine admit_reach(
     product_checked: @|frontend|::Stage06Workspace,
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError + |vm|::OsPageMemory {
     let result: |reach|::Result = |plan_core|::product_reach(packages, registered, product, product_checked, scratch);
     transition result {
         |reach|::Result::Admitted -> true,
