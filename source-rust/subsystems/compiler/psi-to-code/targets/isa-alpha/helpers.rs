@@ -225,6 +225,30 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
         | AlphaRuntimeHelper::BitwiseXor => {
             // IN: SCRATCH = left, RIGHT_SCRATCH = right; OUT: TEMP1 = result.
             // Preserves TEMP6, TEMP7, R128..R255.
+            // O(1) short-circuits for zero and equal operands before the 64-bit loop.
+            let ret_zero = e.label();
+            let ret_left = e.label();
+            let ret_right = e.label();
+            let done = e.label();
+            if helper == AlphaRuntimeHelper::BitwiseAnd {
+                e.out.extend([
+                    Instruction::JumpZero(SCRATCH, ret_zero),
+                    Instruction::JumpZero(RIGHT_SCRATCH, ret_zero),
+                    Instruction::JumpEqual(SCRATCH, RIGHT_SCRATCH, ret_left),
+                ]);
+            } else if helper == AlphaRuntimeHelper::BitwiseOr {
+                e.out.extend([
+                    Instruction::JumpZero(SCRATCH, ret_right),
+                    Instruction::JumpZero(RIGHT_SCRATCH, ret_left),
+                    Instruction::JumpEqual(SCRATCH, RIGHT_SCRATCH, ret_left),
+                ]);
+            } else {
+                e.out.extend([
+                    Instruction::JumpZero(SCRATCH, ret_right),
+                    Instruction::JumpZero(RIGHT_SCRATCH, ret_left),
+                    Instruction::JumpEqual(SCRATCH, RIGHT_SCRATCH, ret_zero),
+                ]);
+            }
             // x + y counts a shared bit twice. Keep the wrapping sum
             // for OR and XOR, then subtract one or two copies of x & y.
             if helper != AlphaRuntimeHelper::BitwiseAnd {
@@ -261,7 +285,19 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
                     Instruction::Mov(TEMP1, TEMP5),
                 ]);
             }
-            e.out.push(Instruction::Return);
+            e.out.extend([
+                Instruction::Jump(done),
+                Instruction::Label(ret_zero),
+                Instruction::Imm(TEMP1, 0),
+                Instruction::Jump(done),
+                Instruction::Label(ret_left),
+                Instruction::Mov(TEMP1, SCRATCH),
+                Instruction::Jump(done),
+                Instruction::Label(ret_right),
+                Instruction::Mov(TEMP1, RIGHT_SCRATCH),
+                Instruction::Label(done),
+                Instruction::Return,
+            ]);
         }
         AlphaRuntimeHelper::DivU64 | AlphaRuntimeHelper::RemU64 => {
             // IN: SCRATCH = n, RIGHT_SCRATCH = d; OUT: SCRATCH = q/r.
