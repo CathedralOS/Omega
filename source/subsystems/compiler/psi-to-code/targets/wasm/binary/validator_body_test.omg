@@ -161,3 +161,46 @@ public machine test_wasm_validator_body_rejects_br_table_rci_simd_and_atomic_err
     let r5: |vbody|::ModuleValidateResult = run_validate(bufs, @bad_shuffle[..], false, 0u64);
     require_true(r5.status == |vbody|::BODY_ERR_BAD_SIMD_LANE);
 }
+
+public machine test_validator_requires_exact_natural_alignment_for_atomic_ops(
+    bufs: @mutable ValidatorBodyTestBufs
+)
+    satisfies WasmValidatorBodyTests::run
+    crashes? Trap {
+    // 1. Valid wasm32 shared memory with naturally aligned i32.atomic.load (align=2) and memory.atomic.wait64 (align=3).
+    let ok_atomic32: [u8; 48] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0x01u8, 0x00u8, 0x05u8,
+        0x04u8, 0x01u8, 0x03u8, 0x01u8, 0x04u8, 0x0Au8, 0x16u8, 0x01u8, 0x14u8, 0x00u8, 0x41u8, 0x00u8, 0xFEu8, 0x10u8, 0x02u8, 0x00u8, 0x1Au8, 0x41u8, 0x00u8,
+        0x42u8, 0x00u8, 0x42u8, 0x00u8, 0xFEu8, 0x02u8, 0x03u8, 0x00u8, 0x1Au8, 0x0Bu8
+    ];
+    require_true(run_validate(bufs, @ok_atomic32[..], false, 0u64).status == |vbody|::BODY_OK);
+    mutable bad_atomic32: [u8; 48] = ok_atomic32;
+    // Negative 1: i32.atomic.load align=0 (under-aligned).
+    bad_atomic32[33u64] = 0x00u8;
+    require_true(run_validate(bufs, @bad_atomic32[..], false, 0u64).status == |vbody|::BODY_ERR_MEMARG_ALIGN);
+    // Negative 2: i32.atomic.load align=1 (under-aligned).
+    bad_atomic32[33u64] = 0x01u8;
+    require_true(run_validate(bufs, @bad_atomic32[..], false, 0u64).status == |vbody|::BODY_ERR_MEMARG_ALIGN);
+    // Negative 3: i32.atomic.load align=3 (over-aligned).
+    bad_atomic32[33u64] = 0x03u8;
+    require_true(run_validate(bufs, @bad_atomic32[..], false, 0u64).status == |vbody|::BODY_ERR_MEMARG_ALIGN);
+    // Negative 4: memory.atomic.wait64 align=2 (under-aligned).
+    bad_atomic32[33u64] = 0x02u8;
+    bad_atomic32[44u64] = 0x02u8;
+    require_true(run_validate(bufs, @bad_atomic32[..], false, 0u64).status == |vbody|::BODY_ERR_MEMARG_ALIGN);
+
+    // 2. Valid wasm64 shared memory with naturally aligned i32.atomic.load (align=2) and wait64 (align=3).
+    let ok_atomic64: [u8; 48] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x04u8, 0x01u8, 0x60u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0x01u8, 0x00u8, 0x05u8,
+        0x04u8, 0x01u8, 0x07u8, 0x01u8, 0x04u8, 0x0Au8, 0x16u8, 0x01u8, 0x14u8, 0x00u8, 0x42u8, 0x00u8, 0xFEu8, 0x10u8, 0x02u8, 0x00u8, 0x1Au8, 0x42u8, 0x00u8,
+        0x42u8, 0x00u8, 0x42u8, 0x00u8, 0xFEu8, 0x02u8, 0x03u8, 0x00u8, 0x1Au8, 0x0Bu8
+    ];
+    require_true(run_validate(bufs, @ok_atomic64[..], true, 0u64).status == |vbody|::BODY_OK);
+    // Negative 5: wasm64 code body rejected under wasm32 contract with TYPE_MISMATCH,
+    // and memory64-only module rejected at contract check with MEMORY64_MISMATCH.
+    require_true(run_validate(bufs, @ok_atomic64[..], false, 0u64).status == |vbody|::BODY_ERR_TYPE_MISMATCH);
+    let mem64_only: [u8; 13] = [
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x05u8, 0x03u8, 0x01u8, 0x04u8, 0x01u8
+    ];
+    require_true(run_validate(bufs, @mem64_only[..], false, 0u64).status == |vbody|::BODY_ERR_MEMORY64_MISMATCH);
+}

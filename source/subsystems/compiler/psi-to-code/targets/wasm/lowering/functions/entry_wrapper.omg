@@ -66,22 +66,45 @@ machine wasm_op_addr_sub(
     }
 }
 
-/// Returns the canonical zero-value constant instruction for a Wasm `ValType`.
-/// Mirrors `emit.rs::zero_value_instruction` 1:1.
+public const VALTYPE_V128: u8 = 0x7Bu8;
+public const VALTYPE_FUNCREF: u8 = 0x70u8;
+public const VALTYPE_EXTERNREF: u8 = 0x6Fu8;
+const SUBOP_V128_CONST_ZERO: u32 = 0x0Cu32;
+
+public data ZeroValueResult [copy] {
+    ok: bool8;
+    op: |am|::WasmOp;
+}
+
+/// Returns the canonical zero-value constant instruction for a Wasm `ValType`,
+/// emitting `v128.const` for `v128` and failing closed for reference types or
+/// unknown tags. Mirrors `emit.rs::zero_value_instruction` (`d50c854e`).
+public machine try_zero_value_instruction(
+    param_val_type: u8
+) -> ZeroValueResult {
+    match {
+        param_val_type == |am|::VALTYPE_I32 -> ZeroValueResult { ok: true, op: |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32) },
+        param_val_type == |am|::VALTYPE_I64 -> ZeroValueResult { ok: true, op: |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64) },
+        param_val_type == |am|::VALTYPE_F32 -> ZeroValueResult { ok: true, op: |am|::wasm_op_u32(|am|::OP_F32_CONST, 0u32) },
+        param_val_type == |am|::VALTYPE_F64 -> ZeroValueResult { ok: true, op: |am|::wasm_op_i64(|am|::OP_F64_CONST, 0u64) },
+        param_val_type == VALTYPE_V128 -> ZeroValueResult {
+                ok: true,
+                op: |am|::wasm_op_simd_simple(SUBOP_V128_CONST_ZERO)
+            },
+        _ -> ZeroValueResult { ok: false, op: |am|::wasm_op_simple(|am|::OP_UNREACHABLE) }
+    }
+}
+
+/// Legacy infallible wrapper returning the zero-value instruction for scalar
+/// value types (and `v128.const` for `v128`). Prefer `try_zero_value_instruction`
+/// to reject reference types cleanly.
 public machine zero_value_instruction(
     param_val_type: u8
 ) -> |am|::WasmOp {
-    match param_val_type == |am|::VALTYPE_I64 {
-        true -> |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64),
-        _ ->
-            match param_val_type == |am|::VALTYPE_F32 {
-                true -> |am|::wasm_op_u32(|am|::OP_F32_CONST, 0u32),
-                _ ->
-                    match param_val_type == |am|::VALTYPE_F64 {
-                        true -> |am|::wasm_op_i64(|am|::OP_F64_CONST, 0u64),
-                        _ -> |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32)
-                    }
-            }
+    let res: ZeroValueResult = try_zero_value_instruction(param_val_type);
+    match res.ok {
+        true -> res.op,
+        false -> |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32)
     }
 }
 
@@ -138,10 +161,16 @@ machine push_entry_args_loop(
             let param_vt: u8 = param_val_types[param_index];
             transition param_index < spec.scalar_param_count {
                 true -> {
-                    let range_value: |am|::EmitStreamResult = push_op(out_ops, cursor, zero_value_instruction(param_vt));
-                    match range_value.ok {
-                        false -> range_value,
-                        _ -> push_entry_args_loop(out_ops, range_value.count, spec, param_val_types, slots, param_index + 1u64)
+                    let zero_res: ZeroValueResult = try_zero_value_instruction(param_vt);
+                    transition !zero_res.ok {
+                        true -> |am|::EmitStreamResult { ok: false, count: cursor },
+                        false -> {
+                            let range_value: |am|::EmitStreamResult = push_op(out_ops, cursor, zero_res.op);
+                            match range_value.ok {
+                                false -> range_value,
+                                _ -> push_entry_args_loop(out_ops, range_value.count, spec, param_val_types, slots, param_index + 1u64)
+                            }
+                        }
                     }
                 },
                 _ -> {
@@ -176,10 +205,16 @@ machine push_entry_args_loop(
                             }
                         },
                         _ -> {
-                            let right_value: |am|::EmitStreamResult = push_op(out_ops, cursor, zero_value_instruction(param_vt));
-                            match right_value.ok {
-                                false -> right_value,
-                                _ -> push_entry_args_loop(out_ops, right_value.count, spec, param_val_types, slots, param_index + 1u64)
+                            let zero_res: ZeroValueResult = try_zero_value_instruction(param_vt);
+                            transition !zero_res.ok {
+                                true -> |am|::EmitStreamResult { ok: false, count: cursor },
+                                false -> {
+                                    let right_value: |am|::EmitStreamResult = push_op(out_ops, cursor, zero_res.op);
+                                    match right_value.ok {
+                                        false -> right_value,
+                                        _ -> push_entry_args_loop(out_ops, right_value.count, spec, param_val_types, slots, param_index + 1u64)
+                                    }
+                                }
                             }
                         }
                     }
@@ -316,8 +351,9 @@ public machine emit_core_start_epilogue(
         _ ->
             match has_proc_exit {
                 true ->
-                    match result_val_type == |am|::VALTYPE_I64 {
-                        true ->
+                    match {
+                        result_val_type == |am|::VALTYPE_I32 -> push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_CALL, proc_exit_func_idx)),
+                        result_val_type == |am|::VALTYPE_I64 ->
                             match out_ops.length - start_cursor >= 2u64 {
                                 false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
                                 _ -> {
@@ -325,7 +361,7 @@ public machine emit_core_start_epilogue(
                                     push_op(out_ops, second_value.count, |am|::wasm_op_u32(|am|::OP_CALL, proc_exit_func_idx))
                                 }
                             },
-                        _ -> push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_CALL, proc_exit_func_idx))
+                        _ -> push_op(out_ops, start_cursor, |am|::wasm_op_simple(|am|::OP_DROP))
                     },
                 _ ->
                     match result_val_type == |am|::VALTYPE_I32 {

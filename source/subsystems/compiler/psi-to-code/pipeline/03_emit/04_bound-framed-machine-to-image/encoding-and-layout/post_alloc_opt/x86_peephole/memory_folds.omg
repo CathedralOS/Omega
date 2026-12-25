@@ -1,0 +1,198 @@
+// 1:1 port of `post_alloc_opt/x86/peephole/memory_folds.rs`:
+// - `evex_packed_integer`: EVEX.66.0F packed integer opcodes with full memory tuples.
+// - `fold_stack_update`: folds `mov reg, [rsp+disp]; add/sub reg, imm; mov [rsp+disp], reg`
+//   into `add/sub [rsp+disp], imm` when `reg` is dead afterward and flags are safe.
+
+use codec.omg;
+use memory_folding.omg as mf;
+
+// Mirrors `memory_folds.rs::evex_packed_integer`.
+public machine evex_packed_integer(
+    opcode: u8
+) -> bool8 {
+    opcode == 0xd5u8 || (opcode >= 0xd8u8 && opcode <= 0xe0u8) || (opcode >= 0xe3u8 && opcode <= 0xe5u8) || (opcode >= 0xe8u8 && opcode <= 0xefu8)
+        || opcode == 0xf5u8 || opcode == 0xf8u8 || opcode == 0xf9u8 || opcode == 0xfcu8 || opcode == 0xfdu8
+}
+
+data StackArithMatch [copy] {
+    matched: bool8;
+    opcode: u8;
+    extension: u8;
+    imm_start: u64;
+    imm_len: u64;
+}
+
+machine match_stack_arith(
+    bytes: @[u8],
+    dst_reg: u8,
+    is_64: bool8
+) -> StackArithMatch {
+    let fail_res: StackArithMatch = StackArithMatch {
+        matched: false,
+        opcode: 0u8,
+        extension: 0u8,
+        imm_start: 0u64,
+        imm_len: 0u64
+    };
+    transition bytes.length == 0u64 || dst_reg == 4u8 {
+        true -> fail_res,
+        false -> {
+            let has_rex: bool8 = (bytes[0u64] & 0xf0u8) == 0x40u8;
+            let rex: u8 = match has_rex {
+                true -> bytes[0u64],
+                false -> 0u8
+            };
+            let op_idx: u64 = match has_rex {
+                true -> 1u64,
+                false -> 0u64
+            };
+            transition ((rex & 0x08u8) != 0u8) != is_64 || op_idx >= bytes.length {
+                true -> fail_res,
+                false -> {
+                    let op: u8 = bytes[op_idx];
+                    let rem: u64 = bytes.length - op_idx;
+                    match {
+                        (op == 0x81u8 || op == 0x83u8) && rem >= 3u64 -> {
+                            let modrm: u8 = bytes[op_idx + 1u64];
+                            let reg_rm: u8 = (modrm & 7u8) | ((rex & 1u8) <<% 3u8);
+                            let ext: u8 = (modrm >> 3u8) & 7u8;
+                            let want_imm: u64 = match op == 0x81u8 {
+                                true -> 4u64,
+                                false -> 1u64
+                            };
+                            match (modrm >> 6u8) == 3u8 && reg_rm == dst_reg && (ext == 0u8 || ext == 5u8) && rem == 2u64 + want_imm {
+                                true -> StackArithMatch {
+                                        matched: true,
+                                        opcode: op,
+                                        extension: ext,
+                                        imm_start: op_idx + 2u64,
+                                        imm_len: want_imm
+                                    },
+                                false -> fail_res
+                            }
+                        },
+                        (op == 0x05u8 || op == 0x2du8) && dst_reg == 0u8 && rem == 5u64 -> {
+                            let ext: u8 = match op == 0x05u8 {
+                                true -> 0u8,
+                                false -> 5u8
+                            };
+                            StackArithMatch {
+                                matched: true,
+                                opcode: 0x81u8,
+                                extension: ext,
+                                imm_start: op_idx + 1u64,
+                                imm_len: 4u64
+                            }
+                        },
+                        _ -> fail_res
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_stack_store_same_slot(
+    store_bytes: @[u8],
+    expected_reg: u8,
+    expected_is_64: bool8,
+    expected_offset: i64
+) -> bool8 {
+    transition store_bytes.length < 2u64 {
+        true -> false,
+        false -> {
+            let has_rex: bool8 = (store_bytes[0u64] & 0xf0u8) == 0x40u8;
+            let rex: u8 = match has_rex {
+                true -> store_bytes[0u64],
+                false -> 0u8
+            };
+            let op_idx: u64 = match has_rex {
+                true -> 1u64,
+                false -> 0u64
+            };
+            transition op_idx >= store_bytes.length || store_bytes[op_idx] != 0x89u8 || ((rex & 0x08u8) != 0u8) != expected_is_64 {
+                true -> false,
+                false -> {
+                    let parsed: |codec|::MemAddrResult = |codec|::parse_mem_addr(store_bytes, op_idx + 1u64, (rex >> 1u8) & 1u8, rex & 1u8);
+                    let src_reg: u8 = (parsed.reg_low & 7u8) | (((rex >> 2u8) & 1u8) <<% 3u8);
+                    let base_off: |codec|::BaseOffsetResult = |codec|::mem_addr_base_and_offset(parsed.addr);
+                    parsed.valid && parsed.end_idx == store_bytes.length && src_reg == expected_reg && base_off.valid && base_off.base == 4u8
+                        && base_off.offset == expected_offset
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `memory_folds.rs::fold_stack_update` over a 3-instruction tuple
+// (`load`, `arithmetic`, `store`) given whether `load.dst` is dead after `store`.
+public machine fold_stack_update(
+    load_bytes: @[u8],
+    arith_bytes: @[u8],
+    store_bytes: @[u8],
+    dst_dead_after_store: bool8
+) -> |codec|::EncodedInsn16 {
+    mutable empty_out: [u8; 16];
+    let fail_res: |codec|::EncodedInsn16 = |codec|::EncodedInsn16 { len: 0u8, bytes: empty_out };
+    let load: |mf|::GprMemLoadResult = |mf|::match_mov_mem_to_gpr(load_bytes);
+    let base_off: |codec|::BaseOffsetResult = |codec|::mem_addr_base_and_offset(load.addr);
+    transition !dst_dead_after_store || !load.matched || !base_off.valid || base_off.base != 4u8 || load.dst == 4u8 {
+        true -> fail_res,
+        false -> {
+            let arith: StackArithMatch = match_stack_arith(arith_bytes, load.dst, load.is_64);
+            transition !arith.matched || !match_stack_store_same_slot(store_bytes, load.dst, load.is_64, base_off.offset) {
+                true -> fail_res,
+                false -> emit_folded_update(load, arith, arith_bytes)
+            }
+        }
+    }
+
+    machine emit_folded_update(
+        ld: |mf|::GprMemLoadResult,
+        ar: StackArithMatch,
+        ar_bytes: @[u8]
+    ) -> |codec|::EncodedInsn16 {
+        mutable out_buf: [u8; 16];
+        let after_rex: u64 = match ld.is_64 {
+            true -> {
+                out_buf[0u64] = 0x48u8;
+                1u64
+            },
+            false -> 0u64
+        };
+        out_buf[after_rex] = ar.opcode;
+        let after_addr: u64 = |codec|::emit_mem_addr_into(ld.addr, ar.extension, @mutable out_buf[..], after_rex + 1u64);
+        transition after_addr > 16u64 || ar.imm_len > 16u64 - after_addr || ar.imm_start > ar_bytes.length || ar.imm_len > ar_bytes.length - ar.imm_start {
+            true -> |codec|::EncodedInsn16 { len: 0u8, bytes: out_buf },
+            false -> {
+                let end_pos: u64 = copy_imm(@mutable out_buf[..], after_addr, ar_bytes, ar.imm_start, ar.imm_len, 0u64);
+                |codec|::EncodedInsn16 { len: end_pos as u8, bytes: out_buf }
+            }
+        }
+    }
+
+    machine copy_imm(
+        dst: @mutable [u8],
+        dst_pos: u64,
+        src: @[u8],
+        src_pos: u64,
+        count: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= count
+            && count <= 16u64
+            && dst_pos <= dst.length
+            && count <= dst.length - dst_pos
+            && src_pos <= src.length
+            && count <= src.length - src_pos
+        ensures result <= dst.length
+        terminates by count - idx {
+        transition idx >= count {
+            true -> dst_pos + count,
+            false -> {
+                dst[dst_pos + idx] = src[src_pos + idx];
+                copy_imm(dst, dst_pos, src, src_pos, count, idx + 1u64)
+            }
+        }
+    }
+}

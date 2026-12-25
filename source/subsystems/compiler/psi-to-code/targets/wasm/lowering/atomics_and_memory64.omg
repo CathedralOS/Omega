@@ -1082,9 +1082,20 @@ public machine emit_wasm_memory_grow(
             let m6: EmitStreamResult = push_op(out, m5, wasm_op_u32(OP_LOCAL_GET, old_pages_i64));
             let m7: EmitStreamResult = push_op(out, m6, wasm_op_u32(OP_LOCAL_GET, delta_local));
             let m8: EmitStreamResult = push_op(out, m7, wasm_op_simple(OP_I64_ADD));
-            let m9: EmitStreamResult = push_op(out, m8, wasm_op_i64(OP_I64_CONST, 16u64));
+            let m8a: EmitStreamResult = push_op(out, m8, wasm_op_u32(OP_LOCAL_TEE, new_end_addr));
+            // A full 2^48-page wasm64 memory reaches byte end 2^64, which wraps
+            // to 0 on `i64.shl 16`; clamp to `u64::MAX` (`-1` as `i64`) so
+            // `$__heap_cursor` never moves backward.
+            let m8b: EmitStreamResult = push_op(out, m8a, wasm_op_i64(OP_I64_CONST, 281474976710656u64));
+            let m8c: EmitStreamResult = push_op(out, m8b, wasm_op_simple(OP_I64_GE_U));
+            let m8d: EmitStreamResult = push_op(out, m8c, wasm_op_block(OP_IF, BLOCK_VAL_I64));
+            let m8e: EmitStreamResult = push_op(out, m8d, wasm_op_i64(OP_I64_CONST, 0xFFFFFFFFFFFFFFFFu64));
+            let m8f: EmitStreamResult = push_op(out, m8e, wasm_op_simple(OP_ELSE));
+            let m8g: EmitStreamResult = push_op(out, m8f, wasm_op_u32(OP_LOCAL_GET, new_end_addr));
+            let m9: EmitStreamResult = push_op(out, m8g, wasm_op_i64(OP_I64_CONST, 16u64));
             let m10: EmitStreamResult = push_op(out, m9, wasm_op_simple(OP_I64_SHL));
-            let m11: EmitStreamResult = push_op(out, m10, wasm_op_u32(OP_LOCAL_TEE, new_end_addr));
+            let m10a: EmitStreamResult = push_op(out, m10, wasm_op_simple(OP_END));
+            let m11: EmitStreamResult = push_op(out, m10a, wasm_op_u32(OP_LOCAL_TEE, new_end_addr));
             let m12: EmitStreamResult = push_op(out, m11, wasm_op_u32(OP_GLOBAL_GET, GLOBAL_HEAP_CURSOR));
             let m13: EmitStreamResult = push_op(out, m12, wasm_op_simple(OP_I64_GT_U));
             let m14: EmitStreamResult = push_op(out, m13, wasm_op_block(OP_IF, BLOCK_EMPTY));

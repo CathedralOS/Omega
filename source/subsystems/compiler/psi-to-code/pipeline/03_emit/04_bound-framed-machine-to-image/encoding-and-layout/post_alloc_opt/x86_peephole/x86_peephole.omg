@@ -1,6 +1,10 @@
 // Local x86-64 post-allocation peephole matchers, encoders, and linear RFLAGS liveness.
 // 1:1 port of encoding-and-layout/src/post_alloc_opt/x86/peephole.rs.
 
+use codec.omg;
+use memory_folding.omg as mf;
+use memory_folds.omg as mfolds;
+
 public const FLAG_EVENT_NONE: u8 = 0u8;
 public const FLAG_EVENT_WRITE: u8 = 1u8;
 public const FLAG_EVENT_READ_OR_BARRIER: u8 = 2u8;
@@ -304,3 +308,473 @@ public machine flags_dead_step(
 
 // AVX stack-lane reload forwarding (`#17400`, `#17461`) and split 16-byte reload
 // (`#17499`) mirroring `encoding-and-layout/src/post_alloc_opt/x86/peephole.rs`.
+
+// Mirrors `peephole/codec.rs::match_bmi1_blsr_dst`: matches VEX-encoded 64-bit
+// BMI1 `blsr r64, r64` (`c4 <map=2> <W=1,L=0,pp=0> f3 <mod=3,/1>`) and returns dst.
+public machine match_bmi1_blsr_dst(
+    bytes: @[u8]
+) -> RegMatch {
+    match bytes.length == 5u64 {
+        false -> RegMatch { matched: false, reg: 0u8 },
+        true -> {
+            let map: u8 = bytes[1u64];
+            let control: u8 = bytes[2u64];
+            let operands: u8 = bytes[4u64];
+            let ok: bool8 = bytes[0u64] == 0xc4u8 && (map & 0x1fu8) == 2u8 && (control & 0x87u8) == 0x80u8 && bytes[3u64] == 0xf3u8 && (operands >> 6u8) == 3u8
+                && ((operands >> 3u8) & 7u8) == 1u8;
+            match ok {
+                true -> RegMatch { matched: true, reg: ((control ^ 0xffu8) >> 3u8) & 15u8 },
+                false -> RegMatch { matched: false, reg: 0u8 }
+            }
+        }
+    }
+}
+
+// Matches `mov r32, 0` (`b8..bf 0 0 0 0` / `41 b8..bf 0 0 0 0`) and `movq $0, r64`
+// (`48|49 c7 c0..c7 0 0 0 0`), matching `codec.rs::match_mov_imm_to_gpr` for zero.
+public machine match_mov_zero_gpr(
+    bytes: @[u8]
+) -> RegMatch {
+    let m32: RegMatch = match_mov_r32_zero(bytes);
+    match m32.matched {
+        true -> m32,
+        false ->
+            match bytes.length == 7u64 {
+                false -> RegMatch { matched: false, reg: 0u8 },
+                true -> {
+                    let rex: u8 = bytes[0u64];
+                    let modrm: u8 = bytes[2u64];
+                    let zero_imm: bool8 = (bytes[3u64] | bytes[4u64] | bytes[5u64] | bytes[6u64]) == 0u8;
+                    let ok: bool8 = (rex == 0x48u8 || rex == 0x49u8) && bytes[1u64] == 0xc7u8 && (modrm >> 6u8) == 3u8 && ((modrm >> 3u8) & 7u8) == 0u8
+                        && zero_imm;
+                    match ok {
+                        true -> RegMatch { matched: true, reg: (modrm & 7u8) | ((rex & 1u8) <<% 3u8) },
+                        false -> RegMatch { matched: false, reg: 0u8 }
+                    }
+                }
+            }
+    }
+}
+
+// True iff an instruction reads only ZF (`E`/`NE` condition codes) and preserves flags.
+machine is_zf_only_cond_insn(
+    bytes: @[u8]
+) -> bool8 {
+    match bytes.length >= 2u64 && (bytes[0u64] == 0x74u8 || bytes[0u64] == 0x75u8) {
+        true -> true,
+        false -> {
+            let start: u64 = match bytes.length >= 1u64 && (bytes[0u64] & 0xf0u8) == 0x40u8 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match bytes.length >= 2u64 && start <= bytes.length - 2u64 && bytes[start] == 0x0fu8 {
+                false -> false,
+                true -> {
+                    let op: u8 = bytes[start + 1u64];
+                    let is_zf_cc: bool8 = (op & 15u8) == 4u8 || (op & 15u8) == 5u8;
+                    let is_cond: bool8 = (op >= 0x40u8 && op <= 0x4fu8) || (op >= 0x80u8 && op <= 0x8fu8) || (op >= 0x90u8 && op <= 0x9fu8);
+                    is_cond && is_zf_cc
+                }
+            }
+        }
+    }
+}
+
+machine clear_row(
+    region: @mutable [|codec|::PeepholeSpanRow],
+    idx: u64
+)
+    requires idx < region.length {
+    let old: |codec|::PeepholeSpanRow = region[idx];
+    region[idx] = |codec|::PeepholeSpanRow { len: 0u8, bytes: old.bytes, is_vex_simd: false };
+}
+
+machine write_encoded_row(
+    region: @mutable [|codec|::PeepholeSpanRow],
+    idx: u64,
+    encoded: |codec|::EncodedInsn16
+)
+    requires idx < region.length && encoded.len <= 16u8 {
+    region[idx] = |codec|::PeepholeSpanRow { len: encoded.len, bytes: encoded.bytes, is_vex_simd: false };
+}
+
+machine next_non_empty_row(
+    region: @[|codec|::PeepholeSpanRow],
+    idx: u64
+) -> u64
+    requires idx <= region.length
+    ensures result <= region.length
+    terminates by region.length - idx {
+    transition idx >= region.length {
+        true -> region.length,
+        false ->
+            match region[idx].len > 0u8 && region[idx].len <= 16u8 {
+                true -> idx,
+                false -> next_non_empty_row(region, idx + 1u64)
+            }
+    }
+}
+
+machine prev_non_empty_row(
+    region: @[|codec|::PeepholeSpanRow],
+    before: u64
+) -> u64
+    requires before <= region.length
+    ensures result <= region.length
+    terminates by before {
+    transition before == 0u64 {
+        true -> region.length,
+        false -> {
+            let prev: u64 = before - 1u64;
+            match region[prev].len > 0u8 && region[prev].len <= 16u8 {
+                true -> prev,
+                false -> prev_non_empty_row(region, prev)
+            }
+        }
+    }
+}
+
+machine blsr_zf_suffices_rows(
+    region: @[|codec|::PeepholeSpanRow],
+    events: @[u8],
+    idx: u64,
+    flags_dead_at_end: bool8
+) -> bool8
+    requires region.length <= events.length && idx <= region.length
+    terminates by region.length - idx {
+    transition idx >= region.length {
+        true -> flags_dead_at_end,
+        false -> {
+            let ev: u8 = events[idx];
+            match ev == FLAG_EVENT_WRITE {
+                true -> true,
+                false ->
+                    match ev == FLAG_EVENT_NONE {
+                        true -> blsr_zf_suffices_rows(region, events, idx + 1u64, flags_dead_at_end),
+                        false -> {
+                            let row: |codec|::PeepholeSpanRow = region[idx];
+                            match ev == FLAG_EVENT_READ_OR_BARRIER && row.len > 0u8 && row.len <= 16u8 && is_zf_only_cond_insn(@row.bytes[..row.len as u64]) {
+                                true -> blsr_zf_suffices_rows(region, events, idx + 1u64, flags_dead_at_end),
+                                false -> false
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine try_collapse_double_neg(
+    region: @mutable [|codec|::PeepholeSpanRow],
+    events: @[u8],
+    idx: u64,
+    flags_dead_at_end: bool8
+) -> bool8
+    requires region.length <= events.length && idx <= region.length {
+    transition region.length < 5u64 || idx > region.length - 5u64 {
+        true -> false,
+        false -> {
+            let r0: |codec|::PeepholeSpanRow = region[idx];
+            let r1: |codec|::PeepholeSpanRow = region[idx + 1u64];
+            let r2: |codec|::PeepholeSpanRow = region[idx + 2u64];
+            let r3: |codec|::PeepholeSpanRow = region[idx + 3u64];
+            let r4: |codec|::PeepholeSpanRow = region[idx + 4u64];
+            let l0: u64 = r0.len as u64;
+            let l1: u64 = r1.len as u64;
+            let l2: u64 = r2.len as u64;
+            let l3: u64 = r3.len as u64;
+            let l4: u64 = r4.len as u64;
+            transition l0 == 0u64 || l0 > 16u64 {
+                true -> false,
+                false -> {
+                    transition l1 == 0u64 || l1 > 16u64 || l2 == 0u64 || l2 > 16u64 || l3 == 0u64 || l3 > 16u64 || l4 == 0u64 || l4 > 16u64 {
+                        true -> false,
+                        false -> check_double_neg_rows(region, events, idx, r0, l0, r1, l1, r2, l2, r3, l3, r4, l4, flags_dead_at_end)
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_double_neg_rows(
+        reg: @mutable [|codec|::PeepholeSpanRow],
+        evs: @[u8],
+        pos: u64,
+        r0: |codec|::PeepholeSpanRow,
+        l0: u64,
+        r1: |codec|::PeepholeSpanRow,
+        l1: u64,
+        r2: |codec|::PeepholeSpanRow,
+        l2: u64,
+        r3: |codec|::PeepholeSpanRow,
+        l3: u64,
+        r4: |codec|::PeepholeSpanRow,
+        l4: u64,
+        dead_end: bool8
+    ) -> bool8
+        requires reg.length <= evs.length
+            && reg.length >= 5u64
+            && pos <= reg.length - 5u64
+            && l0 > 0u64
+            && l0 <= 16u64
+            && l1 > 0u64
+            && l1 <= 16u64
+            && l2 > 0u64
+            && l2 <= 16u64
+            && l3 > 0u64
+            && l3 <= 16u64
+            && l4 > 0u64
+            && l4 <= 16u64 {
+        let s0: RegMatch = match_sete_r8(@r0.bytes[..l0]);
+        let t2: RegMatch = match_test_r64_self(@r2.bytes[..l2]);
+        let s3: RegMatch = match_sete_r8(@r3.bytes[..l3]);
+        let pat_ok: bool8 = s0.matched && match_movzbl_same_reg(@r1.bytes[..l1], s0.reg) && t2.matched && t2.reg == s0.reg && s3.matched && s3.reg == s0.reg
+            && match_movzbl_same_reg(@r4.bytes[..l4], s0.reg);
+        let dead_ok: bool8 = scan_flags_event_loop(evs, pos + 5u64, pos + 5u64, dead_end).dead;
+        transition !pat_ok || !dead_ok {
+            true -> false,
+            false -> {
+                mutable flipped: [u8; 16] = r0.bytes;
+                flip_sete_to_setne(@mutable flipped[..l0]);
+                reg[pos] = |codec|::PeepholeSpanRow { len: l0 as u8, bytes: flipped, is_vex_simd: false };
+                clear_row(reg, pos + 2u64);
+                clear_row(reg, pos + 3u64);
+                clear_row(reg, pos + 4u64);
+                true
+            }
+        }
+    }
+}
+
+machine run_region_pass1(
+    region: @mutable [|codec|::PeepholeSpanRow],
+    events: @[u8],
+    idx: u64,
+    flags_dead_at_end: bool8,
+    changed: bool8
+) -> bool8
+    requires region.length <= events.length && idx <= region.length
+    terminates by region.length - idx {
+    transition idx >= region.length {
+        true -> changed,
+        false -> {
+            let row: |codec|::PeepholeSpanRow = region[idx];
+            transition row.len == 0u8 || row.len > 16u8 {
+                true -> run_region_pass1(region, events, idx + 1u64, flags_dead_at_end, changed),
+                false -> {
+                    transition try_collapse_double_neg(region, events, idx, flags_dead_at_end) {
+                        true -> {
+                            let next_idx: u64 = match region.length >= 5u64 && idx <= region.length - 5u64 {
+                                true -> idx + 5u64,
+                                false -> region.length
+                            };
+                            run_region_pass1(region, events, next_idx, flags_dead_at_end, true)
+                        },
+                        false -> {
+                            let step_changed: bool8 = step_single_pass1(region, events, idx, row, flags_dead_at_end);
+                            run_region_pass1(region, events, idx + 1u64, flags_dead_at_end, changed || step_changed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_single_pass1(
+        reg: @mutable [|codec|::PeepholeSpanRow],
+        evs: @[u8],
+        pos: u64,
+        row: |codec|::PeepholeSpanRow,
+        dead_end: bool8
+    ) -> bool8
+        requires reg.length <= evs.length && pos < reg.length && row.len > 0u8 && row.len <= 16u8 {
+        let tm: RegMatch = match_test_r64_self(@row.bytes[..row.len as u64]);
+        let prev_idx: u64 = prev_non_empty_row(@reg[..], pos);
+        let red_test: bool8 = match tm.matched && prev_idx < reg.length {
+            false -> false,
+            true -> {
+                let prev_row: |codec|::PeepholeSpanRow = reg[prev_idx];
+                match prev_row.len > 0u8 && prev_row.len <= 16u8 {
+                    false -> false,
+                    true -> {
+                        let logic_m: RegMatch = match_logic64_reg_dst(@prev_row.bytes[..prev_row.len as u64]);
+                        let blsr_m: RegMatch = match_bmi1_blsr_dst(@prev_row.bytes[..prev_row.len as u64]);
+                        (logic_m.matched && logic_m.reg == tm.reg) || (blsr_m.matched && blsr_m.reg == tm.reg && blsr_zf_suffices_rows(
+                            @reg[..],
+                            evs,
+                            pos + 1u64,
+                            dead_end
+                        ))
+                    }
+                }
+            }
+        };
+        transition red_test {
+            true -> {
+                clear_row(reg, pos);
+                true
+            },
+            false -> {
+                let mz: RegMatch = match_mov_zero_gpr(@row.bytes[..row.len as u64]);
+                transition mz.matched && scan_flags_event_loop(evs, pos + 1u64, pos + 1u64, dead_end).dead {
+                    false -> false,
+                    true -> {
+                        let x: EncodedXorSelf = encode_xor_r32_self(mz.reg);
+                        transition x.len >= 2u64 && x.len <= 3u64 {
+                            false -> false,
+                            true -> {
+                                mutable buf: [u8; 16];
+                                buf[0u64] = x.b0;
+                                buf[1u64] = x.b1;
+                                buf[2u64] = x.b2;
+                                reg[pos] = |codec|::PeepholeSpanRow { len: x.len as u8, bytes: buf, is_vex_simd: false };
+                                true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_region_fold_pass(
+    region: @mutable [|codec|::PeepholeSpanRow],
+    live_gpr_after: @[u16],
+    idx: u64,
+    changed: bool8
+) -> bool8
+    requires region.length <= live_gpr_after.length && idx <= region.length
+    terminates by region.length - idx {
+    transition idx >= region.length {
+        true -> changed,
+        false -> {
+            let r0: |codec|::PeepholeSpanRow = region[idx];
+            transition r0.len == 0u8 || r0.len > 16u8 {
+                true -> run_region_fold_pass(region, live_gpr_after, idx + 1u64, changed),
+                false -> {
+                    let n1: u64 = next_non_empty_row(@region[..], idx + 1u64);
+                    transition n1 >= region.length {
+                        true -> changed,
+                        false -> {
+                            let r1: |codec|::PeepholeSpanRow = region[n1];
+                            let n2: u64 = next_non_empty_row(@region[..], n1 + 1u64);
+                            let did_stack: bool8 = try_stack_fold(region, live_gpr_after, idx, r0, n1, r1, n2);
+                            transition did_stack {
+                                true -> {
+                                    let after_n2: u64 = match n2 < region.length && n2 > idx {
+                                        true -> n2 + 1u64,
+                                        false -> idx + 1u64
+                                    };
+                                    run_region_fold_pass(region, live_gpr_after, after_n2, true)
+                                },
+                                false -> {
+                                    let did_c: bool8 = try_rule_c_fold(region, live_gpr_after, idx, r0, n1, r1);
+                                    let after_n1: u64 = match did_c {
+                                        true ->
+                                            match n1 < region.length && n1 > idx {
+                                                true -> n1 + 1u64,
+                                                false -> idx + 1u64
+                                            },
+                                        false ->
+                                            match n1 < region.length && n1 > idx {
+                                                true -> n1,
+                                                false -> idx + 1u64
+                                            }
+                                    };
+                                    run_region_fold_pass(region, live_gpr_after, after_n1, changed || did_c)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine try_stack_fold(
+        reg: @mutable [|codec|::PeepholeSpanRow],
+        live: @[u16],
+        i0: u64,
+        r0: |codec|::PeepholeSpanRow,
+        i1: u64,
+        r1: |codec|::PeepholeSpanRow,
+        i2: u64
+    ) -> bool8
+        requires reg.length <= live.length && i0 < reg.length && i1 < reg.length && i2 <= reg.length && r0.len > 0u8 && r0.len <= 16u8 {
+        transition i2 >= reg.length || r1.len == 0u8 || r1.len > 16u8 {
+            true -> false,
+            false -> {
+                let r2: |codec|::PeepholeSpanRow = reg[i2];
+                transition r2.len == 0u8 || r2.len > 16u8 {
+                    true -> false,
+                    false -> {
+                        let load: |mf|::GprMemLoadResult = |mf|::match_mov_mem_to_gpr(@r0.bytes[..r0.len as u64]);
+                        let dead_after: bool8 = load.matched && load.dst < 16u8 && (live[i2] & (1u16 << (load.dst as u16))) == 0u16;
+                        let folded: |codec|::EncodedInsn16 = |mfolds|::fold_stack_update(
+                            @r0.bytes[..r0.len as u64],
+                            @r1.bytes[..r1.len as u64],
+                            @r2.bytes[..r2.len as u64],
+                            dead_after
+                        );
+                        transition folded.len == 0u8 || folded.len > 16u8 {
+                            true -> false,
+                            false -> {
+                                clear_row(reg, i0);
+                                write_encoded_row(reg, i1, folded);
+                                clear_row(reg, i2);
+                                true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine try_rule_c_fold(
+        reg: @mutable [|codec|::PeepholeSpanRow],
+        live: @[u16],
+        i0: u64,
+        r0: |codec|::PeepholeSpanRow,
+        i1: u64,
+        r1: |codec|::PeepholeSpanRow
+    ) -> bool8
+        requires reg.length <= live.length && i0 < reg.length && i1 < reg.length && r0.len > 0u8 && r0.len <= 16u8 {
+        transition r1.len == 0u8 || r1.len > 16u8 {
+            true -> false,
+            false -> {
+                let folded: |codec|::EncodedInsn16 = |mf|::fold_mov_into_alu_or_cmp_pair(@r0.bytes[..r0.len as u64], @r1.bytes[..r1.len as u64], live[i1]);
+                transition folded.len == 0u8 || folded.len > 16u8 {
+                    true -> false,
+                    false -> {
+                        clear_row(reg, i0);
+                        write_encoded_row(reg, i1, folded);
+                        true
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Region-level x86-64 post-allocation peephole driver mirroring the core passes of
+// `peephole/peephole.rs::optimize_with_branch`: double-negation collapse, redundant
+// `test r64, r64` elision after logical ops and BMI1 `blsr`, `mov 0 -> xor` when
+// flags are dead, stack load-modify-store folding (`memory_folds.omg`), and Rule C
+// load folding (`memory_folding.omg`). Fails closed if caller liveness slices are short.
+public machine optimize_x86_64_region_core(
+    region: @mutable [|codec|::PeepholeSpanRow],
+    flag_events: @[u8],
+    live_gpr_after: @[u16],
+    flags_dead_at_end: bool8
+) -> bool8 {
+    transition flag_events.length < region.length || live_gpr_after.length < region.length {
+        true -> false,
+        false -> {
+            let c1: bool8 = run_region_pass1(region, flag_events, 0u64, flags_dead_at_end, false);
+            let c2: bool8 = run_region_fold_pass(region, live_gpr_after, 0u64, false);
+            c1 || c2
+        }
+    }
+}

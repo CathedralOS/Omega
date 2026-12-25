@@ -1,8 +1,10 @@
 use x86_peephole.omg as xp;
 use codec.omg;
 use memory_folding.omg as mem;
+use memory_folds.omg as mfolds;
 use carry.omg;
 use vex_simd.omg as vex;
+use vex_promote.omg as vprom;
 
 public trait X86PeepholeTests {
     machine run()
@@ -593,4 +595,309 @@ public machine test_copied_shift_vex_promotion_and_refusals()
         0x66u8, 0x0fu8, 0x6fu8, 0xd3u8, 0x66u8, 0x0fu8, 0xd2u8, 0xd1u8, 0x90u8
     ];
     assert_true(!|vex|::try_promote_copied_shift(@trailing_byte[..]).promoted);
+}
+
+public machine test_memory_folds_evex_and_stack_update()
+    satisfies X86PeepholeTests::run
+    crashes? Trap {
+    // EVEX.66.0F packed integer whitelist (positive & negative).
+    assert_true(|mfolds|::evex_packed_integer(0xd5u8));
+    assert_true(|mfolds|::evex_packed_integer(0xd8u8));
+    assert_true(|mfolds|::evex_packed_integer(0xe0u8));
+    assert_true(|mfolds|::evex_packed_integer(0xe3u8));
+    assert_true(|mfolds|::evex_packed_integer(0xe5u8));
+    assert_true(|mfolds|::evex_packed_integer(0xe8u8));
+    assert_true(|mfolds|::evex_packed_integer(0xefu8));
+    assert_true(|mfolds|::evex_packed_integer(0xf5u8));
+    assert_true(|mfolds|::evex_packed_integer(0xf8u8));
+    assert_true(|mfolds|::evex_packed_integer(0xf9u8));
+    assert_true(|mfolds|::evex_packed_integer(0xfcu8));
+    assert_true(|mfolds|::evex_packed_integer(0xfdu8));
+    assert_true(!|mfolds|::evex_packed_integer(0xd6u8));
+    assert_true(!|mfolds|::evex_packed_integer(0xe1u8));
+    assert_true(!|mfolds|::evex_packed_integer(0xe6u8));
+    assert_true(!|mfolds|::evex_packed_integer(0xfau8));
+    assert_true(!|mfolds|::evex_packed_integer(0xfeu8));
+
+    // Positive 1: 64-bit mov rax,[rsp+0x10]; add rax,5; mov [rsp+0x10],rax -> 48 83 44 24 10 05.
+    let load64: [u8; 5] = [0x48u8, 0x8bu8, 0x44u8, 0x24u8, 0x10u8];
+    let add64_imm8: [u8; 4] = [0x48u8, 0x83u8, 0xc0u8, 0x05u8];
+    let store64: [u8; 5] = [0x48u8, 0x89u8, 0x44u8, 0x24u8, 0x10u8];
+    let folded64: |codec|::EncodedInsn16 = |mfolds|::fold_stack_update(@load64[..], @add64_imm8[..], @store64[..], true);
+    assert_true(folded64.len == 6u8 && folded64.bytes[0u64] == 0x48u8 && folded64.bytes[1u64] == 0x83u8);
+    assert_true(folded64.bytes[2u64] == 0x44u8 && folded64.bytes[3u64] == 0x24u8 && folded64.bytes[4u64] == 0x10u8 && folded64.bytes[5u64] == 0x05u8);
+
+    // Positive 2: 32-bit mov eax,[rsp+0x10]; sub eax,0x1234 (2d); mov [rsp+0x10],eax -> 81 6c 24 10 34 12 00 00.
+    let load32: [u8; 4] = [0x8bu8, 0x44u8, 0x24u8, 0x10u8];
+    let sub32_eax: [u8; 5] = [0x2du8, 0x34u8, 0x12u8, 0x00u8, 0x00u8];
+    let store32: [u8; 4] = [0x89u8, 0x44u8, 0x24u8, 0x10u8];
+    let folded32: |codec|::EncodedInsn16 = |mfolds|::fold_stack_update(@load32[..], @sub32_eax[..], @store32[..], true);
+    assert_true(folded32.len == 8u8 && folded32.bytes[0u64] == 0x81u8 && folded32.bytes[1u64] == 0x6cu8);
+    assert_true(folded32.bytes[2u64] == 0x24u8 && folded32.bytes[3u64] == 0x10u8 && folded32.bytes[4u64] == 0x34u8 && folded32.bytes[5u64] == 0x12u8);
+
+    // Negative controls: live dst, mismatched offset, non-RSP base, mismatched store reg.
+    assert_true(|mfolds|::fold_stack_update(@load64[..], @add64_imm8[..], @store64[..], false).len == 0u8);
+    let store64_other_off: [u8; 5] = [0x48u8, 0x89u8, 0x44u8, 0x24u8, 0x18u8];
+    assert_true(|mfolds|::fold_stack_update(@load64[..], @add64_imm8[..], @store64_other_off[..], true).len == 0u8);
+    let load_rbp: [u8; 4] = [0x48u8, 0x8bu8, 0x45u8, 0x10u8];
+    let store_rbp: [u8; 4] = [0x48u8, 0x89u8, 0x45u8, 0x10u8];
+    assert_true(|mfolds|::fold_stack_update(@load_rbp[..], @add64_imm8[..], @store_rbp[..], true).len == 0u8);
+    let store64_rcx: [u8; 5] = [0x48u8, 0x89u8, 0x4cu8, 0x24u8, 0x10u8];
+    assert_true(|mfolds|::fold_stack_update(@load64[..], @add64_imm8[..], @store64_rcx[..], true).len == 0u8);
+}
+
+public machine test_vex_promote_classification_and_cfg_propagation()
+    satisfies X86PeepholeTests::run
+    crashes? Trap {
+    // 1. VEX/BMI/legacy classification.
+    let vaddps: [u8; 4] = [0xc5u8, 0xf0u8, 0x58u8, 0xc2u8];
+    let f_vadd: |vprom|::VexFeaturePair = |vprom|::classify_vex_vector_prefix(@vaddps[..]);
+    assert_true(f_vadd.is_avx && !f_vadd.is_avx2);
+
+    let vpaddd_256: [u8; 4] = [0xc5u8, 0xf5u8, 0xfeu8, 0xc2u8];
+    let f_vp256: |vprom|::VexFeaturePair = |vprom|::classify_vex_vector_prefix(@vpaddd_256[..]);
+    assert_true(f_vp256.is_avx && f_vp256.is_avx2);
+
+    let vpaddd_128: [u8; 4] = [0xc5u8, 0xf1u8, 0xfeu8, 0xc2u8];
+    let f_vp128: |vprom|::VexFeaturePair = |vprom|::classify_vex_vector_prefix(@vpaddd_128[..]);
+    assert_true(f_vp128.is_avx && !f_vp128.is_avx2);
+
+    let vpbroadcastb: [u8; 5] = [0xc4u8, 0xe2u8, 0x79u8, 0x78u8, 0xc1u8];
+    let f_bcast: |vprom|::VexFeaturePair = |vprom|::classify_vex_vector_prefix(@vpbroadcastb[..]);
+    assert_true(f_bcast.is_avx && f_bcast.is_avx2);
+
+    let vperm2i128: [u8; 6] = [0xc4u8, 0xe3u8, 0x75u8, 0x46u8, 0xc1u8, 0x01u8];
+    let f_perm: |vprom|::VexFeaturePair = |vprom|::classify_vex_vector_prefix(@vperm2i128[..]);
+    assert_true(f_perm.is_avx && f_perm.is_avx2);
+
+    // BMI1 blsr and BMI2 rorx must NOT be classified as AVX.
+    let bmi1_blsr: [u8; 5] = [0xc4u8, 0xe2u8, 0xf8u8, 0xf3u8, 0xc9u8];
+    let f_bmi1: |vprom|::VexFeaturePair = |vprom|::classify_vex_vector_prefix(@bmi1_blsr[..]);
+    assert_true(!f_bmi1.is_avx && !f_bmi1.is_avx2);
+
+    let bmi2_rorx: [u8; 6] = [0xc4u8, 0xe3u8, 0xfbu8, 0xf0u8, 0xc1u8, 0x07u8];
+    let f_bmi2: |vprom|::VexFeaturePair = |vprom|::classify_vex_vector_prefix(@bmi2_rorx[..]);
+    assert_true(!f_bmi2.is_avx && !f_bmi2.is_avx2);
+
+    let legacy_addpd: [u8; 4] = [0x66u8, 0x0fu8, 0x58u8, 0xc1u8];
+    let f_leg: |vprom|::VexFeaturePair = |vprom|::classify_vex_vector_prefix(@legacy_addpd[..]);
+    assert_true(!f_leg.is_avx && !f_leg.is_avx2);
+
+    // 2. CFG propagation: diamond 0 -> {1, 2}, 1 -> 3, 2 -> 3.
+    let d_starts: [u64; 4] = [0u64, 2u64, 3u64, 4u64];
+    let d_lens: [u64; 4] = [2u64, 1u64, 1u64, 0u64];
+    let d_succs: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    mutable reach: [bool8; 4];
+    mutable a_in: [bool8; 4];
+    mutable a_out: [bool8; 4];
+    mutable m_hit: [bool8; 4];
+    mutable guar: [bool8; 4];
+
+    // One arm only -> neither block 0 nor block 3 is guaranteed.
+    let loc_one: [bool8; 4] = [false, true, false, false];
+    assert_true(|vprom|::propagate_guaranteed_feature(
+        4u64,
+        @d_starts[..],
+        @d_lens[..],
+        @d_succs[..],
+        @loc_one[..],
+        @mutable reach[..],
+        @mutable a_in[..],
+        @mutable a_out[..],
+        @mutable m_hit[..],
+        @mutable guar[..]
+    ));
+    assert_true(!guar[0u64] && guar[1u64] && !guar[2u64] && !guar[3u64]);
+
+    // Both arms -> guaranteed everywhere (post-dom at 0, dom at 3).
+    let loc_both: [bool8; 4] = [false, true, true, false];
+    assert_true(|vprom|::propagate_guaranteed_feature(
+        4u64,
+        @d_starts[..],
+        @d_lens[..],
+        @d_succs[..],
+        @loc_both[..],
+        @mutable reach[..],
+        @mutable a_in[..],
+        @mutable a_out[..],
+        @mutable m_hit[..],
+        @mutable guar[..]
+    ));
+    assert_true(guar[0u64] && guar[1u64] && guar[2u64] && guar[3u64]);
+
+    // Self-loop 0 -> {0, 1} with local = [false, true]: block 0 must stay false.
+    let l_starts: [u64; 2] = [0u64, 2u64];
+    let l_lens: [u64; 2] = [2u64, 0u64];
+    let l_succs: [u64; 2] = [0u64, 1u64];
+    let l_loc: [bool8; 2] = [false, true];
+    mutable l_reach: [bool8; 2];
+    mutable l_ain: [bool8; 2];
+    mutable l_aout: [bool8; 2];
+    mutable l_mhit: [bool8; 2];
+    mutable l_guar: [bool8; 2];
+    assert_true(|vprom|::propagate_guaranteed_feature(
+        2u64,
+        @l_starts[..],
+        @l_lens[..],
+        @l_succs[..],
+        @l_loc[..],
+        @mutable l_reach[..],
+        @mutable l_ain[..],
+        @mutable l_aout[..],
+        @mutable l_mhit[..],
+        @mutable l_guar[..]
+    ));
+    assert_true(!l_guar[0u64] && l_guar[1u64]);
+
+    // Negative: undersized scratch slice fails closed.
+    mutable short_guar: [bool8; 1];
+    assert_true(!|vprom|::propagate_guaranteed_feature(
+        2u64,
+        @l_starts[..],
+        @l_lens[..],
+        @l_succs[..],
+        @l_loc[..],
+        @mutable l_reach[..],
+        @mutable l_ain[..],
+        @mutable l_aout[..],
+        @mutable l_mhit[..],
+        @mutable short_guar[..]
+    ));
+}
+
+public machine test_vex_promote_broadcast_and_single_legacy_sse()
+    satisfies X86PeepholeTests::run
+    crashes? Trap {
+    // Byte broadcast: movq xmm0, rax; punpcklbw xmm0, xmm0; punpcklwd xmm0, xmm0; pshufd xmm0, xmm0, 0.
+    let bcast_b: [u8; 18] = [
+        0x66u8, 0x48u8, 0x0fu8, 0x6eu8, 0xc0u8, 0x66u8, 0x0fu8, 0x60u8, 0xc0u8, 0x66u8, 0x0fu8, 0x61u8, 0xc0u8, 0x66u8, 0x0fu8, 0x70u8, 0xc0u8, 0x00u8
+    ];
+    let p_b2: |vex|::PromotedVexBytes = |vprom|::try_promote_legacy_broadcast_gpr(@bcast_b[..], true);
+    assert_true(p_b2.promoted && p_b2.length == 9u64);
+    assert_true(p_b2.bytes[0u64] == 0xc5u8 && p_b2.bytes[1u64] == 0xf9u8 && p_b2.bytes[2u64] == 0x6eu8 && p_b2.bytes[3u64] == 0xc0u8);
+    assert_true(p_b2.bytes[4u64] == 0xc4u8 && p_b2.bytes[5u64] == 0xe2u8 && p_b2.bytes[6u64] == 0x79u8 && p_b2.bytes[7u64] == 0x78u8 && p_b2.bytes[8u64] == 0xc0u8);
+
+    // AVX1 byte broadcast emits 18 bytes via slice-backed helper (fails closed into 16B PromotedVexBytes).
+    mutable avx1_b_out: [u8; 20];
+    let avx1_b_len: u64 = |vprom|::try_promote_legacy_broadcast_gpr_into(@bcast_b[..], false, @mutable avx1_b_out[..]);
+    assert_true(avx1_b_len == 18u64);
+    assert_true(avx1_b_out[0u64] == 0xc4u8 && avx1_b_out[1u64] == 0xe1u8 && avx1_b_out[2u64] == 0xf9u8 && avx1_b_out[3u64] == 0x6eu8 && avx1_b_out[4u64] == 0xc0u8);
+    assert_true(!|vprom|::try_promote_legacy_broadcast_gpr(@bcast_b[..], false).promoted);
+
+    // AVX1 word broadcast emits 14 bytes and fits in PromotedVexBytes.
+    let bcast_w: [u8; 14] = [
+        0x66u8, 0x48u8, 0x0fu8, 0x6eu8, 0xc0u8, 0x66u8, 0x0fu8, 0x61u8, 0xc0u8, 0x66u8, 0x0fu8, 0x70u8, 0xc0u8, 0x00u8
+    ];
+    let p_w1: |vex|::PromotedVexBytes = |vprom|::try_promote_legacy_broadcast_gpr(@bcast_w[..], false);
+    assert_true(p_w1.promoted && p_w1.length == 14u64);
+    assert_true(p_w1.bytes[0u64] == 0xc4u8 && p_w1.bytes[1u64] == 0xe1u8 && p_w1.bytes[2u64] == 0xf9u8 && p_w1.bytes[3u64] == 0x6eu8 && p_w1.bytes[4u64] == 0xc0u8);
+
+    // Qword broadcast with AVX2: movq xmm0, rax; punpcklqdq xmm0, xmm0 -> vmovq; vpbroadcastq.
+    let bcast_q: [u8; 9] = [
+        0x66u8, 0x48u8, 0x0fu8, 0x6eu8, 0xc0u8, 0x66u8, 0x0fu8, 0x6cu8, 0xc0u8
+    ];
+    let p_q2: |vex|::PromotedVexBytes = |vprom|::promote_legacy_sse_row(@bcast_q[..], true);
+    assert_true(p_q2.promoted && p_q2.length == 10u64 && p_q2.bytes[8u64] == 0x59u8 && p_q2.bytes[9u64] == 0xc0u8);
+
+    // Negative broadcast: wrong pshufd immediate (0x55).
+    mutable bad_bcast: [u8; 18] = bcast_b;
+    bad_bcast[17u64] = 0x55u8;
+    assert_true(!|vprom|::try_promote_legacy_broadcast_gpr(@bad_bcast[..], true).promoted);
+
+    // Single legacy SSE: addps xmm2, xmm1 -> vaddps xmm2, xmm2, xmm1 (c5 e8 58 d1).
+    let addps: [u8; 3] = [0x0fu8, 0x58u8, 0xd1u8];
+    let p_add: |vex|::PromotedVexBytes = |vprom|::promote_legacy_sse_row(@addps[..], false);
+    assert_true(p_add.promoted && p_add.length == 4u64);
+    assert_true(p_add.bytes[0u64] == 0xc5u8 && p_add.bytes[1u64] == 0xe8u8 && p_add.bytes[2u64] == 0x58u8 && p_add.bytes[3u64] == 0xd1u8);
+
+    // High-reg memory SSE: movdqa xmm8, [rsp+0x10] -> c5 79 6f 44 24 10.
+    let movdqa_hi: [u8; 7] = [0x66u8, 0x44u8, 0x0fu8, 0x6fu8, 0x44u8, 0x24u8, 0x10u8];
+    let p_mov: |vex|::PromotedVexBytes = |vprom|::try_promote_single_legacy_sse(@movdqa_hi[..]);
+    assert_true(p_mov.promoted && p_mov.length == 6u64 && p_mov.bytes[0u64] == 0xc5u8 && p_mov.bytes[1u64] == 0x79u8 && p_mov.bytes[2u64] == 0x6fu8);
+
+    // Negative controls: RIP-relative operand and already-VEX input fail closed.
+    let rip_rel: [u8; 8] = [0x66u8, 0x0fu8, 0x6fu8, 0x05u8, 0u8, 0u8, 0u8, 0u8];
+    assert_true(!|vprom|::try_promote_single_legacy_sse(@rip_rel[..]).promoted);
+    let already_vex: [u8; 4] = [0xc5u8, 0xf0u8, 0x58u8, 0xc2u8];
+    assert_true(!|vprom|::try_promote_single_legacy_sse(@already_vex[..]).promoted);
+}
+
+public machine test_optimize_x86_64_region_core_and_fail_closed()
+    satisfies X86PeepholeTests::run
+    crashes? Trap {
+    // 1. Double-negation collapse with dead flags.
+    mutable dn_rows: [|codec|::PeepholeSpanRow; 5] = [
+        make_row(3u8, 0x0fu8, 0x94u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x0fu8, 0xb6u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x85u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x0fu8, 0x94u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x0fu8, 0xb6u8, 0xc0u8, 0u8, 0u8, 0u8, false)
+    ];
+    let dn_evs: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    let dn_live: [u16; 5] = [1u16, 1u16, 1u16, 1u16, 1u16];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable dn_rows[..], @dn_evs[..], @dn_live[..], true));
+    assert_true(dn_rows[0u64].len == 3u8 && dn_rows[0u64].bytes[1u64] == 0x95u8 && dn_rows[1u64].len == 3u8);
+    assert_true(dn_rows[2u64].len == 0u8 && dn_rows[3u64].len == 0u8 && dn_rows[4u64].len == 0u8);
+
+    // Negative: live flags block double-negation collapse.
+    mutable dn_live_flags: [|codec|::PeepholeSpanRow; 5] = [
+        make_row(3u8, 0x0fu8, 0x94u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x0fu8, 0xb6u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x85u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x0fu8, 0x94u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x0fu8, 0xb6u8, 0xc0u8, 0u8, 0u8, 0u8, false)
+    ];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable dn_live_flags[..], @dn_evs[..], @dn_live[..], false));
+    assert_true(dn_live_flags[0u64].bytes[1u64] == 0x94u8 && dn_live_flags[2u64].len == 3u8);
+
+    // 2. BMI1 blsr rax, rcx; test rax, rax; je +0 -> test elided.
+    mutable blsr_rows: [|codec|::PeepholeSpanRow; 3] = [
+        make_row(5u8, 0xc4u8, 0xe2u8, 0xf8u8, 0xf3u8, 0xc9u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x85u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(2u8, 0x74u8, 0x00u8, 0u8, 0u8, 0u8, 0u8, false)
+    ];
+    let blsr_evs: [u8; 3] = [
+        |xp|::FLAG_EVENT_WRITE,
+        |xp|::FLAG_EVENT_WRITE,
+        |xp|::FLAG_EVENT_READ_OR_BARRIER
+    ];
+    let blsr_live: [u16; 3] = [1u16, 1u16, 0u16];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable blsr_rows[..], @blsr_evs[..], @blsr_live[..], true));
+    assert_true(blsr_rows[1u64].len == 0u8 && blsr_rows[2u64].len == 2u8);
+
+    // Negative: jp +0 (0f 8a 00 00 00 00) reads PF, so test rax, rax must stay!
+    mutable blsr_pf: [|codec|::PeepholeSpanRow; 3] = [
+        make_row(5u8, 0xc4u8, 0xe2u8, 0xf8u8, 0xf3u8, 0xc9u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x85u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(6u8, 0x0fu8, 0x8au8, 0u8, 0u8, 0u8, 0u8, false)
+    ];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable blsr_pf[..], @blsr_evs[..], @blsr_live[..], true));
+    assert_true(blsr_pf[1u64].len == 3u8);
+
+    // 3. movq $0, r10 (7B) with dead flags -> xor r10d, r10d (3B); plus stack load-modify-store fold.
+    mutable movq_row: [u8; 16];
+    movq_row[0u64] = 0x49u8;
+    movq_row[1u64] = 0xc7u8;
+    movq_row[2u64] = 0xc2u8;
+    mutable combo: [|codec|::PeepholeSpanRow; 4] = [
+        |codec|::PeepholeSpanRow { len: 7u8, bytes: movq_row, is_vex_simd: false },
+        make_row(5u8, 0x48u8, 0x8bu8, 0x44u8, 0x24u8, 0x10u8, 0u8, false),
+        make_row(4u8, 0x48u8, 0x83u8, 0xc0u8, 0x05u8, 0u8, 0u8, false),
+        make_row(5u8, 0x48u8, 0x89u8, 0x44u8, 0x24u8, 0x10u8, 0u8, false)
+    ];
+    let combo_evs: [u8; 4] = [0u8, 0u8, 1u8, 0u8];
+    let combo_live: [u16; 4] = [1u16 << 10u16, 1u16, 1u16, 0u16];
+    assert_true(|xp|::optimize_x86_64_region_core(@mutable combo[..], @combo_evs[..], @combo_live[..], true));
+    assert_true(combo[0u64].len == 3u8 && combo[0u64].bytes[0u64] == 0x45u8 && combo[0u64].bytes[1u64] == 0x31u8 && combo[0u64].bytes[2u64] == 0xd2u8);
+    assert_true(combo[1u64].len == 0u8 && combo[2u64].len == 6u8 && combo[2u64].bytes[1u64] == 0x83u8 && combo[3u64].len == 0u8);
+
+    // 4. Negative: short liveness slice fails closed without mutating region.
+    let short_evs: [u8; 1] = [0u8];
+    mutable untouched: [|codec|::PeepholeSpanRow; 2] = [
+        make_row(5u8, 0xb8u8, 0u8, 0u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x48u8, 0x85u8, 0xc0u8, 0u8, 0u8, 0u8, false)
+    ];
+    let ok_live2: [u16; 2] = [0u16, 0u16];
+    assert_true(!|xp|::optimize_x86_64_region_core(@mutable untouched[..], @short_evs[..], @ok_live2[..], true));
+    assert_true(untouched[0u64].len == 5u8 && untouched[1u64].len == 3u8);
 }

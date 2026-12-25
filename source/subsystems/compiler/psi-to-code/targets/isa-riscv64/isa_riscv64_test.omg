@@ -1862,3 +1862,132 @@ public machine test_rv64_floating_control_fence_and_bulk_ops()
     require_true(|entry|::riscv64_select_restore_floating_control_into(32u8, @mutable words[..]) == 0u64);
     require_true(|entry|::riscv64_select_save_floating_control_into(|enc|::RV_T0, @mutable empty_words[..]) == 0u64);
 }
+
+machine fill_nop_words(
+    words: @mutable [u32],
+    cursor: u64
+)
+    requires cursor <= words.length
+    terminates by words.length - cursor {
+    transition cursor >= words.length {
+        true -> {},
+        false -> {
+            words[cursor] = 0x0000_0013u32;
+            fill_nop_words(words, cursor + 1u64);
+        }
+    }
+}
+
+public machine test_rv_conditional_branch_relaxation_and_cascade()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap {
+    // Invert condition covers all 6 B-type conditions and fails closed on unknown tags.
+    require_true(|enc|::rv_invert_condition(0u8) == 1u8);
+    require_true(|enc|::rv_invert_condition(1u8) == 0u8);
+    require_true(|enc|::rv_invert_condition(2u8) == 3u8);
+    require_true(|enc|::rv_invert_condition(3u8) == 2u8);
+    require_true(|enc|::rv_invert_condition(4u8) == 5u8);
+    require_true(|enc|::rv_invert_condition(5u8) == 4u8);
+    require_true(|enc|::rv_invert_condition(9u8) == 255u8);
+
+    // Mirrors `encoding.rs::conditional_branches_relax_past_b_type_range_and_cascade_cleanly`:
+    // 1101 original words, 3 conditional branches (borderline +4092 pushed to +4096,
+    // far forward > +4096, far backward < -4096) -> 1104 relaxed words.
+    mutable in_words: [u32; 1101];
+    fill_nop_words(@mutable in_words[..], 0u64);
+    let label_defs: [u64; 3] = [0u64, 1023u64, 1100u64];
+    let data_lens: [u64; 1] = [5u64];
+    let relocs: [|enc|::RvTextReloc; 3] = [
+        |enc|::RvTextReloc {
+            kind: |enc|::RV_RELOC_BRANCH,
+            orig_site: 0u64,
+            target_label_idx: 1u64,
+            is_data_label: false,
+            condition: 2u8,
+            left_reg: |enc|::RV_A0,
+            right_reg: 11u8,
+            dest_reg: 0u8
+        },
+        |enc|::RvTextReloc {
+            kind: |enc|::RV_RELOC_BRANCH,
+            orig_site: 1u64,
+            target_label_idx: 2u64,
+            is_data_label: false,
+            condition: 0u8,
+            left_reg: |enc|::RV_A0,
+            right_reg: |enc|::RV_ZERO,
+            dest_reg: 0u8
+        },
+        |enc|::RvTextReloc {
+            kind: |enc|::RV_RELOC_BRANCH,
+            orig_site: 1100u64,
+            target_label_idx: 0u64,
+            is_data_label: false,
+            condition: 1u8,
+            left_reg: |enc|::RV_A0,
+            right_reg: |enc|::RV_ZERO,
+            dest_reg: 0u8
+        }
+    ];
+    mutable expanded: [bool8; 1101];
+    mutable data_offs: [u64; 1];
+    mutable out_words: [u32; 1104];
+    let res: |enc|::RvRelaxResult = |enc|::rv_relax_and_patch_text(
+        @in_words[..],
+        @label_defs[..],
+        @data_lens[..],
+        @relocs[..],
+        @mutable expanded[..],
+        @mutable data_offs[..],
+        @mutable out_words[..]
+    );
+    require_true(res.ok && res.out_word_count == 1104u64 && res.expanded_count == 3u64);
+    require_true(data_offs[0u64] == 1104u64 * 4u64);
+
+    // First branch (orig 0 -> shifted 0): bge a0, a1, +8; jal x0, target(1025)
+    let skip0: |enc|::EncodeWordResult = |enc|::rv_branch(3u8, |enc|::RV_A0, 11u8, 8i64);
+    let jal0: |enc|::EncodeWordResult = |enc|::rv_jal(|enc|::RV_ZERO, (1025i64 - 1i64) * 4i64);
+    require_true(skip0.ok && jal0.ok && out_words[0u64] == skip0.word && out_words[1u64] == jal0.word);
+
+    // Second branch (orig 1 -> shifted 2): bne a0, x0, +8; jal x0, target(1102)
+    let skip1: |enc|::EncodeWordResult = |enc|::rv_branch(1u8, |enc|::RV_A0, |enc|::RV_ZERO, 8i64);
+    let jal1: |enc|::EncodeWordResult = |enc|::rv_jal(|enc|::RV_ZERO, (1102i64 - 3i64) * 4i64);
+    require_true(skip1.ok && jal1.ok && out_words[2u64] == skip1.word && out_words[3u64] == jal1.word);
+
+    // Backward branch (orig 1100 -> shifted 1102): beq a0, x0, +8; jal x0, top(0)
+    let skip2: |enc|::EncodeWordResult = |enc|::rv_branch(0u8, |enc|::RV_A0, |enc|::RV_ZERO, 8i64);
+    let jal2: |enc|::EncodeWordResult = |enc|::rv_jal(|enc|::RV_ZERO, -(1103i64 * 4i64));
+    require_true(skip2.ok && jal2.ok && out_words[1102u64] == skip2.word && out_words[1103u64] == jal2.word);
+
+    // Negative controls: branch targeting data label, unknown condition tag, and undersized buffer fail closed.
+    let bad_data_reloc: [|enc|::RvTextReloc; 1] = [|enc|::RvTextReloc { kind: |enc|::RV_RELOC_BRANCH, orig_site: 0u64, target_label_idx: 0u64, is_data_label: true, condition: 0u8, left_reg: |enc|::RV_A0, right_reg: |enc|::RV_ZERO, dest_reg: 0u8 }];
+    require_true(!|enc|::rv_relax_and_patch_text(
+        @in_words[..],
+        @label_defs[..],
+        @data_lens[..],
+        @bad_data_reloc[..],
+        @mutable expanded[..],
+        @mutable data_offs[..],
+        @mutable out_words[..]
+    ).ok);
+    let bad_cond_reloc: [|enc|::RvTextReloc; 1] = [|enc|::RvTextReloc { kind: |enc|::RV_RELOC_BRANCH, orig_site: 0u64, target_label_idx: 1u64, is_data_label: false, condition: 6u8, left_reg: |enc|::RV_A0, right_reg: |enc|::RV_ZERO, dest_reg: 0u8 }];
+    require_true(!|enc|::rv_relax_and_patch_text(
+        @in_words[..],
+        @label_defs[..],
+        @data_lens[..],
+        @bad_cond_reloc[..],
+        @mutable expanded[..],
+        @mutable data_offs[..],
+        @mutable out_words[..]
+    ).ok);
+    mutable small_out: [u32; 1102];
+    require_true(!|enc|::rv_relax_and_patch_text(
+        @in_words[..],
+        @label_defs[..],
+        @data_lens[..],
+        @relocs[..],
+        @mutable expanded[..],
+        @mutable data_offs[..],
+        @mutable small_out[..]
+    ).ok);
+}
