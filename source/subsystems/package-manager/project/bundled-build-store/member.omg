@@ -1,7 +1,7 @@
 // dependencies/source/bundled.rs and source-acquisition/local/frozen_package.rs.
 // The catalog, filenames, executable bits and payload bytes all come from
 // the same complete, symlink-free toolchain capture. Never reopen a member.
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use catalog.omg;
 use {pm_dependency_declarations_edit}/identity.omg as keys;
 use {omega}/language/core/cryptography/blake3.omg;
@@ -49,80 +49,14 @@ machine equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    transition left.length == right.length {
-        false -> false,
-        true -> walk(left, right, 0u64)
-    }
-
-    machine walk(
-        left_bytes: @[u8],
-        right_bytes: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires left_bytes.length == right_bytes.length && byte_index <= left_bytes.length
-        terminates by left_bytes.length - byte_index {
-        transition {
-            byte_index >= left_bytes.length -> true,
-            left_bytes.length >= 8u64 && byte_index <= left_bytes.length - 8u64 ->
-                match |byte_obs|::load_u64_le(left_bytes, byte_index) == |byte_obs|::load_u64_le(right_bytes, byte_index) {
-                    true -> walk(left_bytes, right_bytes, byte_index + 8u64),
-                    false -> false
-                },
-            left_bytes.length >= 4u64 && byte_index <= left_bytes.length - 4u64 ->
-                match |byte_obs|::load_u32_le(left_bytes, byte_index) == |byte_obs|::load_u32_le(right_bytes, byte_index) {
-                    true -> walk(left_bytes, right_bytes, byte_index + 4u64),
-                    false -> false
-                },
-            _ ->
-                match left_bytes[byte_index] == right_bytes[byte_index] {
-                    true -> walk(left_bytes, right_bytes, byte_index + 1u64),
-                    false -> false
-                }
-        }
-    }
+    |slice_ops|::bytes_equal(left, right)
 }
 
 machine cmp_bytes(
     left: @[u8],
     right: @[u8]
 ) -> i8 {
-    let min_len: u64 = match left.length <= right.length {
-        true -> left.length,
-        false -> right.length
-    };
-    scan(left, right, min_len, 0u64)
-
-    machine scan(
-        left_bytes: @[u8],
-        right_bytes: @[u8],
-        limit: u64,
-        byte_index: u64
-    ) -> i8
-        requires limit <= left_bytes.length && limit <= right_bytes.length && byte_index <= limit
-        terminates by limit - byte_index {
-        transition {
-            limit >= 8u64 && byte_index <= limit - 8u64 && |byte_obs|::load_u64_le(left_bytes, byte_index) == |byte_obs|::load_u64_le(right_bytes, byte_index) ->
-                scan(left_bytes, right_bytes, limit, byte_index + 8u64),
-            byte_index < limit ->
-                match left_bytes[byte_index] < right_bytes[byte_index] {
-                    true -> -1i8,
-                    false ->
-                        match left_bytes[byte_index] > right_bytes[byte_index] {
-                            true -> 1i8,
-                            false -> scan(left_bytes, right_bytes, limit, byte_index + 1u64)
-                        }
-                },
-            _ ->
-                match left_bytes.length < right_bytes.length {
-                    true -> -1i8,
-                    false ->
-                        match left_bytes.length > right_bytes.length {
-                            true -> 1i8,
-                            false -> 0i8
-                        }
-                }
-        }
-    }
+    |slice_ops|::bytes_compare(left, right)
 }
 
 machine before(
@@ -195,11 +129,8 @@ machine first_component(
     at: u64
 ) -> u64
     requires at <= path.length
-    terminates by path.length - at {
-    transition {
-        at == path.length || path[at] == 47 -> at,
-        _ -> first_component(path, at + 1)
-    }
+    ensures result >= at && result <= path.length {
+    |slice_ops|::find_byte(path, 47u8, at)
 }
 
 machine fits(
@@ -212,8 +143,13 @@ machine fits(
     transition {
         depth == 0 -> false,
         index == path.length -> true,
-        path[index] == 47 -> fits(path, depth - 1, index + 1),
-        _ -> fits(path, depth, index + 1)
+        _ -> {
+            let slash: u64 = |slice_ops|::find_byte(path, 47u8, index);
+            transition slash < path.length {
+                true -> fits(path, depth - 1, slash + 1),
+                false -> true
+            }
+        }
     }
 }
 
@@ -614,7 +550,7 @@ public machine directory_entry_range(
                 !root_row.directory || !equal(@bytes[root_row.start..root_row.end], directory) -> DirRange { .. },
                 _ -> {
                     let first: u64 = hit.index + 1u64;
-                    let end: u64 = scan_end(bytes, entries, directory, first);
+                    let end: u64 = upper_bound_directory(bytes, entries, directory, first, entries.length - first);
                     DirRange {
                         valid: true,
                         directory_slot: hit.index,
@@ -626,26 +562,41 @@ public machine directory_entry_range(
         }
     }
 
-    machine scan_end(
+    machine upper_bound_directory(
         bytes: @[u8],
         entries: @[Entry],
         directory: @[u8],
-        index: u64
+        first: u64,
+        count: u64
     ) -> u64
-        requires index <= entries.length
-        ensures result >= index && result <= entries.length
-        terminates by entries.length - index {
-        transition index == entries.length {
-            true -> index,
+        requires first <= entries.length && count <= entries.length - first
+        ensures result >= first && result <= entries.length
+        terminates by count {
+        transition count == 0u64 {
+            true -> first,
             false -> {
-                let row: Entry = entries[index];
-                transition row.start >= row.end || row.end > bytes.length {
-                    true -> index,
-                    false ->
-                        match past_directory_range(@bytes[row.start..row.end], directory) {
-                            true -> index,
-                            false -> scan_end(bytes, entries, directory, index + 1u64)
+                let half: u64 = count / 2u64;
+                transition half < count && half < entries.length - first {
+                    false -> first,
+                    true -> {
+                        let mid: u64 = first + half;
+                        let row: Entry = entries[mid];
+                        transition row.start >= row.end || row.end > bytes.length {
+                            true -> upper_bound_directory(bytes, entries, directory, first, half),
+                            false ->
+                                match past_directory_range(@bytes[row.start..row.end], directory) {
+                                    true -> upper_bound_directory(bytes, entries, directory, first, half),
+                                    false -> {
+                                        let next_first: u64 = mid + 1u64;
+                                        let next_count: u64 = count - half - 1u64;
+                                        transition next_first <= entries.length && next_count <= entries.length - next_first && next_count < count {
+                                            true -> upper_bound_directory(bytes, entries, directory, next_first, next_count),
+                                            false -> next_first
+                                        }
+                                    }
+                                }
                         }
+                    }
                 }
             }
         }

@@ -1,6 +1,6 @@
 // Sort spans, never payload bytes. A directory walk is not bytewise path
 // order: "a.txt" must precede "a/x", even when "a" is visited first.
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 
 public data Entry [copy] {
     start: u64;
@@ -13,18 +13,8 @@ machine bytes_before(
     right: @[u8],
     offset: u64
 ) -> bool8
-    requires offset <= left.length && offset <= right.length
-    terminates by left.length - offset {
-    transition {
-        left.length >= 8u64 && right.length >= 8u64 && offset <= left.length - 8u64 && offset <= right.length - 8u64 && |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) ->
-            bytes_before(left, right, offset + 8u64),
-        offset < left.length && offset < right.length ->
-            match left[offset] == right[offset] {
-                true -> bytes_before(left, right, offset + 1u64),
-                false -> left[offset] < right[offset]
-            },
-        _ -> left.length < right.length
-    }
+    requires offset <= left.length && offset <= right.length {
+    |slice_ops|::bytes_compare(@left[offset..], @right[offset..]) < 0i8
 }
 
 machine valid(
