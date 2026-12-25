@@ -489,6 +489,131 @@ machine read_val_type_vec_loop(
     }
 }
 
+data ValTypeVecDecoded [copy] {
+    next_cursor: u64;
+    count: u64;
+    pool_end: u64;
+    status: u8;
+}
+
+machine decode_val_type_vec_checked(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    pool_start: u64,
+    out_val_types: @mutable [u8]
+) -> ValTypeVecDecoded
+    requires end <= bytes.length && cursor <= end && pool_start <= out_val_types.length
+    ensures result.next_cursor <= end && result.pool_end <= out_val_types.length {
+    let count_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
+    match count_res.status != |leb|::CODEC_OK || count_res.next_cursor > end {
+        true -> ValTypeVecDecoded {
+                next_cursor: cursor,
+                count: 0u64,
+                pool_end: pool_start,
+                status: SEC_ERR_BAD_LEB128
+            },
+        false -> {
+            let count: u64 = count_res.value as u64;
+            match count >(end - count_res.next_cursor) {
+                true -> ValTypeVecDecoded {
+                        next_cursor: count_res.next_cursor,
+                        count: 0u64,
+                        pool_end: pool_start,
+                        status: SEC_ERR_COUNT_EXCEEDS_REMAINING
+                    },
+                false -> {
+                    let loop_res: SectionDecodeResult = read_val_type_vec_loop(bytes, count_res.next_cursor, end, count, out_val_types, pool_start);
+                    ValTypeVecDecoded {
+                        next_cursor: loop_res.next_cursor,
+                        count: count,
+                        pool_end: loop_res.state.val_type_pool_len,
+                        status: loop_res.status
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_single_type_entry(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    state: ModuleSectionState,
+    out_types: @mutable [FuncTypeSpan],
+    out_val_types: @mutable [u8]
+) -> SectionDecodeResult
+    requires end <= bytes.length && cursor <= end && state.type_count <= out_types.length && state.val_type_pool_len <= out_val_types.length
+    ensures result.next_cursor <= end && result.state.type_count <= out_types.length && result.state.val_type_pool_len <= out_val_types.length {
+    match cursor >= end {
+        true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_ERR_EOF },
+        false ->
+            match bytes[cursor] != 0x60u8 {
+                true -> SectionDecodeResult {
+                        next_cursor: cursor + 1u64,
+                        state: state,
+                        status: SEC_ERR_BAD_FUNCTYPE_TAG
+                    },
+                false -> {
+                    let param_start: u64 = state.val_type_pool_len;
+                    let params: ValTypeVecDecoded = decode_val_type_vec_checked(bytes, cursor + 1u64, end, param_start, out_val_types);
+                    match params.status != SEC_OK {
+                        true -> SectionDecodeResult {
+                                next_cursor: params.next_cursor,
+                                state: state,
+                                status: params.status
+                            },
+                        false -> {
+                            let result_start: u64 = params.pool_end;
+                            let results: ValTypeVecDecoded = decode_val_type_vec_checked(bytes, params.next_cursor, end, result_start, out_val_types);
+                            match results.status != SEC_OK {
+                                true -> SectionDecodeResult {
+                                        next_cursor: results.next_cursor,
+                                        state: state,
+                                        status: results.status
+                                    },
+                                false ->
+                                    match state.type_count >= out_types.length {
+                                        true -> SectionDecodeResult {
+                                                next_cursor: results.next_cursor,
+                                                state: state,
+                                                status: SEC_ERR_BUFFER_FULL
+                                            },
+                                        false -> {
+                                            out_types[state.type_count] = FuncTypeSpan {
+                                                param_start: param_start,
+                                                param_count: params.count,
+                                                result_start: result_start,
+                                                result_count: results.count
+                                            };
+                                            let next_state: ModuleSectionState = ModuleSectionState {
+                                                type_count: state.type_count + 1u64,
+                                                val_type_pool_len: results.pool_end,
+                                                imported_func_count: state.imported_func_count,
+                                                defined_func_count: state.defined_func_count,
+                                                table_count: state.table_count,
+                                                memory_count: state.memory_count,
+                                                global_count: state.global_count,
+                                                imported_global_count: state.imported_global_count,
+                                                data_segments_seen: state.data_segments_seen,
+                                                memory0_is_memory64: state.memory0_is_memory64
+                                            };
+                                            SectionDecodeResult {
+                                                next_cursor: results.next_cursor,
+                                                state: next_state,
+                                                status: SEC_OK
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
 machine decode_type_entries_loop(
     bytes: @[u8],
     cursor: u64,
@@ -504,136 +629,10 @@ machine decode_type_entries_loop(
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
-            transition cursor >= end {
-                true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_ERR_EOF },
-                _ -> {
-                    let tag: u8 = bytes[cursor];
-                    transition tag != 0x60u8 {
-                        true -> SectionDecodeResult {
-                                next_cursor: cursor + 1u64,
-                                state: state,
-                                status: SEC_ERR_BAD_FUNCTYPE_TAG
-                            },
-                        _ -> {
-                            let pc_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor + 1u64);
-                            transition pc_res.status != |leb|::CODEC_OK || pc_res.next_cursor > end {
-                                true -> SectionDecodeResult {
-                                        next_cursor: cursor + 1u64,
-                                        state: state,
-                                        status: SEC_ERR_BAD_LEB128
-                                    },
-                                _ -> {
-                                    let p_cnt: u64 = pc_res.value as u64;
-                                    transition p_cnt >(end - pc_res.next_cursor) {
-                                        true -> SectionDecodeResult {
-                                                next_cursor: pc_res.next_cursor,
-                                                state: state,
-                                                status: SEC_ERR_COUNT_EXCEEDS_REMAINING
-                                            },
-                                        _ -> {
-                                            let p_start: u64 = state.val_type_pool_len;
-                                            let p_loop: SectionDecodeResult = read_val_type_vec_loop(
-                                                bytes,
-                                                pc_res.next_cursor,
-                                                end,
-                                                p_cnt,
-                                                out_val_types,
-                                                p_start
-                                            );
-                                            transition p_loop.status != SEC_OK {
-                                                true -> SectionDecodeResult {
-                                                        next_cursor: p_loop.next_cursor,
-                                                        state: state,
-                                                        status: p_loop.status
-                                                    },
-                                                _ -> {
-                                                    let rc_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], p_loop.next_cursor);
-                                                    transition rc_res.status != |leb|::CODEC_OK || rc_res.next_cursor > end {
-                                                        true ->
-                                                            SectionDecodeResult {
-                                                                next_cursor: p_loop.next_cursor,
-                                                                state: state,
-                                                                status: SEC_ERR_BAD_LEB128
-                                                            },
-                                                        _ -> {
-                                                            let r_cnt: u64 = rc_res.value as u64;
-                                                            transition r_cnt >(end - rc_res.next_cursor) {
-                                                                true ->
-                                                                    SectionDecodeResult {
-                                                                        next_cursor: rc_res.next_cursor,
-                                                                        state: state,
-                                                                        status: SEC_ERR_COUNT_EXCEEDS_REMAINING
-                                                                    },
-                                                                _ -> {
-                                                                    let r_start: u64 = p_loop.state.val_type_pool_len;
-                                                                    let r_loop: SectionDecodeResult = read_val_type_vec_loop(
-                                                                        bytes,
-                                                                        rc_res.next_cursor,
-                                                                        end,
-                                                                        r_cnt,
-                                                                        out_val_types,
-                                                                        r_start
-                                                                    );
-                                                                    transition r_loop.status != SEC_OK {
-                                                                        true ->
-                                                                            SectionDecodeResult {
-                                                                                next_cursor: r_loop.next_cursor,
-                                                                                state: state,
-                                                                                status: r_loop.status
-                                                                            },
-                                                                        _ -> {
-                                                                            transition state.type_count >= out_types.length {
-                                                                                true ->
-                                                                                    SectionDecodeResult {
-                                                                                        next_cursor: r_loop.next_cursor,
-                                                                                        state: state,
-                                                                                        status: SEC_ERR_BUFFER_FULL
-                                                                                    },
-                                                                                _ -> {
-                                                                                    out_types[state.type_count] = FuncTypeSpan {
-                                                                                        param_start: p_start,
-                                                                                        param_count: p_cnt,
-                                                                                        result_start: r_start,
-                                                                                        result_count: r_cnt
-                                                                                    };
-                                                                                    let next_state: ModuleSectionState = ModuleSectionState {
-                                                                                        type_count: state.type_count + 1u64,
-                                                                                        val_type_pool_len: r_loop.state.val_type_pool_len,
-                                                                                        imported_func_count: state.imported_func_count,
-                                                                                        defined_func_count: state.defined_func_count,
-                                                                                        table_count: state.table_count,
-                                                                                        memory_count: state.memory_count,
-                                                                                        global_count: state.global_count,
-                                                                                        imported_global_count: state.imported_global_count,
-                                                                                        data_segments_seen: state.data_segments_seen,
-                                                                                        memory0_is_memory64: state.memory0_is_memory64
-                                                                                    };
-                                                                                    decode_type_entries_loop(
-                                                                                        bytes,
-                                                                                        r_loop.next_cursor,
-                                                                                        end,
-                                                                                        remaining - 1u64,
-                                                                                        next_state,
-                                                                                        out_types,
-                                                                                        out_val_types
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let entry: SectionDecodeResult = decode_single_type_entry(bytes, cursor, end, state, out_types, out_val_types);
+            match entry.status != SEC_OK {
+                true -> entry,
+                false -> decode_type_entries_loop(bytes, entry.next_cursor, end, remaining - 1u64, entry.state, out_types, out_val_types)
             }
         }
     }
@@ -681,6 +680,224 @@ public machine decode_type_section(
     }
 }
 
+machine decode_import_func_desc(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    state: ModuleSectionState,
+    out_imported_func_types: @mutable [u32]
+) -> SectionDecodeResult
+    requires end <= bytes.length && cursor <= end && state.imported_func_count <= out_imported_func_types.length
+    ensures result.next_cursor <= end && result.state.imported_func_count <= out_imported_func_types.length
+    ensures result.state.global_count == state.global_count {
+    let tid_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
+    match tid_res.status != |leb|::CODEC_OK || tid_res.next_cursor > end {
+        true -> SectionDecodeResult {
+                next_cursor: cursor,
+                state: state,
+                status: SEC_ERR_BAD_LEB128
+            },
+        false ->
+            match (tid_res.value as u64) >= state.type_count {
+                true -> SectionDecodeResult {
+                        next_cursor: tid_res.next_cursor,
+                        state: state,
+                        status: SEC_ERR_INDEX_OOB
+                    },
+                false ->
+                    match state.imported_func_count >= out_imported_func_types.length {
+                        true -> SectionDecodeResult {
+                                next_cursor: tid_res.next_cursor,
+                                state: state,
+                                status: SEC_ERR_BUFFER_FULL
+                            },
+                        false -> {
+                            out_imported_func_types[state.imported_func_count] = tid_res.value;
+                            let next_state: ModuleSectionState = ModuleSectionState {
+                                type_count: state.type_count,
+                                val_type_pool_len: state.val_type_pool_len,
+                                imported_func_count: state.imported_func_count + 1u64,
+                                defined_func_count: state.defined_func_count,
+                                table_count: state.table_count,
+                                memory_count: state.memory_count,
+                                global_count: state.global_count,
+                                imported_global_count: state.imported_global_count,
+                                data_segments_seen: state.data_segments_seen,
+                                memory0_is_memory64: state.memory0_is_memory64
+                            };
+                            SectionDecodeResult {
+                                next_cursor: tid_res.next_cursor,
+                                state: next_state,
+                                status: SEC_OK
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine decode_import_global_desc(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    state: ModuleSectionState,
+    out_globals: @mutable [DecodedGlobal]
+) -> SectionDecodeResult
+    requires end <= bytes.length && cursor <= end && state.global_count <= out_globals.length
+    ensures result.next_cursor <= end && result.state.global_count <= out_globals.length
+    ensures result.state.imported_func_count == state.imported_func_count {
+    let group: GlobalTypeDecoded = decode_global_type(bytes, cursor, end);
+    match group.status != SEC_OK {
+        true -> SectionDecodeResult {
+                next_cursor: group.next_cursor,
+                state: state,
+                status: group.status
+            },
+        false ->
+            match state.global_count >= out_globals.length {
+                true -> SectionDecodeResult {
+                        next_cursor: group.next_cursor,
+                        state: state,
+                        status: SEC_ERR_BUFFER_FULL
+                    },
+                false -> {
+                    out_globals[state.global_count] = DecodedGlobal { val_type: group.val_type, mutable_flag: group.mutable_flag };
+                    let next_state: ModuleSectionState = ModuleSectionState {
+                        type_count: state.type_count,
+                        val_type_pool_len: state.val_type_pool_len,
+                        imported_func_count: state.imported_func_count,
+                        defined_func_count: state.defined_func_count,
+                        table_count: state.table_count,
+                        memory_count: state.memory_count,
+                        global_count: state.global_count + 1u64,
+                        imported_global_count: clamped_inc(state.imported_global_count),
+                        data_segments_seen: state.data_segments_seen,
+                        memory0_is_memory64: state.memory0_is_memory64
+                    };
+                    SectionDecodeResult {
+                        next_cursor: group.next_cursor,
+                        state: next_state,
+                        status: SEC_OK
+                    }
+                }
+            }
+    }
+}
+
+machine decode_single_import_entry(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    state: ModuleSectionState,
+    out_imported_func_types: @mutable [u32],
+    out_globals: @mutable [DecodedGlobal]
+) -> SectionDecodeResult
+    requires end <= bytes.length && cursor <= end && state.imported_func_count <= out_imported_func_types.length && state.global_count <= out_globals.length
+    ensures result.next_cursor <= end && result.state.imported_func_count <= out_imported_func_types.length && result.state.global_count <= out_globals.length {
+    let mod_res: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(bytes[..end], cursor);
+    match mod_res.status != |leb|::CODEC_OK || mod_res.next_cursor > end {
+        true -> SectionDecodeResult {
+                next_cursor: cursor,
+                state: state,
+                status: SEC_ERR_BAD_LEB128
+            },
+        false -> {
+            let fld_res: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(bytes[..end], mod_res.next_cursor);
+            match fld_res.status != |leb|::CODEC_OK || fld_res.next_cursor > end {
+                true -> SectionDecodeResult {
+                        next_cursor: mod_res.next_cursor,
+                        state: state,
+                        status: SEC_ERR_BAD_LEB128
+                    },
+                false ->
+                    match fld_res.next_cursor >= end {
+                        true -> SectionDecodeResult {
+                                next_cursor: fld_res.next_cursor,
+                                state: state,
+                                status: SEC_ERR_EOF
+                            },
+                        false -> {
+                            let kind: u8 = bytes[fld_res.next_cursor];
+                            let desc_cursor: u64 = fld_res.next_cursor + 1u64;
+                            match kind {
+                                0u8 -> decode_import_func_desc(bytes, desc_cursor, end, state, out_imported_func_types),
+                                1u8 -> {
+                                    let tbl: TableTypeDecoded = decode_table_type(bytes, desc_cursor, end);
+                                    match tbl.status != SEC_OK {
+                                        true -> SectionDecodeResult {
+                                                next_cursor: tbl.limits.next_cursor,
+                                                state: state,
+                                                status: tbl.status
+                                            },
+                                        false -> {
+                                            let next_state: ModuleSectionState = ModuleSectionState {
+                                                type_count: state.type_count,
+                                                val_type_pool_len: state.val_type_pool_len,
+                                                imported_func_count: state.imported_func_count,
+                                                defined_func_count: state.defined_func_count,
+                                                table_count: clamped_inc(state.table_count),
+                                                memory_count: state.memory_count,
+                                                global_count: state.global_count,
+                                                imported_global_count: state.imported_global_count,
+                                                data_segments_seen: state.data_segments_seen,
+                                                memory0_is_memory64: state.memory0_is_memory64
+                                            };
+                                            SectionDecodeResult {
+                                                next_cursor: tbl.limits.next_cursor,
+                                                state: next_state,
+                                                status: SEC_OK
+                                            }
+                                        }
+                                    }
+                                },
+                                2u8 -> {
+                                    let limit: LimitsDecoded = decode_limits(bytes, desc_cursor, end, true);
+                                    match limit.status != SEC_OK {
+                                        true -> SectionDecodeResult {
+                                                next_cursor: limit.next_cursor,
+                                                state: state,
+                                                status: limit.status
+                                            },
+                                        false -> {
+                                            let is_mem64: bool8 = match
+                                            state.memory_count == 0u64 {
+                                                true -> limit.is_memory64, false -> state.memory0_is_memory64
+                                            }
+                                            ;
+                                            let next_state: ModuleSectionState = ModuleSectionState {
+                                                type_count: state.type_count,
+                                                val_type_pool_len: state.val_type_pool_len,
+                                                imported_func_count: state.imported_func_count,
+                                                defined_func_count: state.defined_func_count,
+                                                table_count: state.table_count,
+                                                memory_count: clamped_inc(state.memory_count),
+                                                global_count: state.global_count,
+                                                imported_global_count: state.imported_global_count,
+                                                data_segments_seen: state.data_segments_seen,
+                                                memory0_is_memory64: is_mem64
+                                            };
+                                            SectionDecodeResult {
+                                                next_cursor: limit.next_cursor,
+                                                state: next_state,
+                                                status: SEC_OK
+                                            }
+                                        }
+                                    }
+                                },
+                                3u8 -> decode_import_global_desc(bytes, desc_cursor, end, state, out_globals),
+                                _ -> SectionDecodeResult {
+                                        next_cursor: desc_cursor,
+                                        state: state,
+                                        status: SEC_ERR_BAD_IMPORT_KIND
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine decode_import_entries_loop(
     bytes: @[u8],
     cursor: u64,
@@ -696,211 +913,10 @@ machine decode_import_entries_loop(
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
-            let mod_res: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(bytes[..end], cursor);
-            transition mod_res.status != |leb|::CODEC_OK || mod_res.next_cursor > end {
-                true -> SectionDecodeResult {
-                        next_cursor: cursor,
-                        state: state,
-                        status: SEC_ERR_BAD_LEB128
-                    },
-                _ -> {
-                    let fld_res: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(bytes[..end], mod_res.next_cursor);
-                    transition fld_res.status != |leb|::CODEC_OK || fld_res.next_cursor > end {
-                        true -> SectionDecodeResult {
-                                next_cursor: mod_res.next_cursor,
-                                state: state,
-                                status: SEC_ERR_BAD_LEB128
-                            },
-                        _ -> {
-                            transition fld_res.next_cursor >= end {
-                                true -> SectionDecodeResult {
-                                        next_cursor: fld_res.next_cursor,
-                                        state: state,
-                                        status: SEC_ERR_EOF
-                                    },
-                                _ -> {
-                                    let kind: u8 = bytes[fld_res.next_cursor];
-                                    let pk: u64 = fld_res.next_cursor + 1u64;
-                                    match kind {
-                                        0u8 -> {
-                                            let tid_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], pk);
-                                            transition tid_res.status != |leb|::CODEC_OK || tid_res.next_cursor > end {
-                                                true -> SectionDecodeResult { next_cursor: pk, state: state, status: SEC_ERR_BAD_LEB128 },
-                                                _ -> {
-                                                    transition (tid_res.value as u64) >= state.type_count {
-                                                        true ->
-                                                            SectionDecodeResult {
-                                                                next_cursor: tid_res.next_cursor,
-                                                                state: state,
-                                                                status: SEC_ERR_INDEX_OOB
-                                                            },
-                                                        _ -> {
-                                                            transition state.imported_func_count >= out_imported_func_types.length {
-                                                                true ->
-                                                                    SectionDecodeResult {
-                                                                        next_cursor: tid_res.next_cursor,
-                                                                        state: state,
-                                                                        status: SEC_ERR_BUFFER_FULL
-                                                                    },
-                                                                _ -> {
-                                                                    out_imported_func_types[state.imported_func_count] = tid_res.value;
-                                                                    let ns: ModuleSectionState = ModuleSectionState {
-                                                                        type_count: state.type_count,
-                                                                        val_type_pool_len: state.val_type_pool_len,
-                                                                        imported_func_count: state.imported_func_count + 1u64,
-                                                                        defined_func_count: state.defined_func_count,
-                                                                        table_count: state.table_count,
-                                                                        memory_count: state.memory_count,
-                                                                        global_count: state.global_count,
-                                                                        imported_global_count: state.imported_global_count,
-                                                                        data_segments_seen: state.data_segments_seen,
-                                                                        memory0_is_memory64: state.memory0_is_memory64
-                                                                    };
-                                                                    decode_import_entries_loop(
-                                                                        bytes,
-                                                                        tid_res.next_cursor,
-                                                                        end,
-                                                                        remaining - 1u64,
-                                                                        ns,
-                                                                        out_imported_func_types,
-                                                                        out_globals
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        1u8 -> {
-                                            let tbl: TableTypeDecoded = decode_table_type(bytes, pk, end);
-                                            transition tbl.status != SEC_OK {
-                                                true -> SectionDecodeResult {
-                                                        next_cursor: tbl.limits.next_cursor,
-                                                        state: state,
-                                                        status: tbl.status
-                                                    },
-                                                _ -> {
-                                                    let ns: ModuleSectionState = ModuleSectionState {
-                                                        type_count: state.type_count,
-                                                        val_type_pool_len: state.val_type_pool_len,
-                                                        imported_func_count: state.imported_func_count,
-                                                        defined_func_count: state.defined_func_count,
-                                                        table_count: clamped_inc(state.table_count),
-                                                        memory_count: state.memory_count,
-                                                        global_count: state.global_count,
-                                                        imported_global_count: state.imported_global_count,
-                                                        data_segments_seen: state.data_segments_seen,
-                                                        memory0_is_memory64: state.memory0_is_memory64
-                                                    };
-                                                    decode_import_entries_loop(
-                                                        bytes,
-                                                        tbl.limits.next_cursor,
-                                                        end,
-                                                        remaining - 1u64,
-                                                        ns,
-                                                        out_imported_func_types,
-                                                        out_globals
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        2u8 -> {
-                                            let limit: LimitsDecoded = decode_limits(bytes, pk, end, true);
-                                            transition limit.status != SEC_OK {
-                                                true -> SectionDecodeResult {
-                                                        next_cursor: limit.next_cursor,
-                                                        state: state,
-                                                        status: limit.status
-                                                    },
-                                                _ -> {
-                                                    let m64: bool8 = match
-                                                    state.memory_count == 0u64 {
-                                                        true -> limit.is_memory64, false -> state.memory0_is_memory64
-                                                    }
-                                                    ;
-                                                    let ns: ModuleSectionState = ModuleSectionState {
-                                                        type_count: state.type_count,
-                                                        val_type_pool_len: state.val_type_pool_len,
-                                                        imported_func_count: state.imported_func_count,
-                                                        defined_func_count: state.defined_func_count,
-                                                        table_count: state.table_count,
-                                                        memory_count: clamped_inc(state.memory_count),
-                                                        global_count: state.global_count,
-                                                        imported_global_count: state.imported_global_count,
-                                                        data_segments_seen: state.data_segments_seen,
-                                                        memory0_is_memory64: m64
-                                                    };
-                                                    decode_import_entries_loop(
-                                                        bytes,
-                                                        limit.next_cursor,
-                                                        end,
-                                                        remaining - 1u64,
-                                                        ns,
-                                                        out_imported_func_types,
-                                                        out_globals
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        3u8 -> {
-                                            let group: GlobalTypeDecoded = decode_global_type(bytes, pk, end);
-                                            transition group.status != SEC_OK {
-                                                true -> SectionDecodeResult {
-                                                        next_cursor: group.next_cursor,
-                                                        state: state,
-                                                        status: group.status
-                                                    },
-                                                _ -> {
-                                                    transition state.global_count >= out_globals.length {
-                                                        true ->
-                                                            SectionDecodeResult {
-                                                                next_cursor: group.next_cursor,
-                                                                state: state,
-                                                                status: SEC_ERR_BUFFER_FULL
-                                                            },
-                                                        _ -> {
-                                                            out_globals[state.global_count] = DecodedGlobal {
-                                                                val_type: group.val_type,
-                                                                mutable_flag: group.mutable_flag
-                                                            };
-                                                            let ns: ModuleSectionState = ModuleSectionState {
-                                                                type_count: state.type_count,
-                                                                val_type_pool_len: state.val_type_pool_len,
-                                                                imported_func_count: state.imported_func_count,
-                                                                defined_func_count: state.defined_func_count,
-                                                                table_count: state.table_count,
-                                                                memory_count: state.memory_count,
-                                                                global_count: state.global_count + 1u64,
-                                                                imported_global_count: clamped_inc(state.imported_global_count),
-                                                                data_segments_seen: state.data_segments_seen,
-                                                                memory0_is_memory64: state.memory0_is_memory64
-                                                            };
-                                                            decode_import_entries_loop(
-                                                                bytes,
-                                                                group.next_cursor,
-                                                                end,
-                                                                remaining - 1u64,
-                                                                ns,
-                                                                out_imported_func_types,
-                                                                out_globals
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        _ -> SectionDecodeResult {
-                                                next_cursor: pk,
-                                                state: state,
-                                                status: SEC_ERR_BAD_IMPORT_KIND
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let entry: SectionDecodeResult = decode_single_import_entry(bytes, cursor, end, state, out_imported_func_types, out_globals);
+            match entry.status != SEC_OK {
+                true -> entry,
+                false -> decode_import_entries_loop(bytes, entry.next_cursor, end, remaining - 1u64, entry.state, out_imported_func_types, out_globals)
             }
         }
     }
@@ -1515,6 +1531,93 @@ machine export_name_is_duplicate_loop(
     }
 }
 
+machine decode_single_export_entry(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    state: ModuleSectionState,
+    seen: @mutable [ExportNameSpan],
+    seen_count: u64
+) -> SectionDecodeResult
+    requires end <= bytes.length && cursor <= end && seen_count <= seen.length
+    ensures result.next_cursor <= end {
+    let name_res: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(bytes[..end], cursor);
+    match name_res.status != |leb|::CODEC_OK || name_res.next_cursor > end || name_res.start_offset > bytes.length || name_res.byte_length >(bytes.length - name_res.start_offset) {
+        true -> SectionDecodeResult {
+                next_cursor: cursor,
+                state: state,
+                status: SEC_ERR_BAD_LEB128
+            },
+        false -> {
+            let handle: u64 = fnv1a_span_hash_loop(bytes, name_res.start_offset, 0u64, name_res.byte_length, 14695981039346656037u64);
+            let duplicate: bool8 = export_name_is_duplicate_loop(bytes, @seen[..], seen_count, 0u64, handle, name_res.start_offset, name_res.byte_length);
+            transition {
+                duplicate -> SectionDecodeResult {
+                        next_cursor: name_res.next_cursor,
+                        state: state,
+                        status: SEC_ERR_DUPLICATE_EXPORT
+                    },
+                seen_count >= seen.length -> SectionDecodeResult {
+                        next_cursor: name_res.next_cursor,
+                        state: state,
+                        status: SEC_ERR_BUFFER_FULL
+                    },
+                name_res.next_cursor >= end -> SectionDecodeResult {
+                        next_cursor: name_res.next_cursor,
+                        state: state,
+                        status: SEC_ERR_EOF
+                    },
+                _ -> {
+                    seen[seen_count] = ExportNameSpan {
+                        hash: handle,
+                        start_offset: name_res.start_offset,
+                        byte_length: name_res.byte_length
+                    };
+                    let kind_byte: u8 = bytes[name_res.next_cursor];
+                    let desc_cursor: u64 = name_res.next_cursor + 1u64;
+                    let idx_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], desc_cursor);
+                    match idx_res.status != |leb|::CODEC_OK || idx_res.next_cursor > end {
+                        true -> SectionDecodeResult {
+                                next_cursor: desc_cursor,
+                                state: state,
+                                status: SEC_ERR_BAD_LEB128
+                            },
+                        false ->
+                            match kind_byte > 3u8 {
+                                true -> SectionDecodeResult {
+                                        next_cursor: desc_cursor,
+                                        state: state,
+                                        status: SEC_ERR_BAD_EXPORT_KIND
+                                    },
+                                false -> {
+                                    let target_index: u64 = idx_res.value as u64;
+                                    let in_bounds: bool8 = match kind_byte {
+                                        0u8 -> target_index < clamped_total_funcs(state),
+                                        1u8 -> target_index < state.table_count,
+                                        2u8 -> target_index < state.memory_count,
+                                        _ -> target_index < state.global_count
+                                    };
+                                    match in_bounds {
+                                        true -> SectionDecodeResult {
+                                                next_cursor: idx_res.next_cursor,
+                                                state: state,
+                                                status: SEC_OK
+                                            },
+                                        false -> SectionDecodeResult {
+                                                next_cursor: idx_res.next_cursor,
+                                                state: state,
+                                                status: SEC_ERR_INDEX_OOB
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine decode_export_entries_loop(
     bytes: @[u8],
     cursor: u64,
@@ -1530,93 +1633,10 @@ machine decode_export_entries_loop(
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
-            let name_res: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(bytes[..end], cursor);
-            transition name_res.status != |leb|::CODEC_OK || name_res.next_cursor > end || name_res.start_offset > bytes.length || name_res.byte_length >(bytes.length - name_res.start_offset) {
-                true -> SectionDecodeResult {
-                        next_cursor: cursor,
-                        state: state,
-                        status: SEC_ERR_BAD_LEB128
-                    },
-                _ -> {
-                    let handle: u64 = fnv1a_span_hash_loop(bytes, name_res.start_offset, 0u64, name_res.byte_length, 14695981039346656037u64);
-                    let dup: bool8 = export_name_is_duplicate_loop(bytes, @seen[..], seen_count, 0u64, handle, name_res.start_offset, name_res.byte_length);
-                    transition dup {
-                        true -> SectionDecodeResult {
-                                next_cursor: name_res.next_cursor,
-                                state: state,
-                                status: SEC_ERR_DUPLICATE_EXPORT
-                            },
-                        _ -> {
-                            transition seen_count >= seen.length {
-                                true -> SectionDecodeResult {
-                                        next_cursor: name_res.next_cursor,
-                                        state: state,
-                                        status: SEC_ERR_BUFFER_FULL
-                                    },
-                                _ -> {
-                                    seen[seen_count] = ExportNameSpan {
-                                        hash: handle,
-                                        start_offset: name_res.start_offset,
-                                        byte_length: name_res.byte_length
-                                    };
-                                    transition name_res.next_cursor >= end {
-                                        true -> SectionDecodeResult {
-                                                next_cursor: name_res.next_cursor,
-                                                state: state,
-                                                status: SEC_ERR_EOF
-                                            },
-                                        _ -> {
-                                            let kind_b: u8 = bytes[name_res.next_cursor];
-                                            let pk: u64 = name_res.next_cursor + 1u64;
-                                            let idx_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], pk);
-                                            transition idx_res.status != |leb|::CODEC_OK || idx_res.next_cursor > end {
-                                                true -> SectionDecodeResult { next_cursor: pk, state: state, status: SEC_ERR_BAD_LEB128 },
-                                                _ -> {
-                                                    let idx64: u64 = idx_res.value as u64;
-                                                    let total_funcs: u64 = clamped_total_funcs(state);
-                                                    let valid_kind: bool8 = kind_b <= 3u8;
-                                                    transition !valid_kind {
-                                                        true -> SectionDecodeResult {
-                                                                next_cursor: pk,
-                                                                state: state,
-                                                                status: SEC_ERR_BAD_EXPORT_KIND
-                                                            },
-                                                        _ -> {
-                                                            let in_bounds: bool8 = match kind_b {
-                                                                0u8 -> idx64 < total_funcs,
-                                                                1u8 -> idx64 < state.table_count,
-                                                                2u8 -> idx64 < state.memory_count,
-                                                                _ -> idx64 < state.global_count
-                                                            };
-                                                            transition !in_bounds {
-                                                                true ->
-                                                                    SectionDecodeResult {
-                                                                        next_cursor: idx_res.next_cursor,
-                                                                        state: state,
-                                                                        status: SEC_ERR_INDEX_OOB
-                                                                    },
-                                                                _ ->
-                                                                    decode_export_entries_loop(
-                                                                        bytes,
-                                                                        idx_res.next_cursor,
-                                                                        end,
-                                                                        remaining - 1u64,
-                                                                        state,
-                                                                        seen,
-                                                                        seen_count + 1u64
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let entry: SectionDecodeResult = decode_single_export_entry(bytes, cursor, end, state, seen, seen_count);
+            match entry.status != SEC_OK || seen_count >= seen.length {
+                true -> entry,
+                false -> decode_export_entries_loop(bytes, entry.next_cursor, end, remaining - 1u64, state, seen, seen_count + 1u64)
             }
         }
     }
@@ -1643,6 +1663,41 @@ public machine decode_export_section(
     }
 }
 
+machine check_start_func_signature(
+    state: ModuleSectionState,
+    types: @[FuncTypeSpan],
+    imported_func_types: @[u32],
+    defined_func_types: @[u32],
+    func_index: u64
+) -> u8 {
+    let is_imported: bool8 = func_index < state.imported_func_count;
+    let defined_index: u64 = match is_imported {
+        true -> 0u64,
+        false -> func_index - state.imported_func_count
+    };
+    transition {
+        func_index >= clamped_total_funcs(state) -> SEC_ERR_INDEX_OOB,
+        is_imported && func_index >= imported_func_types.length -> SEC_ERR_INDEX_OOB,
+        !is_imported && defined_index >= defined_func_types.length -> SEC_ERR_INDEX_OOB,
+        _ -> {
+            let type_index: u64 = match is_imported {
+                true -> imported_func_types[func_index] as u64,
+                false -> defined_func_types[defined_index] as u64
+            };
+            match type_index >= state.type_count || type_index >= types.length {
+                true -> SEC_ERR_INDEX_OOB,
+                false -> {
+                    let func_type: FuncTypeSpan = types[type_index];
+                    match func_type.param_count != 0u64 || func_type.result_count != 0u64 {
+                        true -> SEC_ERR_BAD_START_SIG,
+                        false -> SEC_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
 // 1:1 port of `validator.rs::decode_start_section`.
 public machine decode_start_section(
     bytes: @[u8],
@@ -1656,72 +1711,18 @@ public machine decode_start_section(
     requires end <= bytes.length && cursor <= end
     ensures result.next_cursor <= end {
     let outcome: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
-    transition outcome.status != |leb|::CODEC_OK || outcome.next_cursor > end {
+    match outcome.status != |leb|::CODEC_OK || outcome.next_cursor > end {
         true -> SectionDecodeResult {
                 next_cursor: cursor,
                 state: state,
                 status: SEC_ERR_BAD_LEB128
             },
-        _ -> {
-            let fidx: u64 = outcome.value as u64;
-            let total_funcs: u64 = clamped_total_funcs(state);
-            transition fidx >= total_funcs {
-                true -> SectionDecodeResult {
-                        next_cursor: outcome.next_cursor,
-                        state: state,
-                        status: SEC_ERR_INDEX_OOB
-                    },
-                _ -> {
-                    let is_imp: bool8 = fidx < state.imported_func_count;
-                    transition is_imp && fidx >= imported_func_types.length {
-                        true -> SectionDecodeResult {
-                                next_cursor: outcome.next_cursor,
-                                state: state,
-                                status: SEC_ERR_INDEX_OOB
-                            },
-                        _ -> {
-                            let def_idx: u64 = match is_imp {
-                                true -> 0u64,
-                                false -> fidx - state.imported_func_count
-                            };
-                            transition !is_imp && def_idx >= defined_func_types.length {
-                                true -> SectionDecodeResult {
-                                        next_cursor: outcome.next_cursor,
-                                        state: state,
-                                        status: SEC_ERR_INDEX_OOB
-                                    },
-                                _ -> {
-                                    let tidx: u64 = match is_imp {
-                                        true -> imported_func_types[fidx] as u64,
-                                        false -> defined_func_types[def_idx] as u64
-                                    };
-                                    transition tidx >= state.type_count || tidx >= types.length {
-                                        true -> SectionDecodeResult {
-                                                next_cursor: outcome.next_cursor,
-                                                state: state,
-                                                status: SEC_ERR_INDEX_OOB
-                                            },
-                                        _ -> {
-                                            let ft: FuncTypeSpan = types[tidx];
-                                            transition ft.param_count != 0u64 || ft.result_count != 0u64 {
-                                                true -> SectionDecodeResult {
-                                                        next_cursor: outcome.next_cursor,
-                                                        state: state,
-                                                        status: SEC_ERR_BAD_START_SIG
-                                                    },
-                                                _ -> SectionDecodeResult {
-                                                        next_cursor: outcome.next_cursor,
-                                                        state: state,
-                                                        status: SEC_OK
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        false -> {
+            let status: u8 = check_start_func_signature(state, types, imported_func_types, defined_func_types, outcome.value as u64);
+            SectionDecodeResult {
+                next_cursor: outcome.next_cursor,
+                state: state,
+                status: status
             }
         }
     }
@@ -1763,6 +1764,116 @@ machine validate_elem_func_indices_loop(
     }
 }
 
+machine decode_elem_func_vec(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    total_funcs: u64,
+    state: ModuleSectionState
+) -> SectionDecodeResult
+    requires end <= bytes.length && cursor <= end
+    ensures result.next_cursor <= end {
+    let count_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
+    match count_res.status != |leb|::CODEC_OK || count_res.next_cursor > end {
+        true -> SectionDecodeResult {
+                next_cursor: cursor,
+                state: state,
+                status: SEC_ERR_BAD_LEB128
+            },
+        false -> {
+            let count: u64 = count_res.value as u64;
+            match count >(end - count_res.next_cursor) {
+                true -> SectionDecodeResult {
+                        next_cursor: count_res.next_cursor,
+                        state: state,
+                        status: SEC_ERR_COUNT_EXCEEDS_REMAINING
+                    },
+                false -> validate_elem_func_indices_loop(bytes, count_res.next_cursor, end, count, total_funcs, state)
+            }
+        }
+    }
+}
+
+machine decode_active_element_table_prefix(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    has_explicit_table_and_elemkind: bool8,
+    state: ModuleSectionState
+) -> SectionDecodeResult
+    requires end <= bytes.length && cursor <= end
+    ensures result.next_cursor <= end {
+    match has_explicit_table_and_elemkind {
+        false ->
+            match state.table_count == 0u64 {
+                true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_ERR_INDEX_OOB },
+                false -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK }
+            },
+        true -> {
+            let table_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
+            match table_res.status != |leb|::CODEC_OK || table_res.next_cursor > end {
+                true -> SectionDecodeResult {
+                        next_cursor: cursor,
+                        state: state,
+                        status: SEC_ERR_BAD_LEB128
+                    },
+                false ->
+                    match (table_res.value as u64) >= state.table_count {
+                        true -> SectionDecodeResult {
+                                next_cursor: table_res.next_cursor,
+                                state: state,
+                                status: SEC_ERR_INDEX_OOB
+                            },
+                        false -> SectionDecodeResult {
+                                next_cursor: table_res.next_cursor,
+                                state: state,
+                                status: SEC_OK
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine decode_active_element_entry(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    has_explicit_table_and_elemkind: bool8,
+    state: ModuleSectionState,
+    globals: @[DecodedGlobal]
+) -> SectionDecodeResult
+    requires end <= bytes.length && cursor <= end
+    ensures result.next_cursor <= end {
+    let total_funcs: u64 = clamped_total_funcs(state);
+    let expr_start: SectionDecodeResult = decode_active_element_table_prefix(bytes, cursor, end, has_explicit_table_and_elemkind, state);
+    match expr_start.status != SEC_OK {
+        true -> expr_start,
+        false -> {
+            let off_res: SectionDecodeResult = validate_const_expr(bytes, expr_start.next_cursor, end, VALTYPE_I32, globals, state.global_count, total_funcs);
+            transition {
+                off_res.status != SEC_OK -> SectionDecodeResult {
+                        next_cursor: off_res.next_cursor,
+                        state: state,
+                        status: off_res.status
+                    },
+                !has_explicit_table_and_elemkind -> decode_elem_func_vec(bytes, off_res.next_cursor, end, total_funcs, state),
+                off_res.next_cursor >= end -> SectionDecodeResult {
+                        next_cursor: off_res.next_cursor,
+                        state: state,
+                        status: SEC_ERR_EOF
+                    },
+                bytes[off_res.next_cursor] != 0u8 -> SectionDecodeResult {
+                        next_cursor: off_res.next_cursor + 1u64,
+                        state: state,
+                        status: SEC_ERR_BAD_ELEMKIND
+                    },
+                _ -> decode_elem_func_vec(bytes, off_res.next_cursor + 1u64, end, total_funcs, state)
+            }
+        }
+    }
+}
+
 machine decode_element_entries_loop(
     bytes: @[u8],
     cursor: u64,
@@ -1777,195 +1888,26 @@ machine decode_element_entries_loop(
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
-            let fl_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
-            transition fl_res.status != |leb|::CODEC_OK || fl_res.next_cursor > end {
+            let flags_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
+            match flags_res.status != |leb|::CODEC_OK || flags_res.next_cursor > end {
                 true -> SectionDecodeResult {
                         next_cursor: cursor,
                         state: state,
                         status: SEC_ERR_BAD_LEB128
                     },
-                _ -> {
-                    let total_funcs: u64 = clamped_total_funcs(state);
-                    match fl_res.value {
-                        0u32 -> {
-                            transition state.table_count == 0u64 {
-                                true -> SectionDecodeResult {
-                                        next_cursor: fl_res.next_cursor,
-                                        state: state,
-                                        status: SEC_ERR_INDEX_OOB
-                                    },
-                                _ -> {
-                                    let off_res: SectionDecodeResult = validate_const_expr(
-                                        bytes,
-                                        fl_res.next_cursor,
-                                        end,
-                                        VALTYPE_I32,
-                                        globals,
-                                        state.global_count,
-                                        total_funcs
-                                    );
-                                    transition off_res.status != SEC_OK {
-                                        true -> SectionDecodeResult {
-                                                next_cursor: off_res.next_cursor,
-                                                state: state,
-                                                status: off_res.status
-                                            },
-                                        _ -> {
-                                            let n_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], off_res.next_cursor);
-                                            transition n_res.status != |leb|::CODEC_OK || n_res.next_cursor > end {
-                                                true -> SectionDecodeResult {
-                                                        next_cursor: off_res.next_cursor,
-                                                        state: state,
-                                                        status: SEC_ERR_BAD_LEB128
-                                                    },
-                                                _ -> {
-                                                    let count: u64 = n_res.value as u64;
-                                                    transition count >(end - n_res.next_cursor) {
-                                                        true ->
-                                                            SectionDecodeResult {
-                                                                next_cursor: n_res.next_cursor,
-                                                                state: state,
-                                                                status: SEC_ERR_COUNT_EXCEEDS_REMAINING
-                                                            },
-                                                        _ -> {
-                                                            let fn_res: SectionDecodeResult = validate_elem_func_indices_loop(
-                                                                bytes,
-                                                                n_res.next_cursor,
-                                                                end,
-                                                                count,
-                                                                total_funcs,
-                                                                state
-                                                            );
-                                                            transition fn_res.status != SEC_OK {
-                                                                true -> fn_res,
-                                                                _ ->
-                                                                    decode_element_entries_loop(
-                                                                        bytes,
-                                                                        fn_res.next_cursor,
-                                                                        end,
-                                                                        remaining - 1u64,
-                                                                        state,
-                                                                        globals
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        2u32 -> {
-                            let tid_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], fl_res.next_cursor);
-                            transition tid_res.status != |leb|::CODEC_OK || tid_res.next_cursor > end {
-                                true -> SectionDecodeResult {
-                                        next_cursor: fl_res.next_cursor,
-                                        state: state,
-                                        status: SEC_ERR_BAD_LEB128
-                                    },
-                                _ -> {
-                                    transition (tid_res.value as u64) >= state.table_count {
-                                        true -> SectionDecodeResult {
-                                                next_cursor: tid_res.next_cursor,
-                                                state: state,
-                                                status: SEC_ERR_INDEX_OOB
-                                            },
-                                        _ -> {
-                                            let off_res: SectionDecodeResult = validate_const_expr(
-                                                bytes,
-                                                tid_res.next_cursor,
-                                                end,
-                                                VALTYPE_I32,
-                                                globals,
-                                                state.global_count,
-                                                total_funcs
-                                            );
-                                            transition off_res.status != SEC_OK {
-                                                true -> SectionDecodeResult {
-                                                        next_cursor: off_res.next_cursor,
-                                                        state: state,
-                                                        status: off_res.status
-                                                    },
-                                                _ -> {
-                                                    transition off_res.next_cursor >= end {
-                                                        true -> SectionDecodeResult {
-                                                                next_cursor: off_res.next_cursor,
-                                                                state: state,
-                                                                status: SEC_ERR_EOF
-                                                            },
-                                                        _ -> {
-                                                            let elemkind: u8 = bytes[off_res.next_cursor];
-                                                            transition elemkind != 0u8 {
-                                                                true ->
-                                                                    SectionDecodeResult {
-                                                                        next_cursor: off_res.next_cursor + 1u64,
-                                                                        state: state,
-                                                                        status: SEC_ERR_BAD_ELEMKIND
-                                                                    },
-                                                                _ -> {
-                                                                    let n_res: |leb|::DecodeU32Result = |leb|::decode_u32(
-                                                                        bytes[..end],
-                                                                        off_res.next_cursor + 1u64
-                                                                    );
-                                                                    transition n_res.status != |leb|::CODEC_OK || n_res.next_cursor > end {
-                                                                        true ->
-                                                                            SectionDecodeResult {
-                                                                                next_cursor: off_res.next_cursor + 1u64,
-                                                                                state: state,
-                                                                                status: SEC_ERR_BAD_LEB128
-                                                                            },
-                                                                        _ -> {
-                                                                            let total_count: u64 = n_res.value as u64;
-                                                                            transition total_count >(end - n_res.next_cursor) {
-                                                                                true ->
-                                                                                    SectionDecodeResult {
-                                                                                        next_cursor: n_res.next_cursor,
-                                                                                        state: state,
-                                                                                        status: SEC_ERR_COUNT_EXCEEDS_REMAINING
-                                                                                    },
-                                                                                _ -> {
-                                                                                    let fn_res: SectionDecodeResult = validate_elem_func_indices_loop(
-                                                                                        bytes,
-                                                                                        n_res.next_cursor,
-                                                                                        end,
-                                                                                        total_count,
-                                                                                        total_funcs,
-                                                                                        state
-                                                                                    );
-                                                                                    transition fn_res.status != SEC_OK {
-                                                                                        true -> fn_res,
-                                                                                        _ ->
-                                                                                            decode_element_entries_loop(
-                                                                                                bytes,
-                                                                                                fn_res.next_cursor,
-                                                                                                end,
-                                                                                                remaining - 1u64,
-                                                                                                state,
-                                                                                                globals
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
+                false -> {
+                    let entry: SectionDecodeResult = match flags_res.value {
+                        0u32 -> decode_active_element_entry(bytes, flags_res.next_cursor, end, false, state, globals),
+                        2u32 -> decode_active_element_entry(bytes, flags_res.next_cursor, end, true, state, globals),
                         _ -> SectionDecodeResult {
-                                next_cursor: fl_res.next_cursor,
+                                next_cursor: flags_res.next_cursor,
                                 state: state,
                                 status: SEC_ERR_BAD_ELEM_FLAGS
                             }
+                    };
+                    match entry.status != SEC_OK {
+                        true -> entry,
+                        false -> decode_element_entries_loop(bytes, entry.next_cursor, end, remaining - 1u64, state, globals)
                     }
                 }
             }
@@ -2029,6 +1971,96 @@ machine skip_data_payload(
     }
 }
 
+machine decode_active_data_entry(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    addr_type: u8,
+    state: ModuleSectionState,
+    globals: @[DecodedGlobal]
+) -> SectionDecodeResult
+    requires end <= bytes.length && cursor <= end
+    ensures result.next_cursor <= end {
+    let off_res: SectionDecodeResult = validate_const_expr(bytes, cursor, end, addr_type, globals, state.global_count, clamped_total_funcs(state));
+    match off_res.status != SEC_OK {
+        true -> SectionDecodeResult {
+                next_cursor: off_res.next_cursor,
+                state: state,
+                status: off_res.status
+            },
+        false -> skip_data_payload(bytes, off_res.next_cursor, end, state)
+    }
+}
+
+machine decode_single_data_entry(
+    bytes: @[u8],
+    cursor: u64,
+    end: u64,
+    state: ModuleSectionState,
+    expect_memory64: bool8,
+    globals: @[DecodedGlobal]
+) -> SectionDecodeResult
+    requires end <= bytes.length && cursor <= end
+    ensures result.next_cursor <= end {
+    let mode_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
+    match mode_res.status != |leb|::CODEC_OK || mode_res.next_cursor > end {
+        true -> SectionDecodeResult {
+                next_cursor: cursor,
+                state: state,
+                status: SEC_ERR_BAD_LEB128
+            },
+        false -> {
+            let addr_type: u8 = match expect_memory64 {
+                true -> VALTYPE_I64,
+                false -> VALTYPE_I32
+            };
+            match mode_res.value {
+                0u32 ->
+                    match state.memory_count == 0u64 {
+                        true -> SectionDecodeResult {
+                                next_cursor: mode_res.next_cursor,
+                                state: state,
+                                status: SEC_ERR_INDEX_OOB
+                            },
+                        false -> decode_active_data_entry(bytes, mode_res.next_cursor, end, addr_type, state, globals)
+                    },
+                1u32 -> skip_data_payload(bytes, mode_res.next_cursor, end, state),
+                2u32 -> {
+                    let mem_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], mode_res.next_cursor);
+                    match mem_res.status != |leb|::CODEC_OK || mem_res.next_cursor > end {
+                        true -> SectionDecodeResult {
+                                next_cursor: mode_res.next_cursor,
+                                state: state,
+                                status: SEC_ERR_BAD_LEB128
+                            },
+                        false ->
+                            match (mem_res.value as u64) >= state.memory_count {
+                                true -> SectionDecodeResult {
+                                        next_cursor: mem_res.next_cursor,
+                                        state: state,
+                                        status: SEC_ERR_INDEX_OOB
+                                    },
+                                false -> {
+                                    let mem_addr_type: u8 = match
+                                    state.memory0_is_memory64 {
+                                        true -> VALTYPE_I64, false -> VALTYPE_I32
+                                    }
+                                    ;
+                                    decode_active_data_entry(bytes, mem_res.next_cursor, end, mem_addr_type, state, globals)
+                                }
+                            }
+                    }
+                },
+                _ -> SectionDecodeResult {
+                        next_cursor: mode_res.next_cursor,
+                        state: state,
+                        status: SEC_ERR_BAD_DATA_MODE
+                    }
+            }
+        }
+    }
+}
+
 machine decode_data_entries_loop(
     bytes: @[u8],
     cursor: u64,
@@ -2044,135 +2076,10 @@ machine decode_data_entries_loop(
     transition remaining == 0u64 {
         true -> SectionDecodeResult { next_cursor: cursor, state: state, status: SEC_OK },
         _ -> {
-            let mode_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], cursor);
-            transition mode_res.status != |leb|::CODEC_OK || mode_res.next_cursor > end {
-                true -> SectionDecodeResult {
-                        next_cursor: cursor,
-                        state: state,
-                        status: SEC_ERR_BAD_LEB128
-                    },
-                _ -> {
-                    let addr_ty: u8 = match expect_memory64 {
-                        true -> VALTYPE_I64,
-                        false -> VALTYPE_I32
-                    };
-                    let total_funcs: u64 = clamped_total_funcs(state);
-                    match mode_res.value {
-                        0u32 -> {
-                            transition state.memory_count == 0u64 {
-                                true -> SectionDecodeResult {
-                                        next_cursor: mode_res.next_cursor,
-                                        state: state,
-                                        status: SEC_ERR_INDEX_OOB
-                                    },
-                                _ -> {
-                                    let off_res: SectionDecodeResult = validate_const_expr(
-                                        bytes,
-                                        mode_res.next_cursor,
-                                        end,
-                                        addr_ty,
-                                        globals,
-                                        state.global_count,
-                                        total_funcs
-                                    );
-                                    transition off_res.status != SEC_OK {
-                                        true -> SectionDecodeResult {
-                                                next_cursor: off_res.next_cursor,
-                                                state: state,
-                                                status: off_res.status
-                                            },
-                                        _ -> {
-                                            let skip_res: SectionDecodeResult = skip_data_payload(bytes, off_res.next_cursor, end, state);
-                                            transition skip_res.status != SEC_OK {
-                                                true -> skip_res,
-                                                _ ->
-                                                    decode_data_entries_loop(
-                                                        bytes,
-                                                        skip_res.next_cursor,
-                                                        end,
-                                                        remaining - 1u64,
-                                                        state,
-                                                        expect_memory64,
-                                                        globals
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        1u32 -> {
-                            let skip_res: SectionDecodeResult = skip_data_payload(bytes, mode_res.next_cursor, end, state);
-                            transition skip_res.status != SEC_OK {
-                                true -> skip_res,
-                                _ -> decode_data_entries_loop(bytes, skip_res.next_cursor, end, remaining - 1u64, state, expect_memory64, globals)
-                            }
-                        },
-                        2u32 -> {
-                            let mid_res: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], mode_res.next_cursor);
-                            transition mid_res.status != |leb|::CODEC_OK || mid_res.next_cursor > end {
-                                true -> SectionDecodeResult {
-                                        next_cursor: mode_res.next_cursor,
-                                        state: state,
-                                        status: SEC_ERR_BAD_LEB128
-                                    },
-                                _ -> {
-                                    transition (mid_res.value as u64) >= state.memory_count {
-                                        true -> SectionDecodeResult {
-                                                next_cursor: mid_res.next_cursor,
-                                                state: state,
-                                                status: SEC_ERR_INDEX_OOB
-                                            },
-                                        _ -> {
-                                            let mem_addr: u8 = match
-                                            state.memory0_is_memory64 {
-                                                true -> VALTYPE_I64, false -> VALTYPE_I32
-                                            }
-                                            ;
-                                            let off_res: SectionDecodeResult = validate_const_expr(
-                                                bytes,
-                                                mid_res.next_cursor,
-                                                end,
-                                                mem_addr,
-                                                globals,
-                                                state.global_count,
-                                                total_funcs
-                                            );
-                                            transition off_res.status != SEC_OK {
-                                                true -> SectionDecodeResult {
-                                                        next_cursor: off_res.next_cursor,
-                                                        state: state,
-                                                        status: off_res.status
-                                                    },
-                                                _ -> {
-                                                    let skip_res: SectionDecodeResult = skip_data_payload(bytes, off_res.next_cursor, end, state);
-                                                    transition skip_res.status != SEC_OK {
-                                                        true -> skip_res,
-                                                        _ ->
-                                                            decode_data_entries_loop(
-                                                                bytes,
-                                                                skip_res.next_cursor,
-                                                                end,
-                                                                remaining - 1u64,
-                                                                state,
-                                                                expect_memory64,
-                                                                globals
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        _ -> SectionDecodeResult {
-                                next_cursor: mode_res.next_cursor,
-                                state: state,
-                                status: SEC_ERR_BAD_DATA_MODE
-                            }
-                    }
-                }
+            let entry: SectionDecodeResult = decode_single_data_entry(bytes, cursor, end, state, expect_memory64, globals);
+            match entry.status != SEC_OK {
+                true -> entry,
+                false -> decode_data_entries_loop(bytes, entry.next_cursor, end, remaining - 1u64, state, expect_memory64, globals)
             }
         }
     }
