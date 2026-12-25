@@ -736,8 +736,17 @@ impl<'input> SideTableTyper<'input> {
                 }
                 return Some(self.typed.type_pool.intern_data(symbol.raw()));
             }
-            if self.type_argument_depth > 0
-                && argument.application.is_none()
+            if argument.application.is_none()
+                && let Some(symbol) = self
+                    .resolved
+                    .static_argument_symbol(self.dense_index, argument)
+                && let Some((variant_owner, _)) = self.resolved.variant_owner(symbol)
+            {
+                // Keep static variant arguments in their positional slot so
+                // sibling type arguments do not shift into const-only bindings.
+                return Some(self.typed.type_pool.intern_data(variant_owner.raw()));
+            }
+            if argument.application.is_none()
                 && let Some(symbol) = self
                     .resolved
                     .static_argument_symbol(self.dense_index, argument)
@@ -747,7 +756,13 @@ impl<'input> SideTableTyper<'input> {
                     .copied()
                     .unwrap_or(false)
             {
-                return Some(self.typed.type_pool.intern_data(symbol.raw()));
+                if self.type_argument_depth > 0 {
+                    return Some(self.typed.type_pool.intern_data(symbol.raw()));
+                }
+                return Some(
+                    self.symbol_type(symbol)
+                        .unwrap_or_else(|| self.typed.type_pool.intern_data(symbol.raw())),
+                );
             }
             let selected_machine = self
                 .resolved
