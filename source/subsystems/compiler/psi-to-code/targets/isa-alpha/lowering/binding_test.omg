@@ -414,7 +414,7 @@ public machine test_alpha_operand_description_and_staging_elision()
         @mutable read_bound[..]
     ).status == |ab|::BIND_ERR_MISSING_HOME);
 
-    // AlphaConsoleReadByte / WriteByte tape emission (positive + negative out-of-range reg) and CoreResident refusal.
+    // AlphaConsoleReadByte / WriteByte tape emission (positive + negative out-of-range reg) and CoreResident selection.
     mutable console_tape: |tape|::Tape;
     console_tape.writing = true;
     mutable console_out: [u8; 8];
@@ -424,9 +424,10 @@ public machine test_alpha_operand_description_and_staging_elision()
         && console_out[3u64] == 17u8);
     require_true(!|iae|::alpha_emit_console_read_byte(@mutable console_tape, @mutable console_out[..], 32u8));
     require_true(!|iae|::alpha_emit_console_write_byte(@mutable console_tape, @mutable console_out[..], 32u8));
-    require_true(!|iae|::alpha_select_core_resident_operation(0u8));
-    require_true(!|iae|::alpha_select_core_resident_operation(1u8));
-    require_true(!|iae|::alpha_select_core_resident_operation(2u8));
+    require_true(|iae|::alpha_select_core_resident_operation(0u8));
+    require_true(|iae|::alpha_select_core_resident_operation(1u8));
+    require_true(|iae|::alpha_select_core_resident_operation(2u8));
+    require_true(!|iae|::alpha_select_core_resident_operation(3u8));
     require_true(!|iae|::alpha_select_core_resident_operation(99u8));
 }
 

@@ -2716,15 +2716,16 @@ public machine emit_alpha_console_write_byte(
     }
 }
 
-// Mirrors `isa-alpha/selection/operations.rs:716-718`: Alpha bootstrap ISA does
-// not yet select `core::memory::resident` operations (fails closed).
+// Mirrors `isa-alpha/selection/dispatch/operations.rs`: Alpha selects all three
+// `core::memory::resident` operations (`Store`, `Load`, `Project`) and refuses
+// unknown kinds fail-closed.
 public machine select_alpha_core_resident_operation(
     op_kind: u8
 ) -> bool8 {
     transition {
-        op_kind == ALPHA_CORE_RESIDENT_STORE -> false,
-        op_kind == ALPHA_CORE_RESIDENT_LOAD -> false,
-        op_kind == ALPHA_CORE_RESIDENT_PROJECT -> false,
+        op_kind == ALPHA_CORE_RESIDENT_STORE -> true,
+        op_kind == ALPHA_CORE_RESIDENT_LOAD -> true,
+        op_kind == ALPHA_CORE_RESIDENT_PROJECT -> true,
         _ -> false
     }
 }
