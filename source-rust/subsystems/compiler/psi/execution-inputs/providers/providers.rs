@@ -181,7 +181,7 @@ impl AdmittedProviderSelections {
             .folded_constants
             .dependencies
             .iter()
-            .filter(|dependency| dependency.target == target)
+            .filter(|dependency| dependency.target.as_ref() == target)
         {
             let Some(association) = &dependency.candidate else {
                 continue;

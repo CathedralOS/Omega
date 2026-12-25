@@ -76,7 +76,7 @@ pub struct ScalarPredicateNode(
 pub struct ScalarPredicateCondition {
     pub subject: ScalarConditionSubject,
     pub role: ScalarConditionRole,
-    pub description: String,
+    pub description: std::sync::Arc<str>,
     nodes: Arena<ScalarPredicateNode>,
     root: Handle<ScalarPredicateNode>,
 }
@@ -86,7 +86,7 @@ impl Default for ScalarPredicateCondition {
         Self {
             subject: ScalarConditionSubject::Module,
             role: ScalarConditionRole::Prerequisite,
-            description: String::new(),
+            description: std::sync::Arc::from(""),
             nodes: Arena::new(),
             root: Handle::invalid(),
         }
@@ -97,7 +97,7 @@ impl ScalarPredicateCondition {
     fn new(
         subject: ScalarConditionSubject,
         role: ScalarConditionRole,
-        description: String,
+        description: std::sync::Arc<str>,
         nodes: Arena<ScalarPredicateNode>,
         root: Handle<ScalarPredicateNode>,
     ) -> Result<Self, &'static str> {
@@ -229,7 +229,7 @@ impl ScalarConditions {
         &mut self,
         subject: ScalarConditionSubject,
         role: ScalarConditionRole,
-        description: String,
+        description: std::sync::Arc<str>,
         nodes: Arena<ScalarPredicateNode>,
         root: Handle<ScalarPredicateNode>,
     ) -> Result<(), &'static str> {
@@ -381,7 +381,7 @@ impl ScalarApplications {
                 subject.ok_or("layout call requirement has no exact caller declaration")?,
             ),
             ScalarConditionRole::Prerequisite,
-            description(),
+            description().into(),
             builder.nodes,
             root,
         )

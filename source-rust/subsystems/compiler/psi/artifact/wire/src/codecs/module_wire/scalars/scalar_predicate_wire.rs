@@ -118,7 +118,7 @@ pub(crate) fn decode(
     for _ in 0..predicate_count {
         let subject = Subject::read(reader)?;
         let role = Role::read(reader)?;
-        let description = reader.string("scalar predicate description")?;
+        let description = reader.arc_str("scalar predicate description")?;
         let node_count = usize::try_from(reader.count()?).map_err(|_| CodecError::UnexpectedEnd)?;
         if node_count > reader.remaining() {
             return Err(CodecError::UnexpectedEnd);

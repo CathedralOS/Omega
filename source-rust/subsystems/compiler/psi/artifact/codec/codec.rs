@@ -1478,7 +1478,7 @@ mod tests {
         // Rebinding onto a different module identity must match fresh eager encoding
         // whether or not `prior`'s wire bytes were already materialized.
         let mut changed = received.semantic_module().clone();
-        changed.scalars.folded_constants.target = Some("linux_x86_64".to_owned());
+        changed.scalars.folded_constants.target = Some("linux_x86_64".into());
         let changed_closed = ClosedTerminalModule::new(changed).unwrap();
         let changed_record = optimization_record(&changed_closed);
         let changed_evidence = evidence

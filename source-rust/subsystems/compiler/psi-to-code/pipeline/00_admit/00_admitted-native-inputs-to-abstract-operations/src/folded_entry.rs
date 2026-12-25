@@ -277,6 +277,7 @@ fn folded_dependencies_for_rows(
     rows: Vec<SelectedCheckedInvocationRow<'_, '_>>,
     reached: &[semantic_vocabulary::BoundaryMachineId],
 ) -> Result<terminal_psi::FoldedConstantClosure, String> {
+    let target_arc: std::sync::Arc<str> = std::sync::Arc::from(target);
     let mut dependencies = Vec::new();
     for row in rows {
         if row.plan.target.is_empty() {
@@ -295,7 +296,7 @@ fn folded_dependencies_for_rows(
                 let plan =
                     *plan_digest.get_or_insert_with(|| *row.plan.identity_digest().as_bytes());
                 dependencies.push(terminal_psi::FoldedConstantDependency {
-                    target: target.to_owned(),
+                    target: std::sync::Arc::clone(&target_arc),
                     requirement: candidate.source_requirement_identity,
                     plan,
                     candidate: Some(terminal_psi::FoldedConstantCandidate {
@@ -313,7 +314,7 @@ fn folded_dependencies_for_rows(
         }
         dependencies.dedup();
     }
-    let target = (!dependencies.is_empty()).then(|| target.to_owned());
+    let target = (!dependencies.is_empty()).then_some(target_arc);
     let closure = terminal_psi::FoldedConstantClosure {
         target,
         dependencies,
