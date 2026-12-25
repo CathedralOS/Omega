@@ -247,6 +247,10 @@ impl PreparedTwoAddressPreferences {
                             | SelectedInstructionKind::PackedWidenMulAddHighU8x16ToU16x8Reg
                             | SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
                             | SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg
+                            | SelectedInstructionKind::PackedWidenMulAddI32x2ToI64x2Reg
+                            | SelectedInstructionKind::PackedWidenMulAddHighI32x4ToI64x2Reg
+                            | SelectedInstructionKind::PackedWidenMulAddU32x2ToU64x2Reg
+                            | SelectedInstructionKind::PackedWidenMulAddHighU32x4ToU64x2Reg
                             | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
                             | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
                             | SelectedInstructionKind::PackedMulAddI32x4Reg

@@ -517,6 +517,14 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedWidenMulHighI16x8ToI32x4Reg
         | SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
         | SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg
+        | SelectedInstructionKind::PackedWidenMulI32x2ToI64x2Reg
+        | SelectedInstructionKind::PackedWidenMulHighI32x4ToI64x2Reg
+        | SelectedInstructionKind::PackedWidenMulU32x2ToU64x2Reg
+        | SelectedInstructionKind::PackedWidenMulHighU32x4ToU64x2Reg
+        | SelectedInstructionKind::PackedWidenMulAddI32x2ToI64x2Reg
+        | SelectedInstructionKind::PackedWidenMulAddHighI32x4ToI64x2Reg
+        | SelectedInstructionKind::PackedWidenMulAddU32x2ToU64x2Reg
+        | SelectedInstructionKind::PackedWidenMulAddHighU32x4ToU64x2Reg
         | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
         | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
         | SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg

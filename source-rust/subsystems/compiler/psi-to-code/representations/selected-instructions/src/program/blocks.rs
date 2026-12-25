@@ -479,6 +479,10 @@ impl BlockEntry {
                     | crate::SelectedInstructionKind::PackedWidenMulAddHighU8x16ToU16x8Reg
                     | crate::SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
                     | crate::SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg
+                    | crate::SelectedInstructionKind::PackedWidenMulAddI32x2ToI64x2Reg
+                    | crate::SelectedInstructionKind::PackedWidenMulAddHighI32x4ToI64x2Reg
+                    | crate::SelectedInstructionKind::PackedWidenMulAddU32x2ToU64x2Reg
+                    | crate::SelectedInstructionKind::PackedWidenMulAddHighU32x4ToU64x2Reg
                     | crate::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
                     | crate::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
                     | crate::SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg => {

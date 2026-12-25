@@ -1020,11 +1020,19 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_widen_high_i16x8_to_i32x4_reg;
             }
             MachineSemanticKind::PackedWidenMulI16x4ToI32x4Reg
-            | MachineSemanticKind::PackedWidenMulHighI16x8ToI32x4Reg => {
+            | MachineSemanticKind::PackedWidenMulHighI16x8ToI32x4Reg
+            | MachineSemanticKind::PackedWidenMulI32x2ToI64x2Reg
+            | MachineSemanticKind::PackedWidenMulHighI32x4ToI64x2Reg
+            | MachineSemanticKind::PackedWidenMulU32x2ToU64x2Reg
+            | MachineSemanticKind::PackedWidenMulHighU32x4ToU64x2Reg => {
                 return self.rows.packed_widen_mul_i16x4_to_i32x4_reg;
             }
             MachineSemanticKind::PackedWidenMulAddI16x4ToI32x4Reg
-            | MachineSemanticKind::PackedWidenMulAddHighI16x8ToI32x4Reg => {
+            | MachineSemanticKind::PackedWidenMulAddHighI16x8ToI32x4Reg
+            | MachineSemanticKind::PackedWidenMulAddI32x2ToI64x2Reg
+            | MachineSemanticKind::PackedWidenMulAddHighI32x4ToI64x2Reg
+            | MachineSemanticKind::PackedWidenMulAddU32x2ToU64x2Reg
+            | MachineSemanticKind::PackedWidenMulAddHighU32x4ToU64x2Reg => {
                 return self.rows.packed_widen_mul_add_i16x4_to_i32x4_reg;
             }
             MachineSemanticKind::PackedMulAddI32x4Reg => return self.rows.packed_fma_f32x4_reg,

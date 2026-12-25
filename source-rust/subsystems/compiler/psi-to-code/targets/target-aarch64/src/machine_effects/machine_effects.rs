@@ -1718,6 +1718,10 @@ fn encoded_effects(
         | S::PackedWidenMulAddU8x8ToU16x8Reg
         | S::PackedWidenMulAddHighU8x16ToU16x8Reg
         | S::PackedWidenMulAddI16x4ToI32x4Reg
+        | S::PackedWidenMulAddI32x2ToI64x2Reg
+        | S::PackedWidenMulAddHighI32x4ToI64x2Reg
+        | S::PackedWidenMulAddU32x2ToU64x2Reg
+        | S::PackedWidenMulAddHighU32x4ToU64x2Reg
         | S::PackedWidenMulAddHighI16x8ToI32x4Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
             let mut clobbers = Vec::new();
@@ -1810,6 +1814,10 @@ fn encoded_effects(
         | S::PackedWidenMulHighU8x16ToU16x8Reg
         | S::PackedWidenMulI16x4ToI32x4Reg
         | S::PackedWidenMulHighI16x8ToI32x4Reg
+        | S::PackedWidenMulI32x2ToI64x2Reg
+        | S::PackedWidenMulHighI32x4ToI64x2Reg
+        | S::PackedWidenMulU32x2ToU64x2Reg
+        | S::PackedWidenMulHighU32x4ToU64x2Reg
         | S::PackedMulI16x8Reg
         | S::PackedTblU8x16Reg
         | S::PackedAlignRightBytesU8x16Reg
@@ -2467,6 +2475,10 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         | MachineSemanticKind::PackedWidenMulAddU8x8ToU16x8Reg
         | MachineSemanticKind::PackedWidenMulAddHighU8x16ToU16x8Reg
         | MachineSemanticKind::PackedWidenMulAddI16x4ToI32x4Reg
+        | MachineSemanticKind::PackedWidenMulAddI32x2ToI64x2Reg
+        | MachineSemanticKind::PackedWidenMulAddHighI32x4ToI64x2Reg
+        | MachineSemanticKind::PackedWidenMulAddU32x2ToU64x2Reg
+        | MachineSemanticKind::PackedWidenMulAddHighU32x4ToU64x2Reg
         | MachineSemanticKind::PackedWidenMulAddHighI16x8ToI32x4Reg => {
             MachineSizeKnowledge::EncoderResolved {
                 minimum_bytes: 4,

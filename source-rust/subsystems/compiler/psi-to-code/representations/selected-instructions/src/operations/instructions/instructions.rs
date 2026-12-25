@@ -1158,6 +1158,14 @@ pub enum SelectedInstructionKind {
     PackedWidenMulHighI16x8ToI32x4Reg,
     PackedWidenMulAddI16x4ToI32x4Reg,
     PackedWidenMulAddHighI16x8ToI32x4Reg,
+    PackedWidenMulI32x2ToI64x2Reg,
+    PackedWidenMulHighI32x4ToI64x2Reg,
+    PackedWidenMulU32x2ToU64x2Reg,
+    PackedWidenMulHighU32x4ToU64x2Reg,
+    PackedWidenMulAddI32x2ToI64x2Reg,
+    PackedWidenMulAddHighI32x4ToI64x2Reg,
+    PackedWidenMulAddU32x2ToU64x2Reg,
+    PackedWidenMulAddHighU32x4ToU64x2Reg,
     PackedUdotAddU8x16ToU32x4Reg,
     PackedSdotAddI8x16ToI32x4Reg,
     PackedUsdotAddU8I8x16ToI32x4Reg,
@@ -2248,6 +2256,14 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedWidenMulHighI16x8ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulI32x2ToI64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulHighI32x4ToI64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulU32x2ToU64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulHighU32x4ToU64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddI32x2ToI64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddHighI32x4ToI64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddU32x2ToU64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddHighU32x4ToU64x2Reg
             | $crate::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
             | $crate::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg

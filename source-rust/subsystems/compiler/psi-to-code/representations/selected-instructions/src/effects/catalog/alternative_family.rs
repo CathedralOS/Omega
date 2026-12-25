@@ -480,6 +480,14 @@ pub enum MachineAlternativeFamily {
     PackedWidenMulHighI16x8ToI32x4Reg,
     PackedWidenMulAddI16x4ToI32x4Reg,
     PackedWidenMulAddHighI16x8ToI32x4Reg,
+    PackedWidenMulI32x2ToI64x2Reg,
+    PackedWidenMulHighI32x4ToI64x2Reg,
+    PackedWidenMulU32x2ToU64x2Reg,
+    PackedWidenMulHighU32x4ToU64x2Reg,
+    PackedWidenMulAddI32x2ToI64x2Reg,
+    PackedWidenMulAddHighI32x4ToI64x2Reg,
+    PackedWidenMulAddU32x2ToU64x2Reg,
+    PackedWidenMulAddHighU32x4ToU64x2Reg,
     PackedUdotAddU8x16ToU32x4Reg,
     PackedSdotAddI8x16ToI32x4Reg,
     PackedUsdotAddU8I8x16ToI32x4Reg,
@@ -1373,6 +1381,30 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             }
             MachineSemanticKind::PackedWidenMulAddHighI16x8ToI32x4Reg => {
                 Self::PackedWidenMulAddHighI16x8ToI32x4Reg
+            }
+            MachineSemanticKind::PackedWidenMulI32x2ToI64x2Reg => {
+                Self::PackedWidenMulI32x2ToI64x2Reg
+            }
+            MachineSemanticKind::PackedWidenMulHighI32x4ToI64x2Reg => {
+                Self::PackedWidenMulHighI32x4ToI64x2Reg
+            }
+            MachineSemanticKind::PackedWidenMulU32x2ToU64x2Reg => {
+                Self::PackedWidenMulU32x2ToU64x2Reg
+            }
+            MachineSemanticKind::PackedWidenMulHighU32x4ToU64x2Reg => {
+                Self::PackedWidenMulHighU32x4ToU64x2Reg
+            }
+            MachineSemanticKind::PackedWidenMulAddI32x2ToI64x2Reg => {
+                Self::PackedWidenMulAddI32x2ToI64x2Reg
+            }
+            MachineSemanticKind::PackedWidenMulAddHighI32x4ToI64x2Reg => {
+                Self::PackedWidenMulAddHighI32x4ToI64x2Reg
+            }
+            MachineSemanticKind::PackedWidenMulAddU32x2ToU64x2Reg => {
+                Self::PackedWidenMulAddU32x2ToU64x2Reg
+            }
+            MachineSemanticKind::PackedWidenMulAddHighU32x4ToU64x2Reg => {
+                Self::PackedWidenMulAddHighU32x4ToU64x2Reg
             }
             MachineSemanticKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg => {
                 Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg
