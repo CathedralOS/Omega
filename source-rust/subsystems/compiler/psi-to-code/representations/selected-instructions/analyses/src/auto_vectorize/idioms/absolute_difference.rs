@@ -582,6 +582,7 @@ pub(in crate::auto_vectorize) fn recognize(
     });
     Some(VectorizableLoop {
         header_block: header.id,
+        reloads: 0,
         latch: *blocks.last()?,
         header_src_block: header.source_block(),
         owner_op,

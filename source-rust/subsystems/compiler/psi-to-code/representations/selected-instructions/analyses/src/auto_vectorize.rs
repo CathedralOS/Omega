@@ -187,7 +187,7 @@ pub fn vectorize_scalar_loops(
         return Ok(());
     }
     let mut checked_promoted = false;
-    if !has_exclusive_structural_parameter(structural) {
+    if !has_exclusive_structural_parameter(structural) && !has_inlined_loop_storage(structural) {
         if !matches!(isa, LoopIsa::Neon | LoopIsa::X86(_)) {
             return Ok(());
         }

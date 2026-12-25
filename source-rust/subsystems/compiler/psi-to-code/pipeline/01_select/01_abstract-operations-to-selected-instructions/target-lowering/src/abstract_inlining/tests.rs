@@ -1210,3 +1210,83 @@ fn call_site_reference_establishment_requires_unprojected_matching_root_type() {
         ));
     }
 }
+
+#[test]
+fn feature_probe_branch_blocks_guard_only_dedicated_probe_arms() {
+    let probe_value = ValueId::new(10).unwrap();
+    let entry_block = AbstractBlock {
+        block: test_support::block_id(1),
+        structural_parameters: Vec::new(),
+        parameters: Vec::new(),
+        operations: vec![
+            AbstractOperation::RegisterAccess {
+                psi_operation: test_support::op(1),
+                service: None,
+                event: RegisterAccessEvent::CpuFeatureProbe(target::CpuFeature::X86_64(
+                    target::X86TargetFeature::Avx2,
+                )),
+                result: Some(AbstractResult {
+                    value: probe_value,
+                    scalar_type: ScalarType::Boolean,
+                }),
+            },
+            AbstractOperation::Conditional {
+                condition: probe_value,
+                when_true: AbstractSuccessor {
+                    psi_edge: test_support::edge(1),
+                    target: test_support::block_id(2),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+                when_false: AbstractSuccessor {
+                    psi_edge: test_support::edge(2),
+                    target: test_support::block_id(3),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+            },
+        ],
+    };
+    let true_arm = AbstractBlock {
+        block: test_support::block_id(2),
+        structural_parameters: Vec::new(),
+        parameters: Vec::new(),
+        operations: vec![AbstractOperation::Jump {
+            psi_edge: test_support::edge(3),
+            target: test_support::block_id(4),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            cleanup_actions: Vec::new(),
+        }],
+    };
+    let false_arm = AbstractBlock {
+        block: test_support::block_id(3),
+        structural_parameters: Vec::new(),
+        parameters: Vec::new(),
+        operations: vec![AbstractOperation::Jump {
+            psi_edge: test_support::edge(4),
+            target: test_support::block_id(4),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            cleanup_actions: Vec::new(),
+        }],
+    };
+    let merge_block = AbstractBlock {
+        block: test_support::block_id(4),
+        structural_parameters: Vec::new(),
+        parameters: Vec::new(),
+        operations: vec![AbstractOperation::ReturnUnit {
+            psi_edge: test_support::edge(5),
+            cleanup_actions: Vec::new(),
+        }],
+    };
+    let dispatcher = test_support::function_with_body(
+        Vec::new(),
+        vec![entry_block, true_arm, false_arm, merge_block],
+    );
+    let guarded = compatibility::collect_feature_probe_branch_blocks(&dispatcher)
+        .expect("probe arms should be detected");
+    assert_eq!(guarded, vec![false, true, true, false]);
+}

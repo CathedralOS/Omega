@@ -65,9 +65,44 @@ impl ForwardedBases {
         self.0.get(&slot) == Some(&source)
     }
 
+    pub(in crate::auto_vectorize) fn slot_for_register(
+        &self,
+        register: VirtualRegisterId,
+    ) -> Option<LocalStorageSlotId> {
+        let mut found = None;
+        for &(_, slot, loaded) in &self.0.entries {
+            if loaded == register && found.replace(slot).is_some() {
+                return None;
+            }
+        }
+        found
+    }
+
     pub(in crate::auto_vectorize) fn preserves(&self, binding: &SelectedStructuralBinding) -> bool {
         match binding.transport {
             SelectedStructuralTransport::Unused => true,
+            SelectedStructuralTransport::Address {
+                base: SelectedAddressBase::Register(source),
+                byte_offset: 0,
+                destination,
+                ..
+            } => binding.source_indices.is_empty() && self.forwards(destination, source),
+            SelectedStructuralTransport::ScalarReference { .. }
+            | SelectedStructuralTransport::WholeValue { .. }
+            | SelectedStructuralTransport::Address { .. } => false,
+        }
+    }
+
+    pub(in crate::auto_vectorize) fn preserves_invariant(
+        &self,
+        binding: &SelectedStructuralBinding,
+    ) -> bool {
+        match binding.transport {
+            SelectedStructuralTransport::Unused => {
+                binding.source_indices.is_empty()
+                    && binding.semantic.argument.place == binding.semantic.parameter
+                    && binding.semantic.argument.path.is_empty()
+            }
             SelectedStructuralTransport::Address {
                 base: SelectedAddressBase::Register(source),
                 byte_offset: 0,

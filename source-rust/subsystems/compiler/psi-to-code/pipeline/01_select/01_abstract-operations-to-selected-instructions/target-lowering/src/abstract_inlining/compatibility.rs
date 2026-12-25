@@ -322,6 +322,74 @@ pub(super) fn callee_is_sound_to_inline_with_optional_facts(
     true
 }
 
+/// Returns a per-block mask of dedicated single-predecessor branch arms of an
+/// in-function `CpuFeatureProbe` conditional (`cpu_supports(...)`). Inlining
+/// calls out of those arms into the baseline dispatcher would leak
+/// feature-specialized code (`shlx`/`ymm`/`zmm`) into the dispatcher and break
+/// inter-procedural entry feature proofs on the guarded callees.
+pub(super) fn collect_feature_probe_branch_blocks(caller: &AbstractFunction) -> Option<Vec<bool>> {
+    let mut probe_values: Vec<ValueId> = Vec::new();
+    for block in &caller.blocks {
+        for operation in &block.operations {
+            if let AbstractOperation::RegisterAccess {
+                event: RegisterAccessEvent::CpuFeatureProbe(_),
+                result: Some(result),
+                ..
+            } = operation
+            {
+                probe_values.push(result.value);
+            } else if let AbstractOperation::BooleanNot {
+                operand, result, ..
+            } = operation
+                && probe_values.contains(operand)
+            {
+                probe_values.push(*result);
+            }
+        }
+    }
+    if probe_values.is_empty() {
+        return None;
+    }
+    let mut block_index_by_id: DenseIdMap<BlockId, usize> = DenseIdMap::new();
+    for (idx, block) in caller.blocks.iter().enumerate() {
+        block_index_by_id.insert(block.block, idx);
+    }
+    let mut in_degree = vec![0u32; caller.blocks.len()];
+    let mut targets = Vec::new();
+    for block in &caller.blocks {
+        targets.clear();
+        block_successor_targets(block, &mut targets);
+        for target_id in &targets {
+            if let Some(&target_idx) = block_index_by_id.get(target_id) {
+                in_degree[target_idx] = in_degree[target_idx].saturating_add(1);
+            }
+        }
+    }
+    let mut guarded = vec![false; caller.blocks.len()];
+    let mut any_guarded = false;
+    for block in &caller.blocks {
+        if let Some(AbstractOperation::Conditional {
+            condition,
+            when_true,
+            when_false,
+            ..
+        }) = block.operations.last()
+            && probe_values.contains(condition)
+        {
+            for target_id in [when_true.target, when_false.target] {
+                if let Some(&target_idx) = block_index_by_id.get(&target_id)
+                    && target_id != caller.entry
+                    && in_degree[target_idx] == 1
+                {
+                    guarded[target_idx] = true;
+                    any_guarded = true;
+                }
+            }
+        }
+    }
+    any_guarded.then_some(guarded)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn find_next_inline_site(
     caller: &AbstractFunction,
@@ -341,7 +409,14 @@ pub(super) fn find_next_inline_site(
     start_op: usize,
     caller_roots: &mut Option<DenseIdMap<PlaceId, StructuralWindowRoot>>,
 ) -> Option<(usize, usize, usize)> {
+    let feature_probe_arms = collect_feature_probe_branch_blocks(caller);
     for (block_idx, block) in caller.blocks.iter().enumerate().skip(start_block) {
+        if feature_probe_arms
+            .as_ref()
+            .is_some_and(|arms| arms[block_idx])
+        {
+            continue;
+        }
         let first_op = if block_idx == start_block {
             start_op
         } else {
